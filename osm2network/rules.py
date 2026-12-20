@@ -80,7 +80,17 @@ UNPAVED_SURFACES = {"unpaved", "compacted", "fine_gravel", "gravel", "shells", "
 UNPAVED_TRACKTYPES = {"grade2", "grade3", "grade4", "grade5"}
 # maxspeed zone codes ("SA:urban", "DE:rural") -> km/h when the country is not listed
 ZONE_SPEEDS = {"urban": 50, "rural": 90, "trunk": 110, "motorway": 120, "living_street": 20, "walk": 6}
-COUNTRY_ZONE_SPEEDS = {"SA": {"urban": 50, "rural": 120, "motorway": 120}}
+# country zone codes from the OSM wiki "Default speed limits" table (cars); km/h.
+# GB uses miles per hour: restricted road 30 mph, single carriageway (national speed limit)
+# 60 mph, dual carriageway and motorway 70 mph. DE motorway: the 130 km/h advisory speed.
+MPH = 1.609344
+COUNTRY_ZONE_SPEEDS = {
+    "SA": {"urban": 50, "rural": 120, "motorway": 120},
+    "GB": {"nsl_restricted": 30 * MPH, "urban": 30 * MPH, "nsl_single": 60 * MPH, "rural": 60 * MPH,
+           "nsl_dual": 70 * MPH, "motorway": 70 * MPH},
+    "DE": {"urban": 50, "rural": 100, "motorway": 130},
+    "FR": {"urban": 50, "rural": 80, "motorway": 130},
+}
 
 CAR_SPEED = {k: v[0] for k, v in SPEED_PROFILES[DEFAULT_PROFILE].items()}
 WALK_SPEED = 5.0     # km/h
@@ -109,7 +119,8 @@ BARRIER_NO = {"no", "private", "agricultural", "forestry", "delivery"}
 # tags copied from OSM; everything else is dropped. Every key read by modes(),
 # oneway() or car_speed() must be listed here or it has no effect on the edges.
 TAGS = ("highway", "name", "ref", "oneway", "oneway:bicycle", "cycleway", "junction",
-        "maxspeed", "maxspeed:forward", "maxspeed:backward", "access", "motor_vehicle", "motorcar",
+        "maxspeed", "maxspeed:forward", "maxspeed:backward", "maxspeed:type", "source:maxspeed", "access",
+        "motor_vehicle", "motorcar",
         "vehicle", "foot", "bicycle", "service", "area", "motorroad", "surface", "tracktype", "toll",
         "name:ar", "name:en")
 
@@ -309,7 +320,15 @@ def maxspeed(tags):
     fw = parse_maxspeed(tags.get("maxspeed:forward"))
     bw = parse_maxspeed(tags.get("maxspeed:backward"))
     vals = [v for v in (fw, bw) if v]
-    return min(vals) if vals else None
+    if vals:
+        return min(vals)
+    # an implicit limit given as a zone code (maxspeed=national + maxspeed:type=GB:nsl_single;
+    # OSM wiki Key:maxspeed:type, Key:source:maxspeed)
+    for key in ("maxspeed:type", "source:maxspeed"):
+        code = tags.get(key) or ""
+        if ":" in code:
+            return parse_maxspeed(code)
+    return None
 
 
 # Barriers (OSM nodes tagged barrier=*). Values that stop each mode unless the

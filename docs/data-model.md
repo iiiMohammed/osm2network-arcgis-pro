@@ -28,7 +28,7 @@ Names in *italics* below are tool defaults; you can change the feature dataset a
 | `ref` | Text | OSM `ref` (road number) |
 | `oneway` | Text | Allowed car direction relative to the line: `FT` (with the line), `TF` (against), `B` (both) |
 | `bike_oneway` | Text | Same for bicycles; honours `oneway:bicycle=no` and contra-flow `cycleway=opposite*` |
-| `maxspeed_kph` | Double | Parsed OSM `maxspeed` in km/h (`mph`/`knots` converted, lowest of a `;` list, zone codes such as `SA:urban`, else lower of `maxspeed:forward/backward`), empty if not tagged |
+| `maxspeed_kph` | Double | Parsed OSM `maxspeed` in km/h (`mph`/`knots` converted, lowest of a `;` list, zone codes such as `SA:urban` or `GB:nsl_single`, else lower of `maxspeed:forward/backward`, else a zone code in `maxspeed:type` or `source:maxspeed`), empty if not tagged. Country zone speeds (SA, GB, DE, FR) come from the [OSM wiki: Default speed limits](https://wiki.openstreetmap.org/wiki/Default_speed_limits) |
 | `car_kph` | Double | Car speed used (see [Speeds](#speeds)) |
 | `car_ok`, `foot_ok`, `bike_ok` | Short | 1 if the mode may use the edge. With **Keep Only the Largest Connected Network**, 0 also for edges outside that mode's largest connected network |
 | `car_prv`, `foot_prv`, `bike_prv` | Short | 1 if the edge is private for that mode (`private`, `destination`, `delivery`, `customers`, `permit`, `residents`): usable, but avoided |
@@ -135,6 +135,10 @@ U-turns 20 s. U-turns are not made prohibitive because a median U-turn is often 
 way to turn left on Saudi divided roads.
 This keeps driving routes off zig-zag paths through residential grids and makes times more
 realistic. Walking, cycling and Driving Distance have no turn delays.
+
+With **Driving Side** = Left (the United Kingdom, Japan, Australia, India, ...) the right and left
+turn delays swap, because the turn across oncoming traffic is then the right turn, as in OSRM's
+car profile, which mirrors its turn bias and oncoming-turn penalty for left-hand driving.
 
 Directions read street names from `name_ar` (Arabic), then `name_en` (English), then `ref`;
 each name carries its language, so directions in Arabic or English pick the matching name. The **Time Zone** parameter writes a

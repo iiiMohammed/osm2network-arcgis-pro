@@ -399,7 +399,7 @@ def _time_zone_table(gdb, time_zone):
 
 
 def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_zone=DEFAULT_TIME_ZONE,
-                   traffic=None):
+                   traffic=None, driving_side="Right"):
     """Create and build a network dataset with Driving, Walking and Cycling modes.
 
     The network also gets driving directions, a hierarchy and, when time_zone
@@ -456,7 +456,8 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
         plain = lambda n: n.split(".")[-1] if n else n
         T.build_file(base_xml, out_xml, plain(source), time_zone=bool(time_zone),
                      junction_source=plain(junction_source), turn_source=plain(turn_source),
-                     traffic=bool(traffic))
+                     traffic=bool(traffic), driving_side=driving_side or "Right")
+        _msg("Driving side: %s (turn delays)" % (driving_side or "Right"))
 
         _progress("Creating the network dataset from the template")
         arcpy.na.CreateNetworkDatasetFromTemplate(out_xml, fds)
@@ -483,11 +484,11 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
 
 def complete(osm_file, gdb, fds_name=DEFAULT_FDS, network_name=DEFAULT_NETWORK,
              spatial_ref=None, overwrite=False, keep_connected=True, time_zone=DEFAULT_TIME_ZONE,
-             speed_profile=rules.DEFAULT_PROFILE, traffic=None):
+             speed_profile=rules.DEFAULT_PROFILE, traffic=None, driving_side="Right"):
     roads = import_osm(osm_file, gdb, fds_name, DEFAULT_ROADS, spatial_ref, overwrite, keep_connected,
                        speed_profile)
     add_indexes(roads)
-    return create_network(roads, network_name, time_zone=time_zone, traffic=traffic)
+    return create_network(roads, network_name, time_zone=time_zone, traffic=traffic, driving_side=driving_side)
 
 
 def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAULT_PROFILE):
