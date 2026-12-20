@@ -7,6 +7,11 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Changed
+- Results are exact by default: no speed setting may change them. The Driving, Driving Distance
+  and Driving Avoiding Highways travel modes no longer use the hierarchy, and the service
+  definition from Publish OSM Routing Services makes standard service area polygons again.
+  The faster settings stay available: **Driving With Hierarchy** (which replaces Driving
+  Without Hierarchy) and generalized polygons on request.
 - Create and Update write the roads straight into the projected feature class: the insert cursor
   projects the WGS 84 geometry, so the scratch feature class, the Project tool and (in Update on
   a file geodatabase) the Append tool are gone. Schema fields are added with one Add Fields call
@@ -26,9 +31,7 @@ All notable changes are listed here. The format follows
 - Create and Update build the network once when there are no turn restrictions; the second,
   full build only runs to link turns.
 - Create removes its temporary template folder when it finishes.
-- The service definition from Publish OSM Routing Services makes generalized service area
-  polygons by default (6.5 times faster than standard in Al Khobar). Measurements and the
-  reasoning for each default: [Performance](docs/performance.md).
+- Measurements and the reasoning for each default: [Performance](docs/performance.md).
 
 ### Fixed
 - Publish OSM Routing Services no longer fails with ERROR 000647 when the output folder is a
@@ -73,7 +76,7 @@ All notable changes are listed here. The format follows
   pinned extract, speed profile and OD file.
 - Travel modes for alternative routes: **Driving Avoiding Highways** (new restriction **Driving:
   Avoid Limited Access Roads**, avoid medium as in Esri's services; new field `limited`) and
-  **Driving Without Hierarchy**. `docs/data-model.md` also shows how a service finds an
+  **Driving With Hierarchy**. `docs/data-model.md` also shows how a service finds an
   alternative to any route with a scaled-cost line barrier; `tests/arcgis/alternatives_test.py`
   checks both in ArcGIS Pro.
 - Contributor guide: how to find starter issues (`good first issue`, `help wanted`,
@@ -97,7 +100,6 @@ All notable changes are listed here. The format follows
   `Roads_Barriers` with a car delay per Car Speed Profile: OSRM's values in Generic, signals 20 s
   (HCM level-of-service B/C) in Saudi Arabia. Signal nodes of one divided-road junction share the
   delay. Sources in `docs/data-model.md`.
-- The Driving travel modes use the hierarchy, as Esri's driving modes do.
 - Restrictions **Driving: Avoid Unpaved Roads** (in the Driving modes), **Driving: Avoid Toll
   Roads** (for custom modes) and **Walking: Avoid Stairways**. Unpaved roads are also slower (OSRM surface and tracktype speeds).
 - Directions in Arabic and English: street names from `name:ar` and `name:en` (fields `name_ar`,

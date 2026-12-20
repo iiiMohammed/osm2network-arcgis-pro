@@ -87,14 +87,14 @@ Findings and the defaults that follow from them:
   with, 100 ms without). Esri: "It
   typically takes less time to compute a solution using a hierarchy"
   ([Hierarchy](https://pro.arcgis.com/en/pro-app/latest/help/analysis/networks/hierarchy.htm)).
-  The Driving and Driving Distance travel modes use it; Walking and Cycling do not, as in Esri's
-  own travel modes.
+  Because it changes the result, no default travel mode uses it: results stay exact, and the
+  **Driving With Hierarchy** mode (or a request with `useHierarchy`) gives the faster solve.
 - **Generalized service area polygons** are 6.5 (Al Khobar) to 10 (Riyadh) times faster than
   standard and 38 times faster than high detail. Esri: generalized polygons use the hierarchy "to produce results quickly" and
   barely differ from standard ones on urban street grids
   ([Make Service Area Analysis Layer](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/make-service-area-analysis-layer.htm)).
-  The service definition written by **Publish OSM Routing Services** uses them; a request can
-  still ask for standard or detailed polygons.
+  Because they use the hierarchy, the service definition written by **Publish OSM Routing
+  Services** keeps standard polygons by default; a request can ask for generalized ones.
 - **Open the network once.** A solver opened on a network dataset layer is twice as fast as one
   opened on the catalog path, as Esri's
   [network analysis](https://pro.arcgis.com/en/pro-app/latest/arcpy/network-analyst/performing-network-analysis.htm)

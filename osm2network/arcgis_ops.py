@@ -900,11 +900,11 @@ def routing_service_definition(nd, out_folder, service_name="OSM_Routing"):
                 _progress("Adding the %s layer" % layer_name)
                 kwargs = {}
                 if tool == "MakeServiceAreaAnalysisLayer":
-                    # Esri: generalized polygons use the hierarchy and "produce results quickly",
-                    # and barely differ from standard ones on urban street grids. Measured on
-                    # Al Khobar (Pro 3.8): 6.5 times faster than STANDARD. Requests can still
-                    # ask for standard or detailed polygons.
-                    kwargs["polygon_detail"] = "GENERALIZED"
+                    # Exact by default: generalized polygons use the hierarchy (Esri, Make
+                    # Service Area Analysis Layer), so they can differ from the true reachable
+                    # area. Requests can still ask for generalized polygons, which are 6.5-10
+                    # times faster (docs/performance.md).
+                    kwargs["polygon_detail"] = "STANDARD"
                 res = getattr(arcpy.na, tool)(nd, layer_name, default_mode, **kwargs)
                 m.addLayer(res.getOutput(0))
         finally:

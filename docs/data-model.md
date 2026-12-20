@@ -181,21 +181,23 @@ Directions read street names from `name_ar` (Arabic), then `name_en` (English), 
 each name carries its language, so directions in Arabic or English pick the matching name. The **Time Zone** parameter writes a
 one-row `TimeZones` table (field `MSTIMEZONE`, a Windows time zone name such as
 `Arab Standard Time`) at the root of the geodatabase; all networks in one geodatabase share it.
-The travel modes do not use the hierarchy, so routes stay exact; it is there for clients and
-services that ask for it.
+Only **Driving With Hierarchy** uses the hierarchy; every other mode solves exactly, and the
+hierarchy is there for that mode and for clients and services that ask for it.
 
 | Travel mode | Type | Impedance | Restrictions | U-turns | Hierarchy |
 |---|---|---|---|---|---|
-| Driving | Automobile | DriveTime | Driving: Oneway, Driving: Not Allowed, Driving: Avoid Private Roads, Driving: Avoid Unpaved Roads | at dead ends and intersections | yes |
-| Driving Distance | Automobile | Length (time: DriveTime) | as Driving | at dead ends and intersections | yes |
+| Driving | Automobile | DriveTime | Driving: Oneway, Driving: Not Allowed, Driving: Avoid Private Roads, Driving: Avoid Unpaved Roads | at dead ends and intersections | no |
+| Driving Distance | Automobile | Length (time: DriveTime) | as Driving | at dead ends and intersections | no |
 | Walking | Walk | WalkTime | Walking: Not Allowed, Walking: Avoid Private Roads, Walking: Avoid Stairways | allowed | no |
 | Cycling | Other | BikeTime | Cycling: Oneway, Cycling: Not Allowed, Cycling: Avoid Private Roads | at dead ends and intersections | no |
-| Driving Avoiding Highways | Automobile | DriveTime | as Driving, plus Driving: Avoid Limited Access Roads | at dead ends and intersections | yes |
-| Driving Without Hierarchy | Automobile | DriveTime | as Driving | at dead ends and intersections | no |
+| Driving Avoiding Highways | Automobile | DriveTime | as Driving, plus Driving: Avoid Limited Access Roads | at dead ends and intersections | no |
+| Driving With Hierarchy | Automobile | DriveTime | as Driving | at dead ends and intersections | yes |
 
-Driving modes use the hierarchy and walking does not, as in Esri's travel modes ("Driving travel
-modes use hierarchy, but walking modes don't", [ArcGIS Pro: Travel modes](https://pro.arcgis.com/en/pro-app/latest/help/analysis/networks/travel-modes.htm)),
-so through routes keep to main roads. Avoid usage values follow Esri's scale (avoid high 5,
+Esri's own driving modes use the hierarchy ([ArcGIS Pro: Travel modes](https://pro.arcgis.com/en/pro-app/latest/help/analysis/networks/travel-modes.htm)),
+which is faster but does not guarantee the optimal route
+([Hierarchy](https://pro.arcgis.com/en/pro-app/latest/help/analysis/networks/hierarchy.htm)).
+This toolbox keeps results exact by default: Driving, Driving Distance and Driving Avoiding
+Highways solve without it, and **Driving With Hierarchy** offers the faster solve. Avoid usage values follow Esri's scale (avoid high 5,
 avoid medium 2).
 
 ### Alternative routes
@@ -203,9 +205,8 @@ avoid medium 2).
 Two modes give a different route between the same points, as the travel modes of ArcGIS Online
 do ([Configure travel modes](https://doc.esri.com/en/arcgis-online/latest/reference/travel-modes.html)):
 **Driving Avoiding Highways** uses Esri's *Avoid Limited Access Roads* restriction, and
-**Driving Without Hierarchy** "considers all the streets and doesn't prefer higher-order
-streets", which suits short trips in a city (ArcGIS Online services switch back to the hierarchy
-beyond 80 km).
+**Driving With Hierarchy** prefers higher-order streets, as Esri's hierarchy modes do, which
+often gives a route along main roads that differs from the exact one.
 
 A routing service can also find an alternative to any route without changes to the network:
 solve again with the first route as a **scaled-cost line barrier** (`BarrierType` 1, for example

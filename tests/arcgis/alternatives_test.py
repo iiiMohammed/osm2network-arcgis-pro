@@ -8,7 +8,7 @@ Builds a network with the Saudi Arabia speed profile, finds car trips whose
 Driving route uses a limited access road (motorway), and checks that:
 
 - "Driving Avoiding Highways" solves and uses fewer limited access edges,
-- "Driving Without Hierarchy" solves,
+- "Driving With Hierarchy" solves,
 - a second route found with the first route loaded as a scaled-cost line barrier
   (BarrierType 1, ScaledTimeFactor 3; ArcGIS Pro: Route input data types) shares
   less than the whole of the first route, so a service can offer it as an
@@ -75,10 +75,10 @@ def main(osm_file, work):
     roads = os.path.join(gdb, "OSM", "Roads")
 
     modes = arcpy.nax.GetTravelModes(nd)
-    for name in ("Driving Avoiding Highways", "Driving Without Hierarchy"):
+    for name in ("Driving Avoiding Highways", "Driving With Hierarchy"):
         assert name in modes, sorted(modes)
-    assert modes["Driving Without Hierarchy"].useHierarchy == "NO_HIERARCHY"
-    assert modes["Driving Avoiding Highways"].useHierarchy == "USE_HIERARCHY"
+    assert modes["Driving With Hierarchy"].useHierarchy == "USE_HIERARCHY"
+    assert modes["Driving"].useHierarchy == modes["Driving Avoiding Highways"].useHierarchy == "NO_HIERARCHY"
 
     limited, ends = set(), []
     with arcpy.da.SearchCursor(roads, ["OID@", "limited", "car_ok", "SHAPE@"]) as cur:
@@ -103,13 +103,13 @@ def main(osm_file, work):
         if not first["limited_edges"]:
             continue
         avoid = summary(solve(nd, "Driving Avoiding Highways", a, b), limited)
-        flat = summary(solve(nd, "Driving Without Hierarchy", a, b), limited)
+        hier = summary(solve(nd, "Driving With Hierarchy", a, b), limited)
         alt = summary(solve(nd, "Driving", a, b, first["shape"]), limited)
         shared = len(alt["edges"] & first["edges"]) / float(len(first["edges"]))
         trips.append({
             "driving_min": round(first["minutes"], 2), "driving_limited_edges": first["limited_edges"],
             "avoid_min": round(avoid["minutes"], 2), "avoid_limited_edges": avoid["limited_edges"],
-            "no_hierarchy_min": round(flat["minutes"], 2),
+            "hierarchy_min": round(hier["minutes"], 2),
             "alternative_min": round(alt["minutes"], 2), "alternative_shared_edges": round(shared, 3),
         })
     result["trips"] = trips

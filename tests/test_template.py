@@ -43,7 +43,7 @@ def test_costs_and_restrictions(built):
     # Pro: a time-based impedance must be the travel mode's time attribute (ERROR 030168)
     driving = json.loads(T.MODES[0])
     assert driving["impedanceAttributeName"] == driving["timeAttributeName"] == "DriveTime"
-    assert [json.loads(m)["useHierarchy"] for m in T.MODES] == [True, False, False, True, True, False]
+    assert [json.loads(m)["useHierarchy"] for m in T.MODES] == [False, False, False, False, False, True]
     for mode in map(json.loads, T.MODES):
         imp, time = mode["impedanceAttributeName"], mode["timeAttributeName"]
         assert imp == time or attrs[imp].findtext("Units") not in ("Seconds", "Minutes", "Hours", "Days")
@@ -70,7 +70,7 @@ def test_travel_modes(built):
     assert props["DefaultTravelModeName"].text == "Driving"
     modes = [json.loads(props["TravelMode%d" % k].text) for k in range(6)]
     assert [m["name"] for m in modes] == ["Driving", "Walking", "Cycling", "Driving Distance",
-                                          "Driving Avoiding Highways", "Driving Without Hierarchy"]
+                                          "Driving Avoiding Highways", "Driving With Hierarchy"]
     attrs = set(names(built, "EvaluatedNetworkAttribute"))
     for m in modes:
         assert m["impedanceAttributeName"] in attrs
@@ -81,11 +81,11 @@ def test_travel_modes(built):
             want = 2 if r == "Driving: Avoid Limited Access Roads" else 5
             assert usage[r] == (want if "Avoid" in r else -1), r
     assert modes[3]["impedanceAttributeName"] == "Length"
-    # alternatives: same time cost as Driving, one avoids motorways, one drops the hierarchy
+    # alternatives: same time cost as Driving, one avoids motorways, one uses the hierarchy
     assert "Driving: Avoid Limited Access Roads" in modes[4]["restrictionAttributeNames"]
     assert "Driving: Avoid Limited Access Roads" not in modes[0]["restrictionAttributeNames"]
     assert modes[4]["impedanceAttributeName"] == modes[5]["impedanceAttributeName"] == "DriveTime"
-    assert (modes[4]["useHierarchy"], modes[5]["useHierarchy"]) == (True, False)
+    assert (modes[4]["useHierarchy"], modes[5]["useHierarchy"]) == (False, True)
     assert modes[3]["timeAttributeName"] == "DriveTime"
 
 
@@ -275,7 +275,7 @@ def test_traffic_times_include_junction_delays():
     assert {"DriveTime", "TravelTime", *T.TRAFFIC_FALLBACKS} <= got
     modes = [json.loads(p.findtext("Value")) for p in root.iter("PropertySetProperty")
              if (p.findtext("Key") or "").startswith("TravelMode") and p.findtext("Key") != "TravelModeCount"]
-    assert {m["name"]: m["useHierarchy"] for m in modes}["Driving"] is True
+    assert {m["name"]: m["useHierarchy"] for m in modes}["Driving"] is False
 
 
 def test_left_hand_traffic_mirrors_turn_delays():

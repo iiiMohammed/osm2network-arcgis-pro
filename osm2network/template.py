@@ -303,10 +303,10 @@ DRIVING_RESTR = ["Driving: Oneway", "Driving: Not Allowed", "Driving: Avoid Priv
 
 # Travel modes that give a different route between the same points (alternatives), as
 # ArcGIS Online's travel modes do: Esri's Avoid Limited Access Roads restriction (usage
-# avoid medium, Esri's default) and driving without hierarchy, which "considers all the
-# streets and doesn't prefer higher-order streets" (ArcGIS Online, Configure travel modes).
+# avoid medium, Esri's default) and driving with the hierarchy, which prefers higher-order
+# streets (ArcGIS Online, Configure travel modes).
 AVOID_HIGHWAYS_MODE = "Driving Avoiding Highways"
-NO_HIERARCHY_MODE = "Driving Without Hierarchy"
+HIERARCHY_MODE = "Driving With Hierarchy"
 
 
 def travel_modes(traffic=False):
@@ -314,20 +314,20 @@ def travel_modes(traffic=False):
     drive = TRAFFIC_ATTRIBUTE if traffic else "DriveTime"
     car = "esriNFSBAtDeadEndsAndIntersections"
     return [
-        # "Driving travel modes use hierarchy, but walking modes don't" (ArcGIS Pro, Travel modes):
-        # routes keep to main roads as a driver would
-        travel_mode("Driving", "AUTOMOBILE", drive, DRIVING_RESTR, car, hierarchy=True),
+        # Exact by default: without the hierarchy the solver "considers all the streets" and finds
+        # the optimal route (ArcGIS Online, Configure travel modes; ArcGIS Pro, Hierarchy). The
+        # faster hierarchy mode is offered separately (HIERARCHY_MODE).
+        travel_mode("Driving", "AUTOMOBILE", drive, DRIVING_RESTR, car),
         travel_mode("Walking", "WALK", "WalkTime",
                     ["Walking: Not Allowed", "Walking: Avoid Private Roads", "Walking: Avoid Stairways"],
                     "esriNFSBAllowBacktrack"),
         travel_mode("Cycling", "OTHER", "BikeTime",
                     ["Cycling: Oneway", "Cycling: Not Allowed", "Cycling: Avoid Private Roads"], car),
         # shortest path by car (Esri's standard "Driving Distance" mode)
-        travel_mode("Driving Distance", "AUTOMOBILE", "Length", DRIVING_RESTR, car, time_attr=drive,
-                    hierarchy=True),
+        travel_mode("Driving Distance", "AUTOMOBILE", "Length", DRIVING_RESTR, car, time_attr=drive),
         travel_mode(AVOID_HIGHWAYS_MODE, "AUTOMOBILE", drive, DRIVING_RESTR + ["Driving: Avoid Limited Access Roads"],
-                    car, hierarchy=True),
-        travel_mode(NO_HIERARCHY_MODE, "AUTOMOBILE", drive, DRIVING_RESTR, car, hierarchy=False),
+                    car),
+        travel_mode(HIERARCHY_MODE, "AUTOMOBILE", drive, DRIVING_RESTR, car, hierarchy=True),
     ]
 
 

@@ -6,7 +6,7 @@ Run with ArcGIS Pro's Python (propy.bat) on a machine with Network Analyst:
 
 Builds a network with the Saudi Arabia speed profile and checks that:
 traffic signals, stop signs and crossings are junctions with a delay, the
-Driving travel mode solves on DriveTime with hierarchy, a route
+Driving travel mode solves on DriveTime without hierarchy, a route
 through a signal takes longer than its edges alone, and directions name streets
 in English and in Arabic. Writes <work_folder>/traffic_result.json. Exit code 0 means pass.
 """
@@ -68,7 +68,7 @@ def main(osm_file, work):
     modes = arcpy.nax.GetTravelModes(nd)
     drv = modes["Driving"]
     assert drv.impedance == "DriveTime" and drv.timeAttributeName == "DriveTime", (drv.impedance, drv.timeAttributeName)
-    assert drv.useHierarchy == "USE_HIERARCHY", drv.useHierarchy
+    assert drv.useHierarchy == "NO_HIERARCHY", drv.useHierarchy
 
     # a route along a road through a signal node: DriveTime must exceed the edges' own minutes
     car_edges = []
