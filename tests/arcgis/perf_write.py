@@ -7,7 +7,6 @@ Write methods (all into a projected feature class, same edges):
   B  SHAPE@ polylines in WGS 84 straight into the projected feature class
      (InsertCursor projects automatically when the spatial references differ)
   C  SHAPE@JSON with spatialReference 4326 straight into the projected feature class
-  D  as A, with the scratch feature class in the memory workspace
 
 Delete methods (with a network gdb made by perf_build.py, on a copy of it):
   cursor     UpdateCursor.deleteRow in an edit session (what Update does today)
@@ -142,8 +141,7 @@ def main(osm_file, work, profile="Generic", net_gdb=None):
     a, out["A_wkt_scratch_project_s"] = timed(method_a, edges, gdb, sr, arcpy.env.scratchGDB)
     b, out["B_polyline_autoproject_s"] = timed(method_b, edges, gdb, sr)
     c, out["C_json_autoproject_s"] = timed(method_c, edges, gdb, sr)
-    d, out["D_wkt_memory_project_s"] = timed(method_a, edges, gdb, sr, "memory")
-    for k, fc in (("B", b), ("C", c), ("D", d)):
+    for k, fc in (("B", b), ("C", c)):
         out[k + "_count"] = int(arcpy.management.GetCount(fc)[0])
         out[k + "_max_diff_m"] = max_diff(a, fc)
     out["A_count"] = int(arcpy.management.GetCount(a)[0])
