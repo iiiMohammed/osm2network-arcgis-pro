@@ -8,15 +8,18 @@ compare rows, not absolute values.
 
 ## Building and updating the network
 
-| Riyadh, 328,780 edges | Create | Update before v0.2 |
-|---|---|---|
-| Read OSM, split ways, speeds, connected network (before the faster reader) | 22 s | 24 s |
-| Write edges, project, barriers and turns | 42 s | 39 s |
-| Indexes, network dataset from the template | 9 s | |
-| Delete the old roads (row by row, edit session) | | ~3,000 s |
-| Append the new roads | | 296 s |
-| Build Network | 72 s (two builds) | 867 s (incremental over the whole extent) |
-| **Total** | **152 s** | **4,252 s** |
+| Riyadh, 328,780 edges | Create | Update, before | Update, now |
+|---|---|---|---|
+| Read OSM, split ways, speeds, connected network (before the faster reader) | 22 s | 24 s | |
+| Write edges, project, barriers and turns | 42 s | 39 s | |
+| Indexes, network dataset from the template | 9 s | | |
+| Delete the old roads (row by row, edit session) | | ~3,000 s | |
+| Append the new roads | | 296 s | 14 s |
+| Build Network | 72 s (two builds) | 867 s (incremental over the whole extent) | 38 s (one build) |
+| Geodatabase size after Update | | 181 -> 358 MB | 195 -> 195 MB |
+| **Total** | **152 s** (now 118 s) | **4,252 s** | **142 s** |
+
+Al Khobar (118,143 edges): Update 856 s before, 77 s now; Create 60 s.
 
 What changed:
 
@@ -36,33 +39,38 @@ What changed:
 
 ## Solving
 
-Al Khobar, Driving, 90 requests per configuration over 3 interleaved rounds, each request a new
-solver on a network dataset layer (as a service solves it). p50 / p90 in milliseconds.
+Driving, 90 requests per configuration over 3 interleaved rounds, each request a new solver on a
+network dataset layer (as a service solves it). p50 / p90 in milliseconds.
 
-| Configuration | Network | Dissolved network |
-|---|---|---|
-| Route, 1 stop pair, no hierarchy | 58 / 99 | 60 / 99 |
-| Route, no output line | 49 / 89 | 50 / 89 |
-| Route with hierarchy | 44 / 52 | 50 / 64 |
-| Route, solver opened on the catalog path instead of a layer | 127 / 170 | 131 / 169 |
-| Closest Facility, 1 incident, 10 facilities | 70 / 134 | 66 / 125 |
-| Service Area 5/10/15 min, standard polygons | 600 / 880 | 476 / 684 |
-| Service Area, generalized polygons | 91 / 119 | 81 / 111 |
-| Service Area, high-detail polygons | 3,519 / 4,997 | 3,199 / 4,702 |
-| Service Area, dissolved overlaps | 1,248 / 1,780 | 965 / 1,372 |
-| OD Cost Matrix 25 x 25, no lines | 7,003 / 7,185 | 6,924 / 7,127 |
-| OD Cost Matrix 25 x 25, hierarchy | 698 / 732 | 864 / 917 |
+| Configuration | Al Khobar | Al Khobar, dissolved | Riyadh |
+|---|---|---|---|
+| Route, 1 stop pair, no hierarchy | 58 / 99 | 60 / 99 | 58 / 90 |
+| Route, no output line | 49 / 89 | 50 / 89 | 48 / 81 |
+| Route with hierarchy | 44 / 52 | 50 / 64 | 45 / 53 |
+| Route, solver opened on the catalog path instead of a layer | 127 / 170 | 131 / 169 | 130 / 163 |
+| Closest Facility, 1 incident, 10 facilities | 70 / 134 | 66 / 125 | 98 / 251 |
+| Closest Facility with hierarchy | | | 180 / 260 |
+| Service Area 5/10/15 min, standard polygons | 600 / 880 | 476 / 684 | 1,188 / 1,669 |
+| Service Area, generalized polygons | 91 / 119 | 81 / 111 | 124 / 166 |
+| Service Area, high-detail polygons | 3,519 / 4,997 | 3,199 / 4,702 | 4,997 / 6,711 |
+| Service Area, dissolved overlaps | 1,248 / 1,780 | 965 / 1,372 | 2,501 / 3,522 |
+| OD Cost Matrix 25 x 25, no lines | 7,003 / 7,185 | 6,924 / 7,127 | 21,776 / 22,877 |
+| OD Cost Matrix 25 x 25, hierarchy | 698 / 732 | 864 / 917 | 887 / 924 |
+
+Compacting the geodatabase after an update did not change solve times.
 
 Findings and the defaults that follow from them:
 
-- **Hierarchy** makes OD cost matrices 10 times faster and cuts the slow tail of routes in half.
-  Its routes cost on average 0.3% (OD) and 0.9% (Route) more than the exact ones. Esri: "It
+- **Hierarchy** makes OD cost matrices 10 (Al Khobar) to 25 (Riyadh) times faster and cuts the
+  slow tail of routes in half. Its results cost on average 0.3-2.6% (OD) and 0-0.9% (Route) more
+  than the exact ones. It does not help closest facility over short distances (Riyadh: 180 ms
+  with, 100 ms without). Esri: "It
   typically takes less time to compute a solution using a hierarchy"
   ([Hierarchy](https://pro.arcgis.com/en/pro-app/latest/help/analysis/networks/hierarchy.htm)).
   The Driving and Driving Distance travel modes use it; Walking and Cycling do not, as in Esri's
   own travel modes.
-- **Generalized service area polygons** are 6.5 times faster than standard and 38 times faster
-  than high detail. Esri: generalized polygons use the hierarchy "to produce results quickly" and
+- **Generalized service area polygons** are 6.5 (Al Khobar) to 10 (Riyadh) times faster than
+  standard and 38 times faster than high detail. Esri: generalized polygons use the hierarchy "to produce results quickly" and
   barely differ from standard ones on urban street grids
   ([Make Service Area Analysis Layer](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/make-service-area-analysis-layer.htm)).
   The service definition written by **Publish OSM Routing Services** uses them; a request can
