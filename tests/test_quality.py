@@ -114,3 +114,14 @@ def test_no_restrictions_given(report):
     summary, _ = report
     assert summary["restrictions"] is None
     assert "Turn restrictions" not in Q.to_markdown(summary)
+
+
+def test_restriction_with_only_an_unknown_via_node():
+    # a relation with no from/to/via ways and a via node that is not on any road:
+    # it is invalid, but there is nowhere to place an issue point (nationwide extracts have these)
+    es, _ = Q.build(CHECKS, log=lambda *_: None)
+    found = []
+    out = Q._restrictions(es, [(1, {"restriction": "no_left_turn"}, [("node", 999999999999, "via")])],
+                          lambda *a: found.append(a))
+    assert out["invalid"] == 1 and out["total"] == 1
+    assert found == []

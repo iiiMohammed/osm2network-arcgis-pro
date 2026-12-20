@@ -450,8 +450,10 @@ def _restrictions(edges, relations, issue):
             continue
         out["invalid"] += 1
         xy = at.get(via_n[0]) if via_n else None
-        if xy is None:
+        if xy is None and (frm or to or via_w):
             xy = mid[(frm or to or via_w)[0]]
+        if xy is None:
+            continue  # nothing on the roads to place the issue at (e.g. only a via node off the roads)
         issue("restriction_invalid", rid, value, xy[0], xy[1], "relation %d: %s" % (rid, "; ".join(problems)))
     return out
 

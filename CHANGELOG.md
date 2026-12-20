@@ -10,7 +10,11 @@ All notable changes are listed here. The format follows
 - Create and Update write the roads straight into the projected feature class: the insert cursor
   projects the WGS 84 geometry, so the scratch feature class, the Project tool and (in Update on
   a file geodatabase) the Append tool are gone. Schema fields are added with one Add Fields call
-  per feature class.
+  per feature class. Riyadh (Pro 3.8): Create 118 s -> 100 s, Update 142 s -> 120 s.
+
+### Fixed
+- Check OSM Data Quality no longer fails on a turn restriction whose only member is a via node
+  off the roads (found on the whole of Saudi Arabia).
 
 ### Changed
 - Update OSM Network Dataset is much faster on file geodatabases. It saves the network's own
