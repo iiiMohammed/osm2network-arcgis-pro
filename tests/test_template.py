@@ -43,7 +43,7 @@ def test_costs_and_restrictions(built):
     # Pro: a time-based impedance must be the travel mode's time attribute (ERROR 030168)
     driving = json.loads(T.MODES[0])
     assert driving["impedanceAttributeName"] == driving["timeAttributeName"] == "DriveTime"
-    assert [json.loads(m)["useHierarchy"] for m in T.MODES] == [True, False, False, True]
+    assert [json.loads(m)["useHierarchy"] for m in T.MODES] == [True, False, False, True, True, False]
     for mode in map(json.loads, T.MODES):
         imp, time = mode["impedanceAttributeName"], mode["timeAttributeName"]
         assert imp == time or attrs[imp].findtext("Units") not in ("Seconds", "Minutes", "Hours", "Days")
@@ -66,10 +66,11 @@ def test_travel_modes(built):
     props = {}
     for p in built.find("Properties").iter("PropertySetProperty"):
         props[p.findtext("Key")] = p.find("Value")
-    assert props["TravelModeCount"].text == "4"
+    assert props["TravelModeCount"].text == "6"
     assert props["DefaultTravelModeName"].text == "Driving"
-    modes = [json.loads(props["TravelMode%d" % k].text) for k in range(4)]
-    assert [m["name"] for m in modes] == ["Driving", "Walking", "Cycling", "Driving Distance"]
+    modes = [json.loads(props["TravelMode%d" % k].text) for k in range(6)]
+    assert [m["name"] for m in modes] == ["Driving", "Walking", "Cycling", "Driving Distance",
+                                          "Driving Avoiding Highways", "Driving Without Hierarchy"]
     attrs = set(names(built, "EvaluatedNetworkAttribute"))
     for m in modes:
         assert m["impedanceAttributeName"] in attrs
@@ -77,8 +78,14 @@ def test_travel_modes(built):
         assert set(m["restrictionAttributeNames"]) <= attrs
         usage = {p["attributeName"]: p["value"] for p in m["attributeParameterValues"]}
         for r in m["restrictionAttributeNames"]:
-            assert usage[r] == (5 if "Avoid" in r else -1), r
+            want = 2 if r == "Driving: Avoid Limited Access Roads" else 5
+            assert usage[r] == (want if "Avoid" in r else -1), r
     assert modes[3]["impedanceAttributeName"] == "Length"
+    # alternatives: same time cost as Driving, one avoids motorways, one drops the hierarchy
+    assert "Driving: Avoid Limited Access Roads" in modes[4]["restrictionAttributeNames"]
+    assert "Driving: Avoid Limited Access Roads" not in modes[0]["restrictionAttributeNames"]
+    assert modes[4]["impedanceAttributeName"] == modes[5]["impedanceAttributeName"] == "DriveTime"
+    assert (modes[4]["useHierarchy"], modes[5]["useHierarchy"]) == (True, False)
     assert modes[3]["timeAttributeName"] == "DriveTime"
 
 

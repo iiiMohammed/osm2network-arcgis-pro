@@ -68,7 +68,7 @@ def main(osm_file, work):
     modes = arcpy.nax.GetTravelModes(nd)
     drv = modes["Driving"]
     assert drv.impedance == "DriveTime" and drv.timeAttributeName == "DriveTime", (drv.impedance, drv.timeAttributeName)
-    assert drv.useHierarchy, "Driving should use hierarchy"
+    assert drv.useHierarchy == "USE_HIERARCHY", drv.useHierarchy
 
     # a route along a road through a signal node: DriveTime must exceed the edges' own minutes
     car_edges = []

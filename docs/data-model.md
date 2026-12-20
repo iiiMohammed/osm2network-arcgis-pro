@@ -37,6 +37,7 @@ Names in *italics* below are tool defaults; you can change the feature dataset a
 | `roundabout` | Short | 1 on `junction=roundabout` (road class 5 in directions) |
 | `unpaved` | Short | 1 when `surface` is in the unpaved group of the [OSM wiki Key:surface](https://wiki.openstreetmap.org/wiki/Key:surface) or `tracktype` is grade2-grade5. Car speed is capped by surface and tracktype as in the [OSRM car profile](https://github.com/Project-OSRM/osrm-backend/blob/master/profiles/car.lua) (`surface_speeds`, `tracktype_speeds`: gravel 40 km/h, earth 20, sand 20, mud 10, grade3 30, ...) |
 | `toll` | Short | 1 on `toll=yes` |
+| `limited` | Short | 1 on a limited access road: `highway=motorway`, `motorway_link`, or `motorroad=yes` ([OSM wiki: Key:motorroad](https://wiki.openstreetmap.org/wiki/Key:motorroad)) |
 | `name_ar`, `name_en` | Text | Street names for directions: `name:ar` / `name:en`, each falling back to `name` |
 | `lang_ar`, `lang_en` | Text | `ar` and `en`, the language of those names for directions |
 
@@ -120,6 +121,7 @@ Walking is 5 km/h and cycling 15 km/h (6 km/h when pushing).
 | `Cycling: Avoid Private Roads` | Restriction (avoid high, ×5) | | `bike_prv` |
 | `Driving: Avoid Unpaved Roads` | Restriction (avoid high, ×5) | | `unpaved` |
 | `Driving: Avoid Toll Roads` | Restriction (avoid medium, ×2) | | `toll`; in no travel mode by default, add it to a custom one |
+| `Driving: Avoid Limited Access Roads` | Restriction (avoid medium, ×2, Esri's default) | | `limited`; used by Driving Avoiding Highways |
 | `Walking: Avoid Stairways` | Restriction (avoid high, ×5) | | `highway=steps` |
 | `RoadClass` | Descriptor | | `highway`: 5 roundabout, 2 motorway/trunk, 3 links, 6 primary/secondary, 1 other (used by directions) |
 | `Hierarchy` | Hierarchy | | `highway`: 1 motorway/trunk, 2 primary/secondary, 3 other (links take their road's level) |
@@ -147,11 +149,29 @@ services that ask for it.
 | Driving Distance | Automobile | Length (time: DriveTime) | as Driving | at dead ends and intersections | yes |
 | Walking | Walk | WalkTime | Walking: Not Allowed, Walking: Avoid Private Roads, Walking: Avoid Stairways | allowed | no |
 | Cycling | Other | BikeTime | Cycling: Oneway, Cycling: Not Allowed, Cycling: Avoid Private Roads | at dead ends and intersections | no |
+| Driving Avoiding Highways | Automobile | DriveTime | as Driving, plus Driving: Avoid Limited Access Roads | at dead ends and intersections | yes |
+| Driving Without Hierarchy | Automobile | DriveTime | as Driving | at dead ends and intersections | no |
 
 Driving modes use the hierarchy and walking does not, as in Esri's travel modes ("Driving travel
 modes use hierarchy, but walking modes don't", [ArcGIS Pro: Travel modes](https://pro.arcgis.com/en/pro-app/latest/help/analysis/networks/travel-modes.htm)),
 so through routes keep to main roads. Avoid usage values follow Esri's scale (avoid high 5,
 avoid medium 2).
+
+### Alternative routes
+
+Two modes give a different route between the same points, as the travel modes of ArcGIS Online
+do ([Configure travel modes](https://doc.esri.com/en/arcgis-online/latest/reference/travel-modes.html)):
+**Driving Avoiding Highways** uses Esri's *Avoid Limited Access Roads* restriction, and
+**Driving Without Hierarchy** "considers all the streets and doesn't prefer higher-order
+streets", which suits short trips in a city (ArcGIS Online services switch back to the hierarchy
+beyond 80 km).
+
+A routing service can also find an alternative to any route without changes to the network:
+solve again with the first route as a **scaled-cost line barrier** (`BarrierType` 1, for example
+`ScaledTimeFactor` 3), which makes the streets of the first route slower, so the solver looks
+for another way ([ArcGIS Pro: Route input data types, LineBarriers](https://pro.arcgis.com/en/pro-app/latest/arcpy/network-analyst/route-input-data-types.htm)).
+The reported time of that route includes the scaling on streets it still shares with the first.
+`tests/arcgis/alternatives_test.py` checks both approaches in ArcGIS Pro.
 
 ## Barriers and traffic control
 

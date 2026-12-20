@@ -276,6 +276,12 @@ def unpaved(tags):
     return tags.get("surface") in UNPAVED_SURFACES or tags.get("tracktype") in UNPAVED_TRACKTYPES
 
 
+def is_limited_access(tags):
+    """Limited access road: highway=motorway(_link), or motorroad=yes (OSM wiki Key:motorroad,
+    "a road with motorway-like access restrictions")."""
+    return tags.get("highway") in ("motorway", "motorway_link") or tags.get("motorroad") == "yes"
+
+
 def is_toll(tags):
     return tags.get("toll") in ("yes", "true", "1") or tags.get("barrier") == "toll_booth"
 

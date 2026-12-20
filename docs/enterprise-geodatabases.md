@@ -6,6 +6,11 @@ file (`.sde`) as **Output Geodatabase**.
 
 ## Before you start
 
+- ArcGIS Pro Standard or Advanced, with the Network Analyst extension. Basic cannot create feature
+  classes, feature datasets or tables in an enterprise geodatabase
+  ([ArcGIS Pro license levels](https://pro.arcgis.com/en/pro-app/latest/get-started/license-levels.htm))
+  or run [Register As Versioned](https://pro.arcgis.com/en/pro-app/latest/tool-reference/data-management/register-as-versioned.htm).
+  See [Licensing](../README.md#licensing).
 - ArcGIS Pro needs the database client for the DBMS: PostgreSQL works out of the box, SQL Server
   needs the Microsoft ODBC Driver for SQL Server and Oracle needs the Oracle Client (for example
   Instant Client, 64-bit). See Esri's *Connect to a database* topics for the supported versions.

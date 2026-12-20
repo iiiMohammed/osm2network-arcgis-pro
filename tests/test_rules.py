@@ -88,3 +88,11 @@ def test_is_routable():
     assert rules.modes({"highway": "pedestrian", "area": "yes"}) == (False, True, rules.BIKE_PUSH)
     assert not rules.is_routable({"highway": "service", "area": "yes"})
     assert not rules.is_routable({"highway": "proposed"})
+
+
+def test_limited_access():
+    from osm2network import rules as R
+    assert R.is_limited_access({"highway": "motorway"})
+    assert R.is_limited_access({"highway": "motorway_link"})
+    assert R.is_limited_access({"highway": "trunk", "motorroad": "yes"})
+    assert not R.is_limited_access({"highway": "trunk"})

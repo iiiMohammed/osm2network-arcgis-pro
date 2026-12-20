@@ -44,6 +44,8 @@ RESTR = [
     ("Driving: Avoid Unpaved Roads", "!unpaved! == 1", "!unpaved! == 1", AVOID_HIGH),
     # not in the default travel modes; turn it on in a custom travel mode
     ("Driving: Avoid Toll Roads", "!toll! == 1", "!toll! == 1", AVOID_MEDIUM),
+    # motorways and motorroads; Esri's default usage is avoid medium
+    ("Driving: Avoid Limited Access Roads", "!limited! == 1", "!limited! == 1", AVOID_MEDIUM),
     ("Walking: Avoid Stairways", "!highway! == 'steps'", "!highway! == 'steps'", AVOID_HIGH),
 ]
 
@@ -285,30 +287,37 @@ DRIVING_RESTR = ["Driving: Oneway", "Driving: Not Allowed", "Driving: Avoid Priv
                  "Driving: Avoid Unpaved Roads"]
 
 
+# Travel modes that give a different route between the same points (alternatives), as
+# ArcGIS Online's travel modes do: Esri's Avoid Limited Access Roads restriction (usage
+# avoid medium, Esri's default) and driving without hierarchy, which "considers all the
+# streets and doesn't prefer higher-order streets" (ArcGIS Online, Configure travel modes).
+AVOID_HIGHWAYS_MODE = "Driving Avoiding Highways"
+NO_HIERARCHY_MODE = "Driving Without Hierarchy"
+
+
 def travel_modes(traffic=False):
-    """Travel modes; with traffic, Driving uses the time-aware TravelTime cost."""
+    """Travel modes; with traffic, the driving time modes use the time-aware TravelTime cost."""
     drive = TRAFFIC_ATTRIBUTE if traffic else "DriveTime"
-    return [travel_mode("Driving", "AUTOMOBILE", drive, DRIVING_RESTR, "esriNFSBAtDeadEndsAndIntersections",
-                        hierarchy=True)] + MODES[1:-1] + [
-        travel_mode("Driving Distance", "AUTOMOBILE", "Length", DRIVING_RESTR,
-                    "esriNFSBAtDeadEndsAndIntersections", time_attr=drive, hierarchy=True)]
+    car = "esriNFSBAtDeadEndsAndIntersections"
+    return [
+        # "Driving travel modes use hierarchy, but walking modes don't" (ArcGIS Pro, Travel modes):
+        # routes keep to main roads as a driver would
+        travel_mode("Driving", "AUTOMOBILE", drive, DRIVING_RESTR, car, hierarchy=True),
+        travel_mode("Walking", "WALK", "WalkTime",
+                    ["Walking: Not Allowed", "Walking: Avoid Private Roads", "Walking: Avoid Stairways"],
+                    "esriNFSBAllowBacktrack"),
+        travel_mode("Cycling", "OTHER", "BikeTime",
+                    ["Cycling: Oneway", "Cycling: Not Allowed", "Cycling: Avoid Private Roads"], car),
+        # shortest path by car (Esri's standard "Driving Distance" mode)
+        travel_mode("Driving Distance", "AUTOMOBILE", "Length", DRIVING_RESTR, car, time_attr=drive,
+                    hierarchy=True),
+        travel_mode(AVOID_HIGHWAYS_MODE, "AUTOMOBILE", drive, DRIVING_RESTR + ["Driving: Avoid Limited Access Roads"],
+                    car, hierarchy=True),
+        travel_mode(NO_HIERARCHY_MODE, "AUTOMOBILE", drive, DRIVING_RESTR, car, hierarchy=False),
+    ]
 
 
-MODES = [
-    # "Driving travel modes use hierarchy, but walking modes don't" (ArcGIS Pro, Travel modes):
-    # routes keep to main roads as a driver would
-    travel_mode("Driving", "AUTOMOBILE", "DriveTime", DRIVING_RESTR, "esriNFSBAtDeadEndsAndIntersections",
-                hierarchy=True),
-    travel_mode("Walking", "WALK", "WalkTime",
-                ["Walking: Not Allowed", "Walking: Avoid Private Roads", "Walking: Avoid Stairways"],
-                "esriNFSBAllowBacktrack"),
-    travel_mode("Cycling", "OTHER", "BikeTime",
-                ["Cycling: Oneway", "Cycling: Not Allowed", "Cycling: Avoid Private Roads"],
-                "esriNFSBAtDeadEndsAndIntersections"),
-    # shortest path by car (Esri's standard "Driving Distance" mode)
-    travel_mode("Driving Distance", "AUTOMOBILE", "Length", DRIVING_RESTR,
-                "esriNFSBAtDeadEndsAndIntersections", time_attr="DriveTime", hierarchy=True),
-]
+MODES = travel_modes()
 
 
 # restriction -> expression on the barrier points (junction source) and on the turn features

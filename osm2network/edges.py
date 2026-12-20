@@ -38,6 +38,7 @@ FIELDS = [
     ("roundabout", "SHORT", None, "Roundabout"),
     ("unpaved", "SHORT", None, "Unpaved"),
     ("toll", "SHORT", None, "Toll road"),
+    ("limited", "SHORT", None, "Limited access road"),
     ("name_ar", "TEXT", 255, "Name (Arabic)"),
     ("name_en", "TEXT", 255, "Name (English)"),
     ("lang_ar", "TEXT", 8, "Language of name_ar"),
@@ -45,7 +46,7 @@ FIELDS = [
 ]
 FIELD_NAMES = [f[0] for f in FIELDS]
 # fields added after v0.1.0; Update OSM Network Dataset works without them
-NEWER_FIELDS = ("car_prv", "foot_prv", "bike_prv", "roundabout", "unpaved", "toll",
+NEWER_FIELDS = ("car_prv", "foot_prv", "bike_prv", "roundabout", "unpaved", "toll", "limited",
                 "name_ar", "name_en", "lang_ar", "lang_en")
 
 
@@ -181,6 +182,7 @@ def _emit(seg, seg_ids, wid, tags, car, foot, bike, car_kph, ms, ow, bow, min_le
         minutes(rules.WALK_SPEED) if foot else None,
         minutes(bike) if bike else None,
         int(rules.is_roundabout(tags)), int(bool(rules.unpaved(tags))), int(rules.is_toll(tags)),
+        int(rules.is_limited_access(tags)),
         name_ar, name_en, "ar" if name_ar else None, "en" if name_en else None,
     )
     yield Edge(list(seg), values, (seg_ids[0], seg_ids[-1]))
