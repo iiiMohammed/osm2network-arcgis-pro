@@ -48,6 +48,12 @@ def _speed_profile_param():
     return p
 
 
+def _urban_density_param():
+    p = _param("urban_density", "Slow Untagged Roads in Urban Areas", "GPBoolean", required=False)
+    p.value = rules.URBAN_DENSITY_DEFAULT
+    return p
+
+
 def _traffic_param():
     p = _param("traffic_profiles", "Traffic Profiles (CSV)", "DEFile", required=False)
     p.filter.list = ["csv"]
@@ -119,13 +125,15 @@ class ImportOSMRoads(object):
         kc = _keep_connected_param()
         out = _param("out_roads", "Output Roads", "DEFeatureClass", direction="Output", derived=True)
         sp = _speed_profile_param()
-        return [osm, gdb, fds, sr, ow, kc, out, sp]
+        ud = _urban_density_param()
+        return [osm, gdb, fds, sr, ow, kc, out, sp, ud]
 
     def execute(self, parameters, messages):
         p = parameters
         p[6].value = arcgis_ops.import_osm(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText,
                                            arcgis_ops.DEFAULT_ROADS, p[3].value, bool(p[4].value),
-                                           bool(p[5].value), p[7].valueAsText or rules.DEFAULT_PROFILE)
+                                           bool(p[5].value), p[7].valueAsText or rules.DEFAULT_PROFILE,
+                                           bool(p[8].value))
 
 
 class AddOSMAttributeIndexes(object):
@@ -203,7 +211,8 @@ class CreateOSMNetworkDataset(object):
         out = _param("out_network", "Output Network Dataset", "DENetworkDataset", direction="Output", derived=True)
         sp = _speed_profile_param()
         tr = _traffic_param()
-        return [osm, gdb, fds, name, sr, ow, kc, tz, out, sp, tr]
+        ud = _urban_density_param()
+        return [osm, gdb, fds, name, sr, ow, kc, tz, out, sp, tr, ud]
 
     def isLicensed(self):
         return arcpy.CheckExtension("Network") == "Available"
@@ -213,7 +222,7 @@ class CreateOSMNetworkDataset(object):
         p[8].value = arcgis_ops.complete(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText,
                                          p[3].valueAsText, p[4].value, bool(p[5].value), bool(p[6].value),
                                          p[7].valueAsText or None, p[9].valueAsText or rules.DEFAULT_PROFILE,
-                                         _traffic_value(p[10]))
+                                         _traffic_value(p[10]), bool(p[11].value))
 
 
 class UpdateOSMNetworkDataset(object):
@@ -231,7 +240,8 @@ class UpdateOSMNetworkDataset(object):
         kc = _keep_connected_param()
         out = _param("out_network", "Updated Network Dataset", "DENetworkDataset", direction="Output", derived=True)
         sp = _speed_profile_param()
-        return [nd, osm, kc, out, sp]
+        ud = _urban_density_param()
+        return [nd, osm, kc, out, sp, ud]
 
     def isLicensed(self):
         return arcpy.CheckExtension("Network") == "Available"
@@ -239,7 +249,7 @@ class UpdateOSMNetworkDataset(object):
     def execute(self, parameters, messages):
         p = parameters
         p[3].value = arcgis_ops.update_network(p[0].valueAsText, p[1].valueAsText, bool(p[2].value),
-                                               p[4].valueAsText or rules.DEFAULT_PROFILE)
+                                               p[4].valueAsText or rules.DEFAULT_PROFILE, bool(p[5].value))
 
 
 class CheckOSMNetwork(object):

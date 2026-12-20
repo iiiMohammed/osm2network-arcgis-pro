@@ -96,3 +96,17 @@ def test_limited_access():
     assert R.is_limited_access({"highway": "motorway_link"})
     assert R.is_limited_access({"highway": "trunk", "motorroad": "yes"})
     assert not R.is_limited_access({"highway": "trunk"})
+
+
+def test_urban_factor_only_on_untagged_roads():
+    # Valhalla urban speed over default speed per class (speed_assigner.h, graph.lua)
+    assert rules.car_speed({"highway": "primary"}, urban=True) == round(65 * 57 / 75, 2)
+    assert rules.car_speed({"highway": "primary", "maxspeed": "60"}, urban=True) == rules.car_speed(
+        {"highway": "primary", "maxspeed": "60"})
+    assert rules.car_speed({"highway": "motorway_link"}, urban=True) == round(45 * 0.8 / 0.85, 2)
+    # links of lower classes, living streets and slow service roads keep their speed
+    for t in ({"highway": "secondary_link"}, {"highway": "living_street"},
+              {"highway": "service", "service": "parking_aisle"}):
+        assert rules.car_speed(t, urban=True) == rules.car_speed(t)
+    # the roundabout cap applies after the urban factor
+    assert rules.car_speed({"highway": "primary", "junction": "roundabout"}, urban=True) == 25

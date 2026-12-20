@@ -192,6 +192,7 @@ database connection file (`.sde`). See [Enterprise geodatabases](enterprise-geod
    | Time Zone | The Windows time zone of the roads, for example `Arab Standard Time` for Saudi Arabia. Times of day in analyses are read in this time zone. Default `UTC` |
    | Car Speed Profile | The car speeds used where a road has no usable `maxspeed` tag: `Generic` (default) or `Saudi Arabia`. Tagged speed limits always take precedence |
    | Traffic Profiles | Empty (default) for free-flow times. A profile CSV (an hourly speed factor for each weekday, from data you are licensed to use) makes Driving times depend on the hour and the day of the week. See [traffic profiles](traffic-profiles.md) |
+   | Slow Untagged Roads in Urban Areas | Checked (default): in built-up areas (road density, as in Valhalla) roads without `maxspeed` get a lower default speed, for example primary roads 76%. See [urban density](data-model.md#urban-density) |
 
 3. Click **Run**. When the tool finishes, the network dataset is added to the map.
 
@@ -294,6 +295,7 @@ services around it:
    | New OSM File | The newer `.osm.pbf` or `.osm` file |
    | Keep Only the Largest Connected Network | Leave ticked |
    | Car Speed Profile | The same profile you used when you created the network |
+   | Slow Untagged Roads in Urban Areas | The same setting you used when you created the network |
 
 4. Click **Run**. The tool replaces the rows of `Roads` with the roads from the new file, in the
    same coordinate system, and rebuilds the network. The network dataset, its attributes, travel

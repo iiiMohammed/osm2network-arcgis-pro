@@ -10,7 +10,7 @@ import os
 
 import numpy as np
 
-from . import osmxml, pbf, rules
+from . import density, osmxml, pbf, rules
 
 __all__ = ["Edge", "Barrier", "Turn", "read_osm", "read_extras", "build_edges", "build_turns",
            "keep_largest_components", "FIELDS", "BARRIER_FIELDS", "TURN_FIELDS"]
@@ -115,8 +115,15 @@ def read_osm(path, log=print, extra_tags=()):
     return ways, ids, lons, lats
 
 
-def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rules.DEFAULT_PROFILE):
-    """Yield Edge objects, split at shared nodes (and at split_at node ids), with per-mode times."""
+def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rules.DEFAULT_PROFILE,
+                urban_density=rules.URBAN_DENSITY_DEFAULT):
+    """Yield Edge objects, split at shared nodes (and at split_at node ids), with per-mode times.
+
+    With urban_density, an edge whose first node is in an urban area (density.py) and whose
+    way has no maxspeed gets the urban car speed (rules.URBAN_FACTORS).
+    """
+    rel = density.relative_density(ways, ids, lons, lats) if urban_density and len(ids) else None
+    urban_node = (rel > density.URBAN_DENSITY).tolist() if rel is not None else None
     # how often each node is used: ends count twice so ways always split there
     all_refs = []
     for _, _, refs in ways:
@@ -142,6 +149,12 @@ def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rul
         (car, foot, bike), prv = rules.access(tags)
         car_kph = rules.car_speed(tags, profile) if car else 0
         ms = rules.maxspeed(tags)
+        urban_kph = car_kph
+        if rel is not None and car and ms is None and tags.get("highway") in rules.URBAN_FACTORS:
+            urban_kph = rules.car_speed(tags, profile, urban=True)
+        # the first node of an edge decides, as Valhalla uses the density of the node an edge leaves
+        urban = urban_node if urban_kph != car_kph else None
+        kph = car_kph
         ow = rules.oneway(tags)
         bow = rules.oneway(tags, for_bike=True)
         seg, seg_ids = [], []
@@ -150,16 +163,19 @@ def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rul
             if not found[i]:
                 # missing node (clipped extract): end the current piece here
                 if len(seg) >= 2:
-                    yield from _emit(seg, seg_ids, wid, tags, car, foot, bike, car_kph, ms, ow, bow, min_length, prv)
+                    yield from _emit(seg, seg_ids, wid, tags, car, foot, bike, kph, ms, ow, bow, min_length, prv)
                 seg, seg_ids = [], []
                 continue
+            if not seg:
+                kph = urban_kph if urban and urban[pos[i]] else car_kph
             seg.append((float(lons[pos[i]]), float(lats[pos[i]])))
             seg_ids.append(int(refs[i]))
             if i > 0 and cnt[i] >= 2 and len(seg) >= 2:
-                yield from _emit(seg, seg_ids, wid, tags, car, foot, bike, car_kph, ms, ow, bow, min_length, prv)
+                yield from _emit(seg, seg_ids, wid, tags, car, foot, bike, kph, ms, ow, bow, min_length, prv)
                 seg, seg_ids = [seg[-1]], [seg_ids[-1]]
+                kph = urban_kph if urban and urban[pos[i]] else car_kph
         if len(seg) >= 2:
-            yield from _emit(seg, seg_ids, wid, tags, car, foot, bike, car_kph, ms, ow, bow, min_length, prv)
+            yield from _emit(seg, seg_ids, wid, tags, car, foot, bike, kph, ms, ow, bow, min_length, prv)
 
 
 def _emit(seg, seg_ids, wid, tags, car, foot, bike, car_kph, ms, ow, bow, min_length, prv):

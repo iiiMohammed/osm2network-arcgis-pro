@@ -20,6 +20,13 @@ All notable changes are listed here. The format follows
   results, the Time Zone and Car Speed Profile parameters, and the Driving Distance travel mode.
 
 ### Added
+- **Slow Untagged Roads in Urban Areas** (Create, Update and 2. Import OSM Roads; on by default):
+  Valhalla's road density method. Road density within 2 km decides which areas are urban; there
+  roads without `maxspeed` get Valhalla's urban share of their class default speed (primary 0.76,
+  secondary 0.82, tertiary 0.80, ...). Tagged speed limits are unchanged. Median OD benchmark
+  drive times: Cairo +19%, Al Khobar +11%, Washington +7%, Dubai +5%, Riyadh +5%; London, Berlin,
+  Singapore and Amsterdam, where most roads have `maxspeed`, under +0.1%. The OD CSVs are
+  rebaselined. Adds about 0.5 s to the Python stage for Riyadh. See `docs/data-model.md`.
 - The Benchmark workflow covers cities in several countries (`benchmarks/cities.csv`): Al Khobar,
   Riyadh, Dubai, London, Berlin, Washington DC, Singapore and Cairo. Each city has its own
   pinned extract, speed profile and OD file.

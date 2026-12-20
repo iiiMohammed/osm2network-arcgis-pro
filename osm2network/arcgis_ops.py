@@ -178,7 +178,8 @@ def _register_as_versioned(fds):
         arcpy.management.RegisterAsVersioned(fds, "NO_EDITS_TO_BASE")
 
 
-def _write_edges_wgs84(ways, ids, lons, lats, keep_connected, barriers=(), profile=rules.DEFAULT_PROFILE):
+def _write_edges_wgs84(ways, ids, lons, lats, keep_connected, barriers=(), profile=rules.DEFAULT_PROFILE,
+                       urban_density=rules.URBAN_DENSITY_DEFAULT):
     """Split ways into edges and write them to a WGS 84 scratch feature class.
 
     Returns (scratch feature class, list of edges).
@@ -192,9 +193,10 @@ def _write_edges_wgs84(ways, ids, lons, lats, keep_connected, barriers=(), profi
         arcpy.management.AddField(tmp_fc, name, ftype, field_length=length, field_alias=alias)
 
     _progress("Splitting ways at intersections and computing travel times")
-    _msg("Car speed profile: " + profile)
+    _msg("Car speed profile: %s, urban density speeds: %s" % (profile, "on" if urban_density else "off"))
     split_at = [b.node for b in barriers]
-    edge_list = list(E.build_edges(ways, ids, lons, lats, split_at=split_at, profile=profile))
+    edge_list = list(E.build_edges(ways, ids, lons, lats, split_at=split_at, profile=profile,
+                                   urban_density=urban_density))
     if keep_connected:
         _progress("Keeping the largest connected network for each travel mode")
         edge_list = E.keep_largest_components(edge_list, log=_msg, barriers=barriers)
@@ -275,7 +277,8 @@ def _read_all(osm_file, profile=rules.DEFAULT_PROFILE):
 
 
 def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
-               spatial_ref=None, overwrite=False, keep_connected=True, speed_profile=rules.DEFAULT_PROFILE):
+               spatial_ref=None, overwrite=False, keep_connected=True, speed_profile=rules.DEFAULT_PROFILE,
+               urban_density=rules.URBAN_DENSITY_DEFAULT):
     """Read an OSM file and write a routable road feature class.
 
     With keep_connected, each travel mode is closed on the edges outside its
@@ -306,7 +309,8 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
                                      "Use another geodatabase." % (name, gdb))
     arcpy.management.CreateFeatureDataset(gdb, fds_name, spatial_ref)
 
-    tmp_fc, edge_list = _write_edges_wgs84(ways, ids, lons, lats, keep_connected, barriers, speed_profile)
+    tmp_fc, edge_list = _write_edges_wgs84(ways, ids, lons, lats, keep_connected, barriers, speed_profile,
+                                           urban_density)
     turns = E.build_turns(edge_list, restrictions, log=_msg)
     _progress("Projecting to %s" % spatial_ref.name)
     arcpy.management.Project(tmp_fc, roads, spatial_ref)
@@ -483,14 +487,15 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
 
 def complete(osm_file, gdb, fds_name=DEFAULT_FDS, network_name=DEFAULT_NETWORK,
              spatial_ref=None, overwrite=False, keep_connected=True, time_zone=DEFAULT_TIME_ZONE,
-             speed_profile=rules.DEFAULT_PROFILE, traffic=None):
+             speed_profile=rules.DEFAULT_PROFILE, traffic=None, urban_density=rules.URBAN_DENSITY_DEFAULT):
     roads = import_osm(osm_file, gdb, fds_name, DEFAULT_ROADS, spatial_ref, overwrite, keep_connected,
-                       speed_profile)
+                       speed_profile, urban_density)
     add_indexes(roads)
     return create_network(roads, network_name, time_zone=time_zone, traffic=traffic)
 
 
-def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAULT_PROFILE):
+def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAULT_PROFILE,
+                   urban_density=rules.URBAN_DENSITY_DEFAULT):
     """Reload a network dataset's roads from a newer OSM file and rebuild it.
 
     The network dataset, its attributes and travel modes, and the feature
@@ -521,7 +526,7 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         b_fc, t_fc = extra_names(roads)
         has_extras = arcpy.Exists(b_fc) and arcpy.Exists(t_fc)
         tmp_fc, edge_list = _write_edges_wgs84(ways, ids, lons, lats, keep_connected,
-                                               barriers if has_extras else (), speed_profile)
+                                               barriers if has_extras else (), speed_profile, urban_density)
         if has_extras:
             turns = E.build_turns(edge_list, restrictions, log=_msg)
         else:

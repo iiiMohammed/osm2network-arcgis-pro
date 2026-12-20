@@ -101,6 +101,43 @@ halved and roundabouts are limited to 25 km/h; the minimum is 5 km/h. The tables
 SA and Eastern Province), which are well below the limits. Add a profile for your country by
 adding a table to `SPEED_PROFILES`.
 
+### Urban density
+
+With **Slow Untagged Roads in Urban Areas** (a parameter of Create OSM Network Dataset, Update
+OSM Network Dataset and 2. Import OSM Roads, on by default) roads without `maxspeed` are slower in
+built-up areas. This is Valhalla's method ([`docs/docs/concepts/speeds.md`](https://github.com/valhalla/valhalla/blob/master/docs/docs/concepts/speeds.md),
+"Road density adjustment"; code in `src/mjolnir/graphenhancer.cc` and `src/mjolnir/speed_assigner.h`):
+
+1. Every road segment adds its length to both of its nodes. Roads are the car road classes,
+   their links and `service` roads, but not living streets, driveways, parking aisles,
+   drive-throughs, tracks or paths (Valhalla's `NodeRoadlengths`).
+2. Nodes fall into grid cells of 2^14 × 10^-7 degrees (about 180 m north-south). The density of a
+   cell is the road length in all cells within 2 km divided by their area, in km per km²
+   (`BuildDensityIndex`). The relative density is round(0.7 × density), at most 15.
+3. A node is urban when its relative density is above 8 (`kMaxRuralDensity`), that is from
+   about 12 km of road per km².
+4. An edge whose first node is urban and whose way has no `maxspeed` gets its class default ×
+   the factor below: Valhalla's urban speed for the road class (`urban_rc_speed`) over its
+   default speed (`lua/graph.lua` `default_speed`). Untagged `motorway_link`, `trunk_link` and
+   `primary_link` get 0.8 / 0.85 (`kRampDensityFactor` / `kRampFactor`). Then the slow service,
+   roundabout and surface rules apply as usual.
+
+| `highway` | Factor | Valhalla urban / default (km/h) |
+|---|---|---|
+| motorway | 0.85 | 89 / 105 |
+| trunk | 0.81 | 73 / 90 |
+| primary | 0.76 | 57 / 75 |
+| secondary | 0.82 | 49 / 60 |
+| tertiary | 0.80 | 40 / 50 |
+| unclassified | 0.88 | 35 / 40 |
+| residential | 0.86 | 30 / 35 |
+| service | 0.80 | 20 / 25 |
+| motorway_link, trunk_link, primary_link | 0.94 | 0.8 / 0.85 |
+
+Living streets and `service=parking_aisle|driveway|alley|drive-through` keep their speed (Valhalla
+gives them fixed speeds). Roads near the edge of the extract have less road around them, so they
+count as less dense: use an extract a few km larger than the area you route in.
+
 Walking is 5 km/h and cycling 15 km/h (6 km/h when pushing).
 
 ## Network dataset

@@ -36,6 +36,12 @@ _PROFILE = ("The car speed profile used where a road has no usable maxspeed tag.
             "of Saudi roads. Tagged speed limits always take precedence.",
             "String. One of the profile names in the dialog list, for example \"Generic\" (default) or "
             "\"Saudi Arabia\".")
+_URBAN = ("Slow down roads without a maxspeed tag in built-up areas, as Valhalla does. The road density "
+          "(km of road per square km within 2 km) decides which areas are urban; there the class "
+          "default speed is lowered, for example primary roads to 76%. Tagged speed limits are never "
+          "changed. Checked by default. Uncheck it to use the same default speed everywhere.",
+          "Boolean. True (default) lowers the default speed of untagged roads in urban areas "
+          "(Valhalla's road density method). False uses the class default everywhere.")
 _TRAFFIC = ("Typical time-of-day traffic for the Driving travel mode, from a CSV that you supply. Leave it "
             "empty (the default) for free-flow times. The CSV has the columns day (Sunday..Saturday), hour "
             "(0..23, local time) and speed_factor (0 to 1, observed speed / free-flow speed), or congestion_pct "
@@ -95,6 +101,7 @@ TOOLS = {
             "out_network": ("The network dataset that was created and built.", None),
             "speed_profile": _PROFILE,
             "traffic_profiles": _TRAFFIC,
+            "urban_density": _URBAN,
         },
         "examples": [(
             "CreateOSMNetworkDataset example (stand-alone script)",
@@ -128,6 +135,7 @@ TOOLS = {
             "keep_connected": _KEEP,
             "out_network": ("The updated network dataset.", None),
             "speed_profile": _PROFILE,
+            "urban_density": _URBAN,
         },
         "examples": [(
             "UpdateOSMNetworkDataset example (stand-alone script)",
@@ -240,6 +248,7 @@ TOOLS = {
             "keep_connected": _KEEP,
             "out_roads": ("The road feature class that was written.", None),
             "speed_profile": _PROFILE,
+            "urban_density": _URBAN,
         },
         "examples": [(
             "ImportOSMRoads example (stand-alone script)",

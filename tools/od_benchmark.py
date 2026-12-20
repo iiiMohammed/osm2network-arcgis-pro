@@ -2,7 +2,8 @@
 
   python tools/od_benchmark.py quality   --osm khobar.osm.pbf [--md report.md] [--csv issues.csv] [--json q.json]
   python tools/od_benchmark.py generate  --osm khobar.osm.pbf --od benchmarks/od/khobar.csv [--pairs 300 --seed 1]
-                                         [--profile "Saudi Arabia"]  (same profile for check and rebaseline)
+                                         [--profile "Saudi Arabia"] [--urban-density on|off]
+                                         (same profile and urban density for check and rebaseline)
   python tools/od_benchmark.py check     --osm khobar.osm.pbf --od benchmarks/od/khobar.csv [--md out.md] [--gate]
   python tools/od_benchmark.py rebaseline --osm khobar.osm.pbf --od benchmarks/od/khobar.csv
 
@@ -22,9 +23,10 @@ from osm2network import quality as Q  # noqa: E402
 from osm2network import rules as R  # noqa: E402
 
 
-def _graph(path, profile):
+def _graph(path, profile, urban_density=R.URBAN_DENSITY_DEFAULT):
     ways, ids, lons, lats = E.read_osm(path, log=_log)
-    es = E.keep_largest_components(E.build_edges(ways, ids, lons, lats, profile=profile), log=_log)
+    es = E.keep_largest_components(E.build_edges(ways, ids, lons, lats, profile=profile,
+                                                 urban_density=urban_density), log=_log)
     return B.DriveGraph(es)
 
 
@@ -48,6 +50,8 @@ def main(argv=None):
     ap.add_argument("--name", help="name shown in reports (default: CSV file name)")
     ap.add_argument("--profile", default=R.DEFAULT_PROFILE, choices=sorted(R.SPEED_PROFILES),
                     help="car speed profile, as in the toolbox (use the same one for generate, check and rebaseline)")
+    ap.add_argument("--urban-density", choices=("on", "off"), default="on" if R.URBAN_DENSITY_DEFAULT else "off",
+                    help="slow untagged roads in urban areas, as the toolbox parameter (default: on)")
     ap.add_argument("--pairs", type=int, default=300)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--bands", default="0.5-3,3-10,10-30,30-100", help="straight-line km bands")
@@ -80,7 +84,7 @@ def main(argv=None):
 
     if not a.od:
         ap.error("--od is required for " + a.command)
-    graph = _graph(a.osm, a.profile)
+    graph = _graph(a.osm, a.profile, a.urban_density == "on")
     _log("driving graph: %d nodes, %d directed edges" % (graph.n, len(graph.src)))
 
     if a.command == "generate":

@@ -62,6 +62,8 @@ python tools/od_benchmark.py rebaseline --osm khobar.osm.pbf --od benchmarks/od/
 ```
 
 Pass the same `--profile` (car speed profile, as in the toolbox) to every command for one CSV.
+`--urban-density on|off` matches the toolbox's Slow Untagged Roads in Urban Areas parameter
+(default `on`, as in the toolbox).
 The Saudi CSVs use `--profile "Saudi Arabia"`, Amsterdam uses the default `Generic`.
 
 `generate` picks random trips between driving nodes, with the same number in each straight-line

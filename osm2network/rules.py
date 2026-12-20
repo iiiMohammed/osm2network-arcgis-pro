@@ -64,6 +64,17 @@ FAST_MAXSPEED_FACTOR = 0.92
 SLOW_SERVICE = {"parking_aisle", "driveway", "alley", "drive-through", "drive_through"}
 SLOW_SERVICE_FACTOR = 0.5
 ROUNDABOUT_MAX = 25  # km/h inside roundabouts
+# Urban density (density.py): a road without maxspeed in an urban area (Valhalla relative road
+# density above 8) gets its class default x this factor. Each factor is Valhalla's urban speed
+# for the road class (src/mjolnir/speed_assigner.h urban_rc_speed) over its default speed
+# (lua/graph.lua default_speed), e.g. primary 57/75. Untagged motorway, trunk and primary links
+# get 0.8/0.85, Valhalla's urban over rural ramp factor (kRampDensityFactor / kRampFactor).
+URBAN_DENSITY_DEFAULT = True  # the "Slow Untagged Roads in Urban Areas" parameter
+URBAN_FACTORS = {
+    "motorway": 89 / 105, "trunk": 73 / 90, "primary": 57 / 75, "secondary": 49 / 60, "tertiary": 40 / 50,
+    "unclassified": 35 / 40, "residential": 30 / 35, "service": 20 / 25,
+    "motorway_link": 0.8 / 0.85, "trunk_link": 0.8 / 0.85, "primary_link": 0.8 / 0.85,
+}
 # car speed caps in km/h by surface and tracktype: OSRM car profile (profiles/car.lua
 # surface_speeds, tracktype_speeds)
 SURFACE_SPEEDS = {"cement": 80, "compacted": 80, "fine_gravel": 80, "paving_stones": 60, "metal": 60,
@@ -239,10 +250,11 @@ def modes(tags):
     return access(tags)[0]
 
 
-def car_speed(tags, profile=DEFAULT_PROFILE):
+def car_speed(tags, profile=DEFAULT_PROFILE, urban=False):
     """Car speed in km/h for a way.
 
-    Untagged ways get the profile's class default. A tagged maxspeed gives
+    Untagged ways get the profile's class default, times URBAN_FACTORS when urban is true
+    (the way is in an urban area, see density.py). A tagged maxspeed gives
     MAXSPEED_FACTOR x maxspeed (FAST_MAXSPEED_FACTOR from 100 km/h), capped by the class ceiling; slow service roads
     and roundabouts are slowed further.
     """
@@ -260,6 +272,8 @@ def car_speed(tags, profile=DEFAULT_PROFILE):
         speed = min(ms * factor, ceiling)
     else:
         speed = default
+        if urban and not (hw == "service" and tags.get("service") in SLOW_SERVICE):
+            speed *= URBAN_FACTORS.get(hw, 1.0)
     if hw == "service" and tags.get("service") in SLOW_SERVICE:
         speed *= SLOW_SERVICE_FACTOR
     if tags.get("junction") in ("roundabout", "circular"):
