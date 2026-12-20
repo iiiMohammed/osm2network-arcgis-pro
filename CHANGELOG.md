@@ -7,6 +7,13 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Changed
+- Every speed and turn delay value now comes from a published source. **Saudi Arabia** car
+  speeds are OpenStreetMapSpeeds' measured speeds for Saudi Arabia (rural, suburban or urban by
+  road density, with link and roundabout speeds), applied as Valhalla does; **Generic** is the
+  OSRM car profile (0.8 × `maxspeed`, `maxspeed=none` 140 km/h). Removed values without a
+  source: the per-class speed ceilings, the 0.92 factor from 100 km/h, the 25 km/h roundabout
+  limit and the road-class turn delays (turns are now right 2 s, left 7 s, straight 0 s and
+  U-turn 20 s on every road, as in OSRM). The `motorway` zone code default is 130 km/h (OSRM).
 - Update OSM Network Dataset is much faster on file geodatabases. It saves the network's own
   template, deletes the network dataset, empties the roads, barriers and turns with Truncate
   Table and recreates the network from the template with the same name before one full build.

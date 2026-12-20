@@ -15,6 +15,10 @@ Data
 Credits
 - Default road speeds and junction delays are adapted from the OSRM car profile
   (https://github.com/Project-OSRM/osrm-backend, BSD-2-Clause); no OSRM code is included.
+- The Saudi Arabia speed table in osm2network/rules.py is copied from OpenStreetMapSpeeds
+  default_speeds.json (https://github.com/OpenStreetMapSpeeds/schema), Copyright (c) 2021
+  OpenStreetMapSpeeds, MIT License. Its use follows Valhalla's speed assigner
+  (https://github.com/valhalla/valhalla, MIT); no Valhalla code is included.
 
 ArcGIS and ArcGIS Pro are trademarks of Esri. This project is not affiliated with or
 endorsed by Esri.

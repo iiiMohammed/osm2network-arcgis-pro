@@ -127,22 +127,24 @@ DIRECTIONS_TIME = "DriveTime"
 # Pro 3.8 writes). Road categories come from the Hierarchy attribute ("Secondary"
 # = levels 1-2, "Major" cross road = a more important road than the from road).
 # Applies to every turn between two edges ("global turns"). Values are seconds for
-# right-hand traffic, asymmetric like OSRM's turn model: right 2, left 7, more
-# onto or across a major road, and U-turns 20 s (in Saudi Arabia a median U-turn
-# is often the only legal way to turn left, so it must not be prohibitive).
+# right-hand traffic from the OSRM car profile (profiles/car.lua): its turn sigmoid
+# (turn_penalty 7.5, turn_bias 1.075) at 90 degrees gives right 2.1 s and left 5.4 s plus
+# the 1.9 s oncoming_turn_penalty, straight about 0 s, and u_turn_penalty 20 s. OSRM has
+# no road-class term, so every road category gets the same values. U-turns are not
+# prohibitive: in Saudi Arabia a median U-turn is often the only legal way to turn left.
 TURN_CATEGORY = "{CE072DE5-8C43-4D4F-945B-5FCEB34A7281}"
 TURN_DELAY_ATTRIBUTE = "DriveTime"
 # (angle, from road, to road, cross road, seconds)
 TURN_DELAYS = [
-    ("Straight", "Local", "Local", "None", 0), ("Straight", "Local", "Local", "Local", 2),
-    ("Straight", "Local", "Local", "Major", 6), ("Straight", "Local", "Secondary", "Any", 3),
-    ("Straight", "Secondary", "Local", "Any", 3), ("Straight", "Secondary", "Secondary", "None", 0),
-    ("Straight", "Secondary", "Secondary", "Local", 0.5), ("Straight", "Secondary", "Secondary", "Major", 5),
+    ("Straight", "Local", "Local", "None", 0), ("Straight", "Local", "Local", "Local", 0),
+    ("Straight", "Local", "Local", "Major", 0), ("Straight", "Local", "Secondary", "Any", 0),
+    ("Straight", "Secondary", "Local", "Any", 0), ("Straight", "Secondary", "Secondary", "None", 0),
+    ("Straight", "Secondary", "Secondary", "Local", 0), ("Straight", "Secondary", "Secondary", "Major", 0),
     ("Reverse", "Local", "Local", "Any", 20), ("Reverse", "Local", "Secondary", "Any", 20),
     ("Reverse", "Secondary", "Local", "Any", 20), ("Reverse", "Secondary", "Secondary", "Any", 20),
-    ("Right", "Local", "Local", "Any", 2), ("Right", "Local", "Secondary", "Any", 3),
+    ("Right", "Local", "Local", "Any", 2), ("Right", "Local", "Secondary", "Any", 2),
     ("Right", "Secondary", "Local", "Any", 2), ("Right", "Secondary", "Secondary", "Any", 2),
-    ("Left", "Local", "Local", "Any", 7), ("Left", "Local", "Secondary", "Any", 12),
+    ("Left", "Local", "Local", "Any", 7), ("Left", "Local", "Secondary", "Any", 7),
     ("Left", "Secondary", "Local", "Any", 7), ("Left", "Secondary", "Secondary", "Any", 7),
 ]
 

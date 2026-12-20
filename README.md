@@ -247,8 +247,9 @@ How the tools work inside is in [docs/how-it-works.md](docs/how-it-works.md).
 
 - Traffic, traffic signal delays and time-dependent access (`access:conditional`,
   `opening_hours`) are not modelled.
-- Speeds come from a per-country profile (Generic or Saudi Arabia): 0.8 × `maxspeed` (0.92 from 100 km/h) where it is
-  tagged, a default per road class elsewhere. Add your country in
+- Speeds come from a profile: Generic (the OSRM car profile: 0.8 × `maxspeed` where it is
+  tagged, a default per road class elsewhere) or Saudi Arabia (measured OpenStreetMapSpeeds
+  speeds by road class and rural, suburban or urban area, as Valhalla uses them). Add your country in
   [`osm2network/rules.py`](osm2network/rules.py).
 - No elevation: connectivity is by shared OSM nodes, so bridges and tunnels connect only where
   OSM says they do.

@@ -31,15 +31,17 @@ _KEEP = ("Keep only the largest connected network for each travel mode. When che
          "fail. Uncheck it to keep every road open as tagged in OpenStreetMap.",
          "Boolean. True (default) closes, per travel mode, the roads outside its largest strongly "
          "connected network. False keeps every road as tagged.")
-_PROFILE = ("The car speed profile used where a road has no usable maxspeed tag. Generic uses default "
-            "speeds per road class adapted from the OSRM car profile; Saudi Arabia uses speeds typical "
-            "of Saudi roads. Tagged speed limits always take precedence.",
+_PROFILE = ("The car speed profile. Generic is the OSRM car profile: 0.8 x the tagged maxspeed, or a "
+            "default speed per road class where there is none. Saudi Arabia uses speeds measured from "
+            "public GPS traces in Saudi Arabia (OpenStreetMapSpeeds) per road class and rural, "
+            "suburban or urban area, as Valhalla does; there the maxspeed tag is not used.",
             "String. One of the profile names in the dialog list, for example \"Generic\" (default) or "
             "\"Saudi Arabia\".")
 _URBAN = ("Slow down roads without a maxspeed tag in built-up areas, as Valhalla does. The road density "
           "(km of road per square km within 2 km) decides which areas are urban; there the class "
           "default speed is lowered, for example primary roads to 76%. Tagged speed limits are never "
-          "changed. Checked by default. Uncheck it to use the same default speed everywhere.",
+          "changed. Applies to the Generic profile; Saudi Arabia always uses its rural, suburban and urban "
+          "speeds. Checked by default. Uncheck it to use the same default speed everywhere.",
           "Boolean. True (default) lowers the default speed of untagged roads in urban areas "
           "(Valhalla's road density method). False uses the class default everywhere.")
 _TRAFFIC = ("Typical time-of-day traffic for the Driving travel mode, from a CSV that you supply. Leave it "
