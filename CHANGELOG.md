@@ -25,6 +25,8 @@ All notable changes are listed here. The format follows
   **Driving Without Hierarchy**. `docs/data-model.md` also shows how a service finds an
   alternative to any route with a scaled-cost line barrier; `tests/arcgis/alternatives_test.py`
   checks both in ArcGIS Pro.
+- Country-specific `maxspeed` codes for GB (`nsl_single`, `nsl_dual`, `motorway`),
+  DE (`urban`, `rural`, `living_street`) and RU (`urban`, `rural`, `motorway`, `living_street`).
 - Contributor guide: how to find starter issues (`good first issue`, `help wanted`,
   `no-arcgis-needed`, `needs-arcgis-pro` labels), how changes that need ArcGIS Pro are tested by
   maintainers before merge, and a link to Discussions for questions and ideas.

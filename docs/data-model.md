@@ -79,6 +79,13 @@ the ceiling, which also guards against mistags such as `maxspeed=90` on a reside
 halved and roundabouts are limited to 25 km/h; the minimum is 5 km/h. The tables are in
 [`osm2network/rules.py`](../osm2network/rules.py) (`SPEED_PROFILES`).
 
+The `maxspeed` parser resolves GB `nsl_single`, `nsl_dual` and `motorway`, DE `urban`, `rural`
+and `living_street`, RU `urban`, `rural`, `motorway` and `living_street`, and SA `urban`, `rural`
+and `motorway` using country-specific car limits from the
+[OSM default speed limits](https://wiki.openstreetmap.org/wiki/Default_speed_limits).
+GB values use the same mph conversion as numeric tags. DE `living_street` uses the existing
+6 km/h walking-speed estimate. Other codes retain the generic zone fallback.
+
 | `highway` | Generic default | Generic ceiling | Saudi Arabia default | Saudi Arabia ceiling |
 |---|---|---|---|---|
 | motorway | 90 | 120 | 90 | 120 |

@@ -1,4 +1,42 @@
+import pytest
+
 from osm2network import rules
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    ("GB:nsl_single", 96.56064),
+    ("GB:nsl_dual", 112.65408),
+    ("GB:motorway", 112.65408),
+    ("DE:urban", 50),
+    ("DE:rural", 100),
+    ("DE:living_street", 6),
+    ("RU:urban", 60),
+    ("RU:rural", 90),
+    ("RU:motorway", 110),
+    ("RU:living_street", 20),
+    ("  gB:NSL_SINGLE  ", 96.56064),
+    ("GB:nsl_dual; GB:nsl_single", 96.56064),
+    ("DE:rural;80", 80),
+    ("GB:nsl_dual;60 mph", 96.56064),
+    ("ZZ:rural", 90),
+    ("SA:rural", 120),
+    ("GB:unknown", None),
+])
+def test_country_maxspeed_codes(value, expected):
+    actual = rules.parse_maxspeed(value)
+    if expected is None:
+        assert actual is None
+    else:
+        assert actual == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(("highway", "code", "expected"), [
+    ("trunk", "GB:nsl_single", 77.25),
+    ("trunk", "DE:rural", 92),
+    ("primary", "RU:urban", 48),
+])
+def test_country_maxspeed_changes_car_speed(highway, code, expected):
+    assert rules.car_speed({"highway": highway, "maxspeed": code}) == pytest.approx(expected)
 
 
 def test_maxspeed_parsing():

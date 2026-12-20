@@ -80,7 +80,16 @@ UNPAVED_SURFACES = {"unpaved", "compacted", "fine_gravel", "gravel", "shells", "
 UNPAVED_TRACKTYPES = {"grade2", "grade3", "grade4", "grade5"}
 # maxspeed zone codes ("SA:urban", "DE:rural") -> km/h when the country is not listed
 ZONE_SPEEDS = {"urban": 50, "rural": 90, "trunk": 110, "motorway": 120, "living_street": 20, "walk": 6}
-COUNTRY_ZONE_SPEEDS = {"SA": {"urban": 50, "rural": 120, "motorway": 120}}
+MPH_TO_KPH = 1.609344
+# Car limits from https://wiki.openstreetmap.org/wiki/Default_speed_limits
+# Code spellings: https://wiki.openstreetmap.org/wiki/Key:maxspeed#Implicit_maxspeed_values
+# Germany's walking-speed zone uses the same estimate as maxspeed=walk.
+COUNTRY_ZONE_SPEEDS = {
+    "DE": {"urban": 50, "rural": 100, "living_street": ZONE_SPEEDS["walk"]},
+    "GB": {"nsl_single": 60 * MPH_TO_KPH, "nsl_dual": 70 * MPH_TO_KPH, "motorway": 70 * MPH_TO_KPH},
+    "RU": {"urban": 60, "rural": 90, "motorway": 110, "living_street": 20},
+    "SA": {"urban": 50, "rural": 120, "motorway": 120},
+}
 
 CAR_SPEED = {k: v[0] for k, v in SPEED_PROFILES[DEFAULT_PROFILE].items()}
 WALK_SPEED = 5.0     # km/h
@@ -145,7 +154,7 @@ def parse_maxspeed(value):
             v = float(m.group(1))
             unit = m.group(2)
             if unit == "mph":
-                v *= 1.609344
+                v *= MPH_TO_KPH
             elif unit == "knots":
                 v *= 1.852
             if v > 0:
