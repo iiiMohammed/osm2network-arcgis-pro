@@ -54,6 +54,11 @@ _TRAFFIC = ("Typical time-of-day traffic for the Driving travel mode, from a CSV
 _TZ = ("The time zone of the roads, as a Windows time zone name. It is stored in the network's time "
        "zone table, so times of day in analyses (and routing services) are read in local time. "
        "Default: UTC.", None)
+_SIDE = ("The side of the road that traffic keeps to. Right (the default) for most countries; Left for "
+         "countries such as the United Kingdom, Japan, Australia and India. With Left the turn delays "
+         "of right and left turns are swapped, because the turn across oncoming traffic is then the "
+         "right turn.",
+         "String. Right (default) or Left.")
 _GDB = ("An existing geodatabase to write to: a file geodatabase (create one in the Catalog pane: "
         "right-click a folder > New > File Geodatabase) or an enterprise geodatabase connection "
         "(.sde) whose user can create feature datasets. In an enterprise geodatabase the feature "
@@ -101,6 +106,7 @@ TOOLS = {
             "out_network": ("The network dataset that was created and built.", None),
             "speed_profile": _PROFILE,
             "traffic_profiles": _TRAFFIC,
+            "driving_side": _SIDE,
             "urban_density": _URBAN,
         },
         "examples": [(
@@ -179,8 +185,13 @@ TOOLS = {
                    "network.",
         "usage": [
             "The report covers names in Arabic and English, speed limits, lanes and one-way tags per "
-            "road class, islands and one-way traps, dead ends, and roads that stop just short of "
-            "another road.",
+            "road class, islands and one-way traps, dead ends, roads that stop just short of "
+            "another road, roads that cross on the same level without a shared node, turn "
+            "restriction relations that routers cannot use, and one-way roads that make a trip take "
+            "more than twice as long one way as back.",
+            "The checks follow the OpenStreetMap wiki pages Key:oneway, Key:layer and "
+            "Relation:restriction. Every point is a candidate to review on the ground or on imagery, "
+            "not an automatic fix.",
             "It reads the OSM file only; no network dataset or extension is needed.",
             "Optionally writes each problem as a point (WGS 84) so you can find and fix it in "
             "OpenStreetMap, and the report as a Markdown or text file.",
@@ -298,6 +309,7 @@ TOOLS = {
             "time_zone": _TZ,
             "out_network": ("The network dataset that was created and built.", None),
             "traffic_profiles": _TRAFFIC,
+            "driving_side": _SIDE,
         },
         "examples": [(
             "BuildOSMNetworkDataset example (stand-alone script)",

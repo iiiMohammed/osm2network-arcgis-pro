@@ -3,6 +3,7 @@
 | File | What it is |
 |---|---|
 | `tiny.osm` | A hand-written OSM XML file for the edge and reader unit tests |
+| `quality-checks.osm` | A hand-written OSM XML file for the crossing, turn restriction and one-way checks of the data-quality report |
 | `base_template_pro37.xml` | A network dataset template exported by ArcGIS Pro 3.7, for the template tests |
 | `amsterdam-centre-roads.osm.pbf` | The `highway` ways of central Amsterdam and their nodes, for the reader, edge and real-data tests and the ArcGIS Pro smoke test |
 

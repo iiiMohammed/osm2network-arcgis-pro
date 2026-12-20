@@ -20,6 +20,19 @@ All notable changes are listed here. The format follows
   results, the Time Zone and Car Speed Profile parameters, and the Driving Distance travel mode.
 
 ### Added
+- Check OSM Data Quality (and `tools/od_benchmark.py quality`) checks more: the share of driving
+  km whose direction is tagged or implied (`oneway=*`, `junction=roundabout`, `highway=motorway`,
+  as on the OSM wiki page Key:oneway), roads that cross on the same level without a shared node
+  (Key:layer), turn restriction relations with an unknown value, wrong member count or a from/to
+  way that does not end at the via node (Relation:restriction), and random trips timed both ways
+  where one direction takes more than twice as long (one-way roads on the faster route are listed
+  to review). New issue types: `crossing_no_node`, `crossing_no_node_other`,
+  `restriction_invalid`, `oneway_suspect`.
+- **Driving Side** parameter (Right, Left) on Create OSM Network Dataset and 4. Build OSM Network
+  Dataset: with Left, the right and left turn delays swap (left-hand traffic, as in OSRM).
+- More maxspeed zone codes from the OSM wiki "Default speed limits" table: `GB:nsl_single`,
+  `GB:nsl_dual`, `GB:nsl_restricted`, `GB:motorway`, `DE:*`, `FR:*`; a zone code in
+  `maxspeed:type` or `source:maxspeed` is read when `maxspeed` has no number.
 - **Slow Untagged Roads in Urban Areas** (Create, Update and 2. Import OSM Roads; on by default):
   Valhalla's road density method. Road density within 2 km decides which areas are urban; there
   roads without `maxspeed` get Valhalla's urban share of their class default speed (primary 0.76,
