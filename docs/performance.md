@@ -21,6 +21,26 @@ compare rows, not absolute values.
 
 Al Khobar (118,143 edges): Update 856 s before, 77 s now; Create 60 s.
 
+Since then the roads are written straight into the projected feature class (Riyadh: Create
+118 s -> 100 s, Update 142 s -> 120 s; Al Khobar: Create 60 s -> 49 s, Update 77 s -> 69 s).
+Ways to write 327,652 Riyadh edges into a projected feature class, and to empty the roads of a
+network dataset:
+
+| Method | Riyadh |
+|---|---|
+| WKT into a WGS 84 scratch feature class, then Project (before) | 40.6 s |
+| `SHAPE@` polylines in WGS 84, projected by the insert cursor | 107.1 s |
+| `SHAPE@JSON` with `spatialReference` 4326, projected by the insert cursor (now) | 40.4 s, identical coordinates |
+| Delete every road row by row in an edit session (Update before) | 2,914 s |
+| Delete Rows tool on a network source | 2,939 s |
+| Truncate Table on a network source | not allowed (ERROR 001395) |
+
+The insert cursor "projects automatically" when a geometry's spatial reference differs from the
+feature class
+([InsertCursor](https://pro.arcgis.com/en/pro-app/latest/arcpy/data-access/insertcursor-class.htm)),
+so the JSON route removes the scratch feature class and the Project and Append tools at the same
+speed.
+
 What changed:
 
 - **Update** on a file geodatabase now saves the network's own template
