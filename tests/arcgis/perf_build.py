@@ -150,7 +150,9 @@ def main(osm_file, work, label, profile="Generic", time_zone="UTC"):
         t_create = f.read()
     with open(os.path.join(work, label + "_after_update_template.xml"), encoding="utf-8-sig") as f:
         t_update = f.read()
-    result["template_same_after_update"] = t_create == t_update
+    # ids and stamps that a re-created network dataset gets anew
+    volatile = r"<(DSID|ClassID|BuildTime)>[^<]*<|<Key>ClientTag</Key><Value[^>]*>[^<]*<"
+    result["template_same_after_update"] = re.sub(volatile, "", t_create) == re.sub(volatile, "", t_update)
     result["template_tags_after_update"] = after["template_tags"]
     result["travel_modes_after_update"] = sorted(arcpy.nax.GetTravelModes(nd).keys())
 
