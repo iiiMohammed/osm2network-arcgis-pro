@@ -20,6 +20,10 @@ All notable changes are listed here. The format follows
   polygons by default (6.5 times faster than standard in Al Khobar). Measurements and the
   reasoning for each default: [Performance](docs/performance.md).
 
+### Fixed
+- Publish OSM Routing Services no longer fails with ERROR 000647 when the output folder is a
+  relative path.
+
 ### Changed
 - Create and Update read OSM files and prune islands faster, with identical output: node lookup
   by binary search instead of `np.isin`, and strongly connected components with

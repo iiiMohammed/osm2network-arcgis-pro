@@ -868,6 +868,7 @@ def routing_service_definition(nd, out_folder, service_name="OSM_Routing"):
     """
     _check_na()
     try:
+        out_folder = os.path.abspath(out_folder)  # Stage Service needs a full path (ERROR 000647)
         os.makedirs(out_folder, exist_ok=True)
         work = tempfile.mkdtemp(prefix="osm2network_sd_")
         aprx = _blank_project(work)
