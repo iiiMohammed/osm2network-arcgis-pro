@@ -51,6 +51,7 @@ screenshots: install, get OSM data, create, check, route and update.
 ## Contents
 
 - [Requirements](#requirements)
+- [Tested geodatabases](#tested-geodatabases)
 - [Quick start](#quick-start)
 - [Tools](#tools)
 - [Results on Al Khobar](#results-on-al-khobar)
@@ -68,6 +69,25 @@ screenshots: install, get OSM data, create, check, route and update.
 | Licence | Any level for the import; the **Network Analyst** extension to create, update, build and check the network |
 | Input | An OpenStreetMap extract, `.osm.pbf` (recommended) or `.osm` XML |
 | Disk and memory | A small city needs a few MB. A large country needs several GB of memory; clip the extract to your area first |
+
+## Tested geodatabases
+
+The toolbox writes to a file geodatabase or to an enterprise geodatabase through a database
+connection (`.sde`). These combinations were tested with the Al Khobar extract: Create OSM Network
+Dataset, Check OSM Network (30 random routes per travel mode, all solved) and Update OSM Network
+Dataset followed by another check.
+
+| Geodatabase | DBMS and version | Geodatabase release | ArcGIS Pro | Create | Check | Update |
+|---|---|---|---|---|---|---|
+| File geodatabase | (none) | (file) | 3.8 | Passed | Passed | Passed |
+| File geodatabase | (none) | (file) | 3.7 | Passed (Monaco) | Passed (Monaco) | Not tested |
+| Enterprise | PostgreSQL 18.7 with PostGIS 3.7.0 | 12.2 | 3.8 | Passed | Passed | Passed |
+| Enterprise | Microsoft SQL Server 2022 (16.0, CU27) | 12.2 | 3.8 | Passed | Passed | Passed |
+| Enterprise | Oracle AI Database 26ai Free (23.26.3) | 12.2 | 3.8 | Passed | Passed | Passed |
+
+Other DBMS versions and geodatabase releases that ArcGIS Pro supports should work but have not
+been tested. In an enterprise geodatabase the feature dataset is registered as traditional
+versioned after the first build; see [Enterprise geodatabases](docs/enterprise-geodatabases.md).
 
 ## Quick start
 

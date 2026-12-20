@@ -43,7 +43,8 @@ The barrier `access` tag is stored in a field called `osm_access`, because `ACCE
 ## Tested
 
 Al Khobar extract (18,325 edges, 49 turn restrictions), ArcGIS Pro 3.8, enterprise geodatabases
-release 12.2 on PostgreSQL (PostGIS), SQL Server 2022 and Oracle Database 23ai Free. In each one:
+release 12.2 on PostgreSQL 18.7 (PostGIS 3.7.0), SQL Server 2022 (16.0, CU27) and Oracle AI Database
+26ai Free (23.26.3). In each one:
 Create OSM Network Dataset, Check OSM Network (30 routes per travel mode), Update OSM Network
 Dataset, Check OSM Network again and the routing service readiness check all passed, with 90 of
 90 routes solved before and after the update.

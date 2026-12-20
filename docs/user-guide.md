@@ -22,12 +22,26 @@ an extract of Al Khobar, Saudi Arabia, following these steps exactly.
 | You need | Notes |
 |---|---|
 | ArcGIS Pro 3.x | Tested on 3.7 and 3.8 |
+| A geodatabase | A file geodatabase, or an enterprise geodatabase in PostgreSQL, SQL Server or Oracle (see [Tested geodatabases](#tested-geodatabases)) |
 | Network Analyst extension | Needed to create, update and check the network. Importing roads works without it |
 | An OpenStreetMap extract | `.osm.pbf` (recommended) or `.osm` XML. Start with a small area |
 | A local folder for your data | The examples use `C:\GIS` |
 
 The toolbox needs no extra Python packages and no other software. Apart from the optional
 **1. Download OSM Extract** tool, it does not connect to the internet.
+
+### Tested geodatabases
+
+| Geodatabase | DBMS and version | Geodatabase release | ArcGIS Pro | Create | Check | Update |
+|---|---|---|---|---|---|---|
+| File geodatabase | (none) | (file) | 3.8 | Passed | Passed | Passed |
+| File geodatabase | (none) | (file) | 3.7 | Passed (Monaco) | Passed (Monaco) | Not tested |
+| Enterprise | PostgreSQL 18.7 with PostGIS 3.7.0 | 12.2 | 3.8 | Passed | Passed | Passed |
+| Enterprise | Microsoft SQL Server 2022 (16.0, CU27) | 12.2 | 3.8 | Passed | Passed | Passed |
+| Enterprise | Oracle AI Database 26ai Free (23.26.3) | 12.2 | 3.8 | Passed | Passed | Passed |
+
+Create, Check and Update were run with the Al Khobar extract; every check solved all of its
+routes. For enterprise geodatabases see [Enterprise geodatabases](enterprise-geodatabases.md).
 
 ## Step 1. Download the toolbox
 
