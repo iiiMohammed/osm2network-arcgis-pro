@@ -194,7 +194,7 @@ hierarchy is there for that mode and for clients and services that ask for it.
 | Driving With Hierarchy | Automobile | DriveTime | as Driving | at dead ends and intersections | yes |
 
 Esri's own driving modes use the hierarchy ([ArcGIS Pro: Travel modes](https://pro.arcgis.com/en/pro-app/latest/help/analysis/networks/travel-modes.htm)),
-which is faster but does not guarantee the optimal route
+which is faster but "may result in a solution with a slightly higher cost"
 ([Hierarchy](https://pro.arcgis.com/en/pro-app/latest/help/analysis/networks/hierarchy.htm)).
 This toolbox keeps results exact by default: Driving, Driving Distance and Driving Avoiding
 Highways solve without it, and **Driving With Hierarchy** offers the faster solve. Avoid usage values follow Esri's scale (avoid high 5,

@@ -242,6 +242,10 @@ How the tools work inside is in [docs/how-it-works.md](docs/how-it-works.md).
   Enterprise portal's routing services (Map Viewer directions and analysis, Route, Service Area,
   Closest Facility and more), or to write a service definition for any ArcGIS Server site. See
   [Publish routing services](docs/publish-routing-services.md).
+- **Calling the services:** results are exact by default; a request can ask for the faster
+  hierarchy (travel mode **Driving With Hierarchy**) or generalized service area polygons. Speed
+  and accuracy of each option and example requests for every solver:
+  [Using the routing services](docs/using-routing-services.md).
 
 ## Limitations
 
