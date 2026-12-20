@@ -15,6 +15,9 @@ All notable changes are listed here. The format follows
   Update OSM Network Dataset still fills networks made by 0.1.x, which call it `access`.
 - An intermediate dataset that cannot be deleted (locked by another process) now gives a warning
   instead of failing the tool.
+- User guide: new ArcGIS Pro 3.8 screenshots of the current tools on Al Khobar (Time Zone, Car
+  Speed Profile and Check OSM Data Quality are now visible), updated run numbers and route
+  results, the Time Zone and Car Speed Profile parameters, and the Driving Distance travel mode.
 
 ### Added
 - Speed benchmark scripts for ArcGIS Pro in `tests/arcgis/`: `perf_build.py` (wall time of each

@@ -140,14 +140,17 @@ database connection file (`.sde`). See [Enterprise geodatabases](enterprise-geod
    | Coordinate System | Leave empty to use the WGS 84 UTM zone at the center of your data, or pick a projected coordinate system |
    | Overwrite Existing Feature Dataset | Tick to replace an earlier run in the same geodatabase |
    | Keep Only the Largest Connected Network | Leave ticked. It stops routes from failing on small isolated pieces of road. See [how it works](how-it-works.md#largest-connected-network) |
+   | Time Zone | The Windows time zone of the roads, for example `Arab Standard Time` for Saudi Arabia. Times of day in analyses are read in this time zone. Default `UTC` |
+   | Car Speed Profile | The car speeds used where a road has no usable `maxspeed` tag: `Generic` (default) or `Saudi Arabia`. Tagged speed limits always take precedence |
    | Traffic Profiles | Empty (default) for free-flow times. A profile CSV (an hourly speed factor for each weekday, from data you are licensed to use) makes Driving times depend on the hour and the day of the week. See [traffic profiles](traffic-profiles.md) |
 
 3. Click **Run**. When the tool finishes, the network dataset is added to the map.
 
    ![The new network dataset on the map with the run details](images/run-create-result.png)
 
-4. Click **View Details** > **Messages** to see what the tool did. For Al Khobar: 6,022 OSM
-   ways became 18,263 network edges, and the whole run took about 14 seconds.
+4. Click **View Details** > **Messages** to see what the tool did. For Al Khobar (with
+   the Saudi Arabia speed profile): 6,036 OSM ways became 18,419 network edges, and the whole
+   run took about 26 seconds.
 
    ![Messages of Create OSM Network Dataset](images/run-create-messages.png)
 
@@ -160,7 +163,7 @@ junctions:
 |---|---|
 | `OSM` | Feature dataset in the chosen projected coordinate system |
 | `Roads` | One line per network edge, with OSM attributes, access, direction and travel times |
-| `OSM_ND` | The network dataset with the Driving, Walking and Cycling travel modes |
+| `OSM_ND` | The network dataset with the Driving, Walking, Cycling and Driving Distance travel modes |
 | `OSM_ND_Junctions` | Junctions created when the network was built |
 
 Every field and rule is described in [data-model.md](data-model.md).
@@ -196,7 +199,8 @@ OD Cost Matrix, Location-Allocation and Vehicle Routing Problem.
 1. On the **Analysis** tab, open **Network Analysis** > **Network Data Source** and select the
    `OSM_ND` network dataset (or its layer in the map).
 2. Choose **Network Analysis** > **Route**. A Route layer is added to the map.
-3. On the **Route Layer** tab, set **Mode** to **Driving**, **Walking** or **Cycling**.
+3. On the **Route Layer** tab, set **Mode** to **Driving**, **Walking** or **Cycling** (or
+   **Driving Distance** for the shortest instead of the fastest car route).
 4. Click **Create Features** and add two or more stops on the map.
 5. Click **Run**.
 
@@ -205,7 +209,7 @@ Routes between the Khobar Water Tower and Al-Rashed Mall, one per travel mode:
 | Driving | Walking | Cycling |
 |---|---|---|
 | ![Driving route](images/map-route-driving.png) | ![Walking route](images/map-route-walking.png) | ![Cycling route](images/map-route-cycling.png) |
-| 7.4 min, 7.55 km | 81.0 min, 6.75 km | 27.7 min, 6.92 km |
+| 9.5 min, 8.87 km | 81.0 min, 6.75 km | 27.9 min, 6.97 km |
 
 **In Python** (the Python window in Pro, or `propy.bat`):
 
@@ -240,6 +244,7 @@ services around it:
    | Network Dataset to Update | A network dataset made by this toolbox |
    | New OSM File | The newer `.osm.pbf` or `.osm` file |
    | Keep Only the Largest Connected Network | Leave ticked |
+   | Car Speed Profile | The same profile you used when you created the network |
 
 4. Click **Run**. The tool replaces the rows of `Roads` with the roads from the new file, in the
    same coordinate system, and rebuilds the network. The network dataset, its attributes, travel
@@ -248,7 +253,7 @@ services around it:
    ![Messages of Update OSM Network Dataset](images/run-update-messages.png)
 
    The messages report the edge count before and after. In this example the same file was used,
-   so both are 18,263; the run took about a minute. The automated test creates a network from
+   so both are 18,419; the run took about a minute. The automated test creates a network from
    an older, smaller extract (about half the roads), updates it with the full extract, and checks
    that the edge count grows and every test route still solves.
 
