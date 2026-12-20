@@ -232,12 +232,8 @@ Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the
 
 ## Credits and data licence
 
-The idea of a geoprocessing toolbox that builds a network dataset from OpenStreetMap comes from
-the *OpenStreetMap Models* toolbox in
-[GASCUK/OpenStreetMap-ArcGIS](https://github.com/GASCUK/OpenStreetMap-ArcGIS). That toolbox ran
-on ArcMap with the ArcGIS Editor for OpenStreetMap and does not run in ArcGIS Pro. OSM2Network is
-an independent implementation for ArcGIS Pro and contains no code from it. Default speeds are
-adapted from the [OSRM](https://github.com/Project-OSRM/osrm-backend) profiles.
+OSM2Network is an independent implementation for ArcGIS Pro. Default speeds are adapted from the
+[OSRM](https://github.com/Project-OSRM/osrm-backend) profiles.
 
 Map data in the screenshots and in the test extract is © OpenStreetMap contributors, available
 under the [Open Database License](https://www.openstreetmap.org/copyright). Networks you build
