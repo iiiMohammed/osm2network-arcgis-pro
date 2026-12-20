@@ -186,6 +186,12 @@ def _register_as_versioned(fds):
         arcpy.management.RegisterAsVersioned(fds, "NO_EDITS_TO_BASE")
 
 
+def _add_fields(table, fields):
+    """Add (name, type, length, alias) fields in one Add Fields call instead of one Add Field each."""
+    arcpy.management.AddFields(table, [[name, ftype, alias or "", length or "", "", ""]
+                                       for name, ftype, length, alias in fields])
+
+
 def _write_edges_wgs84(ways, ids, lons, lats, keep_connected, barriers=(), profile=rules.DEFAULT_PROFILE,
                        urban_density=rules.URBAN_DENSITY_DEFAULT):
     """Split ways into edges and write them to a WGS 84 scratch feature class.
@@ -197,8 +203,7 @@ def _write_edges_wgs84(ways, ids, lons, lats, keep_connected, barriers=(), profi
     tmp_fc = arcpy.CreateUniqueName("osm_roads_wgs84", scratch)
     arcpy.management.CreateFeatureclass(scratch, os.path.basename(tmp_fc), "POLYLINE",
                                         spatial_reference=wgs84)
-    for name, ftype, length, alias in E.FIELDS:
-        arcpy.management.AddField(tmp_fc, name, ftype, field_length=length, field_alias=alias)
+    _add_fields(tmp_fc, E.FIELDS)
 
     _progress("Splitting ways at intersections and computing travel times")
     _msg("Car speed profile: %s, urban density speeds: %s" % (profile, "on" if urban_density else "off"))
@@ -239,11 +244,9 @@ def _load_extras(roads, barriers, turns, spatial_ref, replace=False, versioned=F
     b_fc, t_fc = extra_names(roads)
     if not replace:
         arcpy.management.CreateFeatureclass(fds, os.path.basename(b_fc), "POINT", spatial_reference=spatial_ref)
-        for name, ftype, length, alias in E.BARRIER_FIELDS:
-            arcpy.management.AddField(b_fc, name, ftype, field_length=length, field_alias=alias)
+        _add_fields(b_fc, E.BARRIER_FIELDS)
         arcpy.na.CreateTurnFeatureClass(fds, os.path.basename(t_fc), 2)
-        for name, ftype, length, alias in E.TURN_FIELDS:
-            arcpy.management.AddField(t_fc, name, ftype, field_length=length, field_alias=alias)
+        _add_fields(t_fc, E.TURN_FIELDS)
     # sources of an existing network dataset can only be edited in an edit session
     editor = arcpy.da.Editor(os.path.dirname(fds)) if replace else None
     if editor:
