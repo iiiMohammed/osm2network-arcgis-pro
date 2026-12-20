@@ -854,7 +854,8 @@ def routing_service_definition(nd, out_folder, service_name="OSM_Routing"):
 # ---------------------------------------------------------------------------
 
 def quality_report(osm_file, out_issues=None, out_report=None):
-    """Report name, speed-limit, lane and one-way coverage and connectivity problems.
+    """Report name, speed-limit, lane and one-way coverage, connectivity, crossing, turn restriction
+    and one-way direction problems.
 
     Writes the issues as points (WGS 84) to out_issues and the report as
     Markdown to out_report when given. Returns the summary dict.
@@ -864,17 +865,26 @@ def quality_report(osm_file, out_issues=None, out_report=None):
     es, tags = Q.build(osm_file, log=_msg)
     if not es:
         raise arcpy.ExecuteError("No routable roads found in " + osm_file)
+    _progress("Reading turn restrictions")
+    relations = Q.read_restrictions(osm_file)
     _progress("Checking the roads")
-    summary, issues = Q.analyze(es, tags)
+    summary, issues = Q.analyze(es, tags, restrictions=relations)
     c = summary["coverage_pct"]
     _msg("Driving network: %.1f km. Named %.1f%%, Arabic name %.1f%%, English name %.1f%%, maxspeed %.1f%%, "
-         "lanes %.1f%%, explicit oneway on major roads %.1f%%."
-         % (summary["car_km"], c["named"], c["name_ar"], c["name_en"], c["maxspeed"], c["lanes"],
+         "lanes %.1f%%, oneway tagged or implied %.1f%% (major roads %.1f%%)."
+         % (summary["car_km"], c["named"], c["name_ar"], c["name_en"], c["maxspeed"], c["lanes"], c["oneway"],
             summary["major_oneway_tagged_pct"]))
     for mode, r in summary["connectivity"].items():
         _msg("%s: %.1f%% of edges in the main network, %d edges (%.1f km) outside it"
              % (mode.capitalize(), r["main_pct"], r["outside_edges"], r["outside_km"]))
     _msg("Driving dead ends: %d. Near misses: %d." % (summary["dead_ends"], summary["near_misses"]))
+    x, r, t = summary["crossings"], summary["restrictions"], summary["trips"]
+    _msg("Roads crossing on the same level without a shared node: %d between driving roads, %d others."
+         % (x["car"], x["other"]))
+    _msg("Turn restrictions: %d (%d via a node, %d via a way): %d valid, %d invalid, %d cut by the extract edge."
+         % (r["total"], r["via_node"], r["via_way"], r["valid"], r["invalid"], r["outside"]))
+    _msg("Trips timed both ways: %d; %d take more than %g x longer one way (%d one-way roads to review)."
+         % (t["pairs"], t["flagged"], t["ratio"], t["suspect_ways"]))
     _msg("Issues: " + ", ".join("%s %d" % kv for kv in sorted(summary["issue_counts"].items())))
     if out_report:
         with open(out_report, "w", encoding="utf-8") as f:
@@ -886,8 +896,9 @@ def quality_report(osm_file, out_issues=None, out_report=None):
             arcpy.management.Delete(out_issues)
         arcpy.management.CreateFeatureclass(folder, name, "POINT", spatial_reference=arcpy.SpatialReference(4326))
         arcpy.management.AddField(out_issues, "issue", "TEXT", field_length=32, field_alias="Issue")
-        arcpy.management.AddField(out_issues, "osm_id", "DOUBLE", field_alias="OSM way id")
-        arcpy.management.AddField(out_issues, "highway", "TEXT", field_length=32, field_alias="Highway class")
+        arcpy.management.AddField(out_issues, "osm_id", "DOUBLE", field_alias="OSM id (way, or relation for restriction_invalid)")
+        arcpy.management.AddField(out_issues, "highway", "TEXT", field_length=32,
+                                  field_alias="Highway class (restriction value for restriction_invalid)")
         arcpy.management.AddField(out_issues, "detail", "TEXT", field_length=255, field_alias="Detail")
         with arcpy.da.InsertCursor(out_issues, ["SHAPE@XY", "issue", "osm_id", "highway", "detail"]) as cur:
             for i in issues:

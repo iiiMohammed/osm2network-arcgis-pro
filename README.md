@@ -147,7 +147,7 @@ Esri licensing pages above and have not been run separately.
 | **Update OSM Network Dataset** | Reloads the roads of an existing network from a newer OSM file and rebuilds it; names, attributes and travel modes stay the same | yes |
 | **Check OSM Network** | Solves random routes per travel mode and reports the success rate; can save the routes | yes |
 | **Publish OSM Routing Services** | Checks a network against what ArcGIS Enterprise routing services need, then publishes it as your portal's routing services or writes a service definition (.sd) with the network analysis capability | yes |
-| **Check OSM Data Quality** | Reports name (Arabic and English), speed limit, lane and one-way coverage, islands, dead ends and near misses in an OSM file; can save the problems as points | no |
+| **Check OSM Data Quality** | Reports name (Arabic and English), speed limit, lane and one-way coverage, islands, dead ends, near misses, crossings without a shared node, broken turn restrictions and suspect one-way roads in an OSM file; can save the problems as points | no |
 | **Step by step** > **1. Download OSM Extract** | Downloads an `.osm.pbf` file from a URL | no |
 | **Step by step** > **2. Import OSM Roads** | Reads the OSM file and writes a routable road feature class | no |
 | **Step by step** > **3. Add OSM Attribute Indexes** | Indexes the fields the network reads | no |

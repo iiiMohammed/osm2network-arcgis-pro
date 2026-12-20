@@ -62,7 +62,7 @@ def main(argv=None):
 
     if a.command == "quality":
         es, tags = Q.build(a.osm, log=_log)
-        summary, issues = Q.analyze(es, tags)
+        summary, issues = Q.analyze(es, tags, restrictions=Q.read_restrictions(a.osm))
         md = Q.to_markdown(summary, "OSM data quality: " + name)
         print(md)
         if a.md:

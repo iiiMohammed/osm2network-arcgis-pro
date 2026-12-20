@@ -356,7 +356,8 @@ class CheckOSMDataQuality(object):
         self.label = "Check OSM Data Quality"
         self.description = ("Reports how complete the roads in an OSM file are before you build a network: "
                             "names in Arabic and English, speed limits, lanes and one-way tags per road class, "
-                            "islands and one-way traps, dead ends and roads that stop just short of another road. "
+                            "islands and one-way traps, dead ends, roads that stop just short of another road, "
+                            "crossings without a shared node, broken turn restrictions and suspect one-way roads. "
                             "Optionally writes each problem as a point so you can fix it in OpenStreetMap.")
         self.canRunInBackground = True
 

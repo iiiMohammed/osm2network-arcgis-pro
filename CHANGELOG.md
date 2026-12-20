@@ -20,6 +20,14 @@ All notable changes are listed here. The format follows
   results, the Time Zone and Car Speed Profile parameters, and the Driving Distance travel mode.
 
 ### Added
+- Check OSM Data Quality (and `tools/od_benchmark.py quality`) checks more: the share of driving
+  km whose direction is tagged or implied (`oneway=*`, `junction=roundabout`, `highway=motorway`,
+  as on the OSM wiki page Key:oneway), roads that cross on the same level without a shared node
+  (Key:layer), turn restriction relations with an unknown value, wrong member count or a from/to
+  way that does not end at the via node (Relation:restriction), and random trips timed both ways
+  where one direction takes more than twice as long (one-way roads on the faster route are listed
+  to review). New issue types: `crossing_no_node`, `crossing_no_node_other`,
+  `restriction_invalid`, `oneway_suspect`.
 - Travel modes for alternative routes: **Driving Avoiding Highways** (new restriction **Driving:
   Avoid Limited Access Roads**, avoid medium as in Esri's services; new field `limited`) and
   **Driving Without Hierarchy**. `docs/data-model.md` also shows how a service finds an

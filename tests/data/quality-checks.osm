@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-made test area for the crossing, turn restriction and one-way checks of the data-quality report:
+     a 1 km square of residential roads whose south side (301) is one-way, so driving back from node 2
+     to node 1 goes around the other three sides; roads that cross the south side without a shared node
+     (305 at grade, 306 on a bridge, 307 a footway); and turn restrictions, some broken on purpose. -->
+<osm version="0.6" generator="osm2network tests">
+  <node id="1" lat="26.3000" lon="50.2000"/>
+  <node id="2" lat="26.3000" lon="50.2100"/>
+  <node id="3" lat="26.3100" lon="50.2100"/>
+  <node id="4" lat="26.3100" lon="50.2000"/>
+  <node id="5" lat="26.2950" lon="50.2050"/>
+  <node id="6" lat="26.3050" lon="50.2050"/>
+  <node id="7" lat="26.2950" lon="50.2070"/>
+  <node id="8" lat="26.3050" lon="50.2070"/>
+  <node id="9" lat="26.2950" lon="50.2030"/>
+  <node id="10" lat="26.3050" lon="50.2030"/>
+  <node id="11" lat="26.3000" lon="50.2130"/>
+  <node id="13" lat="26.3100" lon="50.2150"/>
+  <node id="14" lat="26.3150" lon="50.2100"/>
+  <way id="301">
+    <nd ref="1"/><nd ref="2"/>
+    <tag k="highway" v="residential"/><tag k="oneway" v="yes"/>
+  </way>
+  <way id="302">
+    <nd ref="2"/><nd ref="3"/>
+    <tag k="highway" v="residential"/>
+  </way>
+  <way id="303">
+    <nd ref="3"/><nd ref="4"/>
+    <tag k="highway" v="residential"/>
+  </way>
+  <way id="304">
+    <nd ref="4"/><nd ref="1"/>
+    <tag k="highway" v="residential"/>
+  </way>
+  <way id="305">
+    <nd ref="5"/><nd ref="6"/>
+    <tag k="highway" v="residential"/>
+  </way>
+  <way id="306">
+    <nd ref="7"/><nd ref="8"/>
+    <tag k="highway" v="residential"/><tag k="bridge" v="yes"/><tag k="layer" v="1"/>
+  </way>
+  <way id="307">
+    <nd ref="9"/><nd ref="10"/>
+    <tag k="highway" v="footway"/>
+  </way>
+  <way id="308">
+    <nd ref="2"/><nd ref="11"/>
+    <tag k="highway" v="residential"/>
+  </way>
+  <way id="310">
+    <nd ref="13"/><nd ref="3"/><nd ref="14"/>
+    <tag k="highway" v="residential"/>
+  </way>
+  <!-- valid -->
+  <relation id="401">
+    <member type="way" ref="301" role="from"/><member type="node" ref="2" role="via"/>
+    <member type="way" ref="302" role="to"/>
+    <tag k="type" v="restriction"/><tag k="restriction" v="no_left_turn"/>
+  </relation>
+  <!-- from way does not reach the via node -->
+  <relation id="402">
+    <member type="way" ref="303" role="from"/><member type="node" ref="2" role="via"/>
+    <member type="way" ref="302" role="to"/>
+    <tag k="type" v="restriction"/><tag k="restriction" v="no_right_turn"/>
+  </relation>
+  <!-- unknown value -->
+  <relation id="403">
+    <member type="way" ref="301" role="from"/><member type="node" ref="2" role="via"/>
+    <member type="way" ref="308" role="to"/>
+    <tag k="type" v="restriction"/><tag k="restriction" v="no_left_turm"/>
+  </relation>
+  <!-- two from ways on a restriction that is not no_entry -->
+  <relation id="404">
+    <member type="way" ref="301" role="from"/><member type="way" ref="308" role="from"/>
+    <member type="node" ref="2" role="via"/><member type="way" ref="302" role="to"/>
+    <tag k="type" v="restriction"/><tag k="restriction" v="no_right_turn"/>
+  </relation>
+  <!-- from way is not in the extract -->
+  <relation id="405">
+    <member type="way" ref="999" role="from"/><member type="node" ref="2" role="via"/>
+    <member type="way" ref="302" role="to"/>
+    <tag k="type" v="restriction"/><tag k="restriction" v="no_u_turn"/>
+  </relation>
+  <!-- from way passes through the via node instead of ending there -->
+  <relation id="406">
+    <member type="way" ref="310" role="from"/><member type="node" ref="3" role="via"/>
+    <member type="way" ref="303" role="to"/>
+    <tag k="type" v="restriction"/><tag k="restriction" v="no_left_turn"/>
+  </relation>
+  <!-- via a way: counted, geometry not checked -->
+  <relation id="407">
+    <member type="way" ref="301" role="from"/><member type="way" ref="302" role="via"/>
+    <member type="way" ref="303" role="to"/>
+    <tag k="type" v="restriction"/><tag k="restriction" v="no_u_turn"/>
+  </relation>
+</osm>

@@ -171,8 +171,13 @@ TOOLS = {
                    "network.",
         "usage": [
             "The report covers names in Arabic and English, speed limits, lanes and one-way tags per "
-            "road class, islands and one-way traps, dead ends, and roads that stop just short of "
-            "another road.",
+            "road class, islands and one-way traps, dead ends, roads that stop just short of "
+            "another road, roads that cross on the same level without a shared node, turn "
+            "restriction relations that routers cannot use, and one-way roads that make a trip take "
+            "more than twice as long one way as back.",
+            "The checks follow the OpenStreetMap wiki pages Key:oneway, Key:layer and "
+            "Relation:restriction. Every point is a candidate to review on the ground or on imagery, "
+            "not an automatic fix.",
             "It reads the OSM file only; no network dataset or extension is needed.",
             "Optionally writes each problem as a point (WGS 84) so you can find and fix it in "
             "OpenStreetMap, and the report as a Markdown or text file.",
