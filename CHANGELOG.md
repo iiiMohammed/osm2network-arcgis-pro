@@ -25,6 +25,9 @@ All notable changes are listed here. The format follows
 - More maxspeed zone codes from the OSM wiki "Default speed limits" table: `GB:nsl_single`,
   `GB:nsl_dual`, `GB:nsl_restricted`, `GB:motorway`, `DE:*`, `FR:*`; a zone code in
   `maxspeed:type` or `source:maxspeed` is read when `maxspeed` has no number.
+- The Benchmark workflow covers cities in several countries (`benchmarks/cities.csv`): Al Khobar,
+  Riyadh, Dubai, London, Berlin, Washington DC, Singapore and Cairo. Each city has its own
+  pinned extract, speed profile and OD file.
 - Travel modes for alternative routes: **Driving Avoiding Highways** (new restriction **Driving:
   Avoid Limited Access Roads**, avoid medium as in Esri's services; new field `limited`) and
   **Driving Without Hierarchy**. `docs/data-model.md` also shows how a service finds an

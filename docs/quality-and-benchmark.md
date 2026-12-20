@@ -98,17 +98,28 @@ a method others can repeat (§3.2.4).
 | Where | Data | Gate |
 |---|---|---|
 | `pytest` on every pull request | `tests/data/amsterdam-centre-roads.osm.pbf` and `benchmarks/od/amsterdam-centre.csv` (60 trips) | Yes |
-| **Benchmark** workflow: pull requests that change `osm2network/` or `benchmarks/`, every Monday, and on demand | Al Khobar-Dammam-Dhahran and Riyadh, 300 trips each | Yes |
+| **Benchmark** workflow: pull requests that change `osm2network/` or `benchmarks/`, every Monday, and on demand | The cities in `benchmarks/cities.csv`: 300 trips each in Al Khobar-Dammam-Dhahran and Riyadh, 150 in each other city | Yes |
 
-The Saudi extracts are pinned so that results only change when the code changes. The first run
-cuts the roads out of the Geofabrik GCC states extract and stores them as assets of a
-`bench-data-<date>` pre-release. Later runs download those assets. To move to newer data, change
-`DATA_TAG` in `.github/workflows/benchmark.yml`, let the run build it, then rebaseline the CSVs.
+The cities cover different driving sides, speed units and tagging conventions, so a rule that
+only works for one country shows up:
 
-| Area | Bounding box (lon, lat) |
+| City | Why it is in the set |
 |---|---|
-| Al Khobar-Dammam-Dhahran | 49.95, 26.10 to 50.30, 26.50 |
-| Riyadh | 46.45, 24.45 to 47.00, 24.95 |
+| Al Khobar-Dammam-Dhahran, Riyadh | The Saudi targets (speed profile `Saudi Arabia`) |
+| Dubai | Gulf city outside Saudi Arabia |
+| London | Left-hand traffic, speed limits in mph |
+| Berlin | Zone speed limits such as `DE:urban` ([OSM wiki, Key:maxspeed](https://wiki.openstreetmap.org/wiki/Key:maxspeed)) |
+| Washington, DC | Speed limits in mph |
+| Singapore | Left-hand traffic |
+| Cairo | Arabic names outside Saudi Arabia |
+
+The extracts are pinned so that results only change when the code changes. For each city, the
+data job cuts the roads in its bounding box out of a Geofabrik extract and stores them as an
+asset of the `bench-data-<date>` pre-release. Later runs download that asset. To add a city, add
+a row to `benchmarks/cities.csv` (name, Geofabrik URL, bounding box, speed profile, trips, bands).
+The next run cuts its extract; then generate its CSV with `generate` and commit it. To move to
+newer data, change `DATA_TAG` in `.github/workflows/benchmark.yml`, let the run build it, then
+rebaseline the CSVs.
 
 The quality report and benchmark summary appear on the workflow run page. The issue list and the
 per-trip results are attached as artifacts.

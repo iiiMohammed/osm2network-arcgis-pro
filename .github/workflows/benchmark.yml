@@ -1,9 +1,11 @@
 name: Benchmark
 
-# Data-quality report and fixed OD benchmark on Saudi cities (Al Khobar-Dammam-Dhahran and Riyadh).
-# The OSM extracts are pinned: the first run builds them from Geofabrik and stores them as assets of a
-# pre-release named by DATA_TAG, so every later run routes on exactly the same data. To move to newer
-# data, change DATA_TAG, let the run build it, then rebaseline the CSVs in benchmarks/od/.
+# Data-quality report and fixed OD benchmark on cities in several countries (benchmarks/cities.csv):
+# the Saudi targets (Al Khobar-Dammam-Dhahran, Riyadh) and cities with other driving sides, speed
+# units and tagging habits. The OSM extracts are pinned: the data job cuts each city from Geofabrik
+# once and stores it as an asset of the pre-release DATA_TAG, so every later run routes on the same
+# data. A city added to cities.csv gets its asset on the next run; then generate and commit its CSV.
+# To move to newer data, change DATA_TAG, let the run build it, then rebaseline the CSVs.
 on:
   pull_request:
     paths:
@@ -29,22 +31,32 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      cities: ${{ steps.list.outputs.cities }}
     steps:
       - uses: actions/checkout@v7
-      - name: Build the pinned extracts if they do not exist yet
+      - name: List the cities
+        id: list
+        run: echo "cities=$(python3 tools/cities.py names)" >> "$GITHUB_OUTPUT"
+      - name: Cut the extracts that the pinned release does not have yet
         run: |
-          if gh release view "$DATA_TAG" >/dev/null 2>&1; then echo "using $DATA_TAG"; exit 0; fi
-          sudo apt-get install -y -q osmium-tool
-          curl -sSfL --retry 5 -o gcc.osm.pbf https://download.geofabrik.de/asia/gcc-states-latest.osm.pbf
-          (osmium fileinfo -g header.option.osmosis_replication_timestamp gcc.osm.pbf || date -u +%F) | tee stamp.txt
-          osmium tags-filter -o roads.osm.pbf gcc.osm.pbf w/highway
-          # lon_min,lat_min,lon_max,lat_max
-          osmium extract -s complete_ways -b 49.95,26.10,50.30,26.50 roads.osm.pbf -o khobar.osm.pbf
-          osmium extract -s complete_ways -b 46.45,24.45,47.00,24.95 roads.osm.pbf -o riyadh.osm.pbf
-          ls -la khobar.osm.pbf riyadh.osm.pbf
-          gh release create "$DATA_TAG" khobar.osm.pbf riyadh.osm.pbf --prerelease \
+          gh release view "$DATA_TAG" >/dev/null 2>&1 || gh release create "$DATA_TAG" --prerelease \
             --title "Benchmark data $DATA_TAG" \
-            --notes "Pinned OSM road extracts for the OD benchmark (not a toolbox release). Source: Geofabrik GCC states, OSM timestamp $(cat stamp.txt). (c) OpenStreetMap contributors, ODbL 1.0."
+            --notes "Pinned OSM road extracts for the OD benchmark (not a toolbox release), cut from Geofabrik extracts. (c) OpenStreetMap contributors, ODbL 1.0."
+          have=$(gh release view "$DATA_TAG" --json assets -q '.assets[].name')
+          python3 tools/cities.py sources > todo.txt
+          while read -r city source bbox; do
+            if echo "$have" | grep -qx "$city.osm.pbf"; then echo "have $city"; continue; fi
+            command -v osmium >/dev/null || sudo apt-get install -y -q osmium-tool
+            src="src-$(echo "$source" | md5sum | cut -c1-8).osm.pbf"
+            if [ ! -f "$src" ]; then
+              curl -sSfL --retry 5 -o "$src" "$source"
+              osmium tags-filter -o "roads-$src" "$src" w/highway
+            fi
+            osmium extract -s complete_ways -b "$bbox" "roads-$src" -o "$city.osm.pbf"
+            echo "$city: $(stat -c %s "$city.osm.pbf") bytes from $source"
+            gh release upload "$DATA_TAG" "$city.osm.pbf"
+          done < todo.txt
 
   bench:
     needs: data
@@ -52,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        city: [khobar, riyadh]
+        city: ${{ fromJson(needs.data.outputs.cities) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -61,6 +73,9 @@ jobs:
       - run: pip install numpy scipy
       - name: Download the pinned extract
         run: gh release download "$DATA_TAG" -p "${{ matrix.city }}.osm.pbf"
+      - name: Read the city settings
+        id: city
+        run: python3 tools/cities.py settings ${{ matrix.city }} >> "$GITHUB_OUTPUT"
       - name: Data-quality report
         run: |
           python tools/od_benchmark.py quality --osm ${{ matrix.city }}.osm.pbf --name ${{ matrix.city }} \
@@ -69,12 +84,13 @@ jobs:
         run: |
           od=benchmarks/od/${{ matrix.city }}.csv
           if [ -f "$od" ]; then
-            python tools/od_benchmark.py check --osm ${{ matrix.city }}.osm.pbf --od "$od" --profile "Saudi Arabia" \
-              --md "$GITHUB_STEP_SUMMARY" --json od-${{ matrix.city }}.json --gate
+            python tools/od_benchmark.py check --osm ${{ matrix.city }}.osm.pbf --od "$od" \
+              --profile "${{ steps.city.outputs.profile }}" --md "$GITHUB_STEP_SUMMARY" --json od-${{ matrix.city }}.json --gate
           else
             echo "No $od yet: generating one to review and commit."
-            python tools/od_benchmark.py generate --osm ${{ matrix.city }}.osm.pbf --od "$od" --profile "Saudi Arabia" --pairs 300 --seed 1
-            cat "$od"
+            python tools/od_benchmark.py generate --osm ${{ matrix.city }}.osm.pbf --od "$od" \
+              --profile "${{ steps.city.outputs.profile }}" --pairs ${{ steps.city.outputs.pairs }} \
+              --bands "${{ steps.city.outputs.bands }}" --seed 1
           fi
       - uses: actions/upload-artifact@v7
         if: always()

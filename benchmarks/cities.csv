@@ -1,0 +1,9 @@
+city,source,bbox,profile,pairs,bands,why
+khobar,https://download.geofabrik.de/asia/gcc-states-latest.osm.pbf,"49.95,26.10,50.30,26.50",Saudi Arabia,300,"0.5-3,3-10,10-30,30-100",Saudi target: Al Khobar-Dammam-Dhahran
+riyadh,https://download.geofabrik.de/asia/gcc-states-latest.osm.pbf,"46.45,24.45,47.00,24.95",Saudi Arabia,300,"0.5-3,3-10,10-30,30-100",Saudi target: capital
+dubai,https://download.geofabrik.de/asia/gcc-states-latest.osm.pbf,"55.10,25.00,55.45,25.30",Generic,150,"0.5-3,3-10,10-30",Gulf city outside Saudi Arabia
+london,https://download.geofabrik.de/europe/united-kingdom/england/greater-london-latest.osm.pbf,"-0.25,51.43,0.05,51.58",Generic,150,"0.5-3,3-10,10-30",Left-hand traffic; speed limits in mph
+berlin,https://download.geofabrik.de/europe/germany/berlin-latest.osm.pbf,"13.25,52.45,13.55,52.57",Generic,150,"0.5-3,3-10,10-30",Zone speed limits such as DE:urban
+washington,https://download.geofabrik.de/north-america/us/district-of-columbia-latest.osm.pbf,"-77.12,38.80,-76.91,38.99",Generic,150,"0.5-3,3-10,10-30",Speed limits in mph
+singapore,https://download.geofabrik.de/asia/malaysia-singapore-brunei-latest.osm.pbf,"103.60,1.24,104.03,1.47",Generic,150,"0.5-3,3-10,10-30",Left-hand traffic
+cairo,https://download.geofabrik.de/africa/egypt-latest.osm.pbf,"31.15,29.95,31.40,30.15",Generic,150,"0.5-3,3-10,10-30",Arabic names outside Saudi Arabia
