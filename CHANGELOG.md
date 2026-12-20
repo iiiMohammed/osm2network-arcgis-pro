@@ -20,6 +20,9 @@ All notable changes are listed here. The format follows
   results, the Time Zone and Car Speed Profile parameters, and the Driving Distance travel mode.
 
 ### Added
+- Contributor guide: how to find starter issues (`good first issue`, `help wanted`,
+  `no-arcgis-needed`, `needs-arcgis-pro` labels), how changes that need ArcGIS Pro are tested by
+  maintainers before merge, and a link to Discussions for questions and ideas.
 - Speed benchmark scripts for ArcGIS Pro in `tests/arcgis/`: `perf_build.py` (wall time of each
   Create and Update stage), `perf_solve.py` (Route, Closest Facility, Service Area and OD Cost
   Matrix with documented `arcpy.nax` settings, percentiles over interleaved rounds, hierarchy
