@@ -33,7 +33,7 @@ def test_edges_follow_their_way_tags(built):
         assert (v(e, "car_ok"), v(e, "foot_ok"), v(e, "bike_ok")) == (int(car), int(foot), int(bike is not None))
         if car:
             assert v(e, "oneway") == rules.oneway(t)
-            assert v(e, "car_kph") == rules.car_speed(t)
+            assert v(e, "car_kph") in (rules.car_speed(t), rules.car_speed(t, urban=True))
         if bike is not None:
             assert v(e, "bike_oneway") == rules.oneway(t, for_bike=True)
 

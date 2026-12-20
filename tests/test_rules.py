@@ -88,3 +88,35 @@ def test_is_routable():
     assert rules.modes({"highway": "pedestrian", "area": "yes"}) == (False, True, rules.BIKE_PUSH)
     assert not rules.is_routable({"highway": "service", "area": "yes"})
     assert not rules.is_routable({"highway": "proposed"})
+
+
+def test_limited_access():
+    from osm2network import rules as R
+    assert R.is_limited_access({"highway": "motorway"})
+    assert R.is_limited_access({"highway": "motorway_link"})
+    assert R.is_limited_access({"highway": "trunk", "motorroad": "yes"})
+    assert not R.is_limited_access({"highway": "trunk"})
+
+
+def test_urban_factor_only_on_untagged_roads():
+    # Valhalla urban speed over default speed per class (speed_assigner.h, graph.lua)
+    assert rules.car_speed({"highway": "primary"}, urban=True) == round(65 * 57 / 75, 2)
+    assert rules.car_speed({"highway": "primary", "maxspeed": "60"}, urban=True) == rules.car_speed(
+        {"highway": "primary", "maxspeed": "60"})
+    assert rules.car_speed({"highway": "motorway_link"}, urban=True) == round(45 * 0.8 / 0.85, 2)
+    # links of lower classes, living streets and slow service roads keep their speed
+    for t in ({"highway": "secondary_link"}, {"highway": "living_street"},
+              {"highway": "service", "service": "parking_aisle"}):
+        assert rules.car_speed(t, urban=True) == rules.car_speed(t)
+    # the roundabout cap applies after the urban factor
+    assert rules.car_speed({"highway": "primary", "junction": "roundabout"}, urban=True) == 25
+
+
+def test_country_zone_codes():
+    from osm2network import rules as R
+    assert round(R.parse_maxspeed("GB:nsl_single"), 1) == 96.6   # 60 mph
+    assert round(R.parse_maxspeed("GB:nsl_dual"), 1) == 112.7    # 70 mph
+    assert R.parse_maxspeed("DE:rural") == 100 and R.parse_maxspeed("FR:rural") == 80
+    # maxspeed=national with the zone in maxspeed:type (common in the United Kingdom)
+    assert round(R.maxspeed({"maxspeed": "national", "maxspeed:type": "GB:nsl_single"}), 1) == 96.6
+    assert R.maxspeed({"source:maxspeed": "DE:urban"}) == 50

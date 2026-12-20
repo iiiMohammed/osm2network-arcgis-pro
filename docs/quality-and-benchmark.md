@@ -25,7 +25,7 @@ It reports, for the roads cars may use and weighted by length:
 | English name (`name:en`, or `name` in Latin script) | English directions and search |
 | `maxspeed` (including `maxspeed:forward` and `maxspeed:backward`) | Without it, the speed comes from the road class default, the largest source of ETA error in published studies |
 | `lanes` | Input for future speed and capacity rules |
-| Explicit `oneway` on major roads | Divided roads without one-way tags let routes drive against traffic |
+| `oneway` tagged or implied (any `oneway=*` value, `junction=roundabout` or `circular`, `highway=motorway`) | Roads whose direction is not stated are routed as two-way. Shown for all roads and for major roads, where divided roads without one-way tags let routes drive against traffic |
 
 Each measure is reported per road class too. It then checks connectivity and road ends:
 
@@ -37,7 +37,34 @@ Each measure is reported per road class too. It then checks connectivity and roa
 - **Near misses**: a dead end within 5 m of another road with no shared node. This is usually a
   missing junction, which makes routes take long detours.
 
-The issue points (`major_no_maxspeed`, `major_unnamed`, `car_island_or_trap`, `near_miss`) show
+- **Crossings without a shared node**: two roads whose lines cross with no node there. Roads that
+  meet at grade must share a node; roads that pass over or under each other must say so with
+  `layer=*` and `bridge=*`, `tunnel=*` or `covered=*`
+  ([Key:layer](https://wiki.openstreetmap.org/wiki/Key:layer)). Pairs on different layers, or
+  where only one is a bridge, tunnel or covered, are left out, and so are highway areas
+  (`area=yes`). Without the node, routes cannot turn there; without the bridge tag, the map is
+  wrong. Counted separately for two driving roads (`crossing_no_node`) and the rest, such as a
+  footway across a road (`crossing_no_node_other`).
+- **Turn restrictions**: every `type=restriction` relation is counted (also per 100 driving km)
+  and checked against [Relation:restriction](https://wiki.openstreetmap.org/wiki/Relation:restriction):
+  a value from the list on that page, one `from` way (several only for `no_entry`), one `to` way
+  (several only for `no_exit`), one `via` node or one or more `via` ways, and `from` and `to` ways
+  that start or end at the via node ("otherwise split it"). A broken relation is ignored by
+  routers, so the turn it forbids is allowed. Relations whose ways are not in the extract (cut by
+  its edge) are counted as outside and not checked; restrictions via a way are counted, but their
+  geometry is not checked. The issue point is the via node and `osm_id` is the relation id.
+- **Suspect one-way roads**: 200 random driving trips of 0.5 to 5 km (straight line) are timed in
+  both directions, without turn delays. On a correct network the two times are close; when one
+  direction takes more than twice as long, a one-way tag in the wrong direction, or on a road
+  that is two-way, is the usual cause. Each one-way road on the faster route that the slower
+  direction cannot use is written as `oneway_suspect`, since one of them forces the detour. These
+  are candidates only: divided roads with median U-turns can also give a large difference, so
+  check the direction on the ground or on imagery (the `oneway` values are on
+  [Key:oneway](https://wiki.openstreetmap.org/wiki/Key:oneway)). The factor of two is a review
+  threshold chosen for this report, not an OSM rule.
+
+The issue points (`major_no_maxspeed`, `major_unnamed`, `car_island_or_trap`, `near_miss`,
+`crossing_no_node`, `crossing_no_node_other`, `restriction_invalid`, `oneway_suspect`) show
 where to fix the data in OpenStreetMap. Fix them from local knowledge or survey only, never by
 copying from Google Maps or other commercial maps.
 
@@ -62,6 +89,8 @@ python tools/od_benchmark.py rebaseline --osm khobar.osm.pbf --od benchmarks/od/
 ```
 
 Pass the same `--profile` (car speed profile, as in the toolbox) to every command for one CSV.
+`--urban-density on|off` matches the toolbox's Slow Untagged Roads in Urban Areas parameter
+(default `on`, as in the toolbox).
 The Saudi CSVs use `--profile "Saudi Arabia"`, Amsterdam uses the default `Generic`.
 
 `generate` picks random trips between driving nodes, with the same number in each straight-line
@@ -98,17 +127,28 @@ a method others can repeat (§3.2.4).
 | Where | Data | Gate |
 |---|---|---|
 | `pytest` on every pull request | `tests/data/amsterdam-centre-roads.osm.pbf` and `benchmarks/od/amsterdam-centre.csv` (60 trips) | Yes |
-| **Benchmark** workflow: pull requests that change `osm2network/` or `benchmarks/`, every Monday, and on demand | Al Khobar-Dammam-Dhahran and Riyadh, 300 trips each | Yes |
+| **Benchmark** workflow: pull requests that change `osm2network/` or `benchmarks/`, every Monday, and on demand | The cities in `benchmarks/cities.csv`: 300 trips each in Al Khobar-Dammam-Dhahran and Riyadh, 150 in each other city | Yes |
 
-The Saudi extracts are pinned so that results only change when the code changes. The first run
-cuts the roads out of the Geofabrik GCC states extract and stores them as assets of a
-`bench-data-<date>` pre-release. Later runs download those assets. To move to newer data, change
-`DATA_TAG` in `.github/workflows/benchmark.yml`, let the run build it, then rebaseline the CSVs.
+The cities cover different driving sides, speed units and tagging conventions, so a rule that
+only works for one country shows up:
 
-| Area | Bounding box (lon, lat) |
+| City | Why it is in the set |
 |---|---|
-| Al Khobar-Dammam-Dhahran | 49.95, 26.10 to 50.30, 26.50 |
-| Riyadh | 46.45, 24.45 to 47.00, 24.95 |
+| Al Khobar-Dammam-Dhahran, Riyadh | The Saudi targets (speed profile `Saudi Arabia`) |
+| Dubai | Gulf city outside Saudi Arabia |
+| London | Left-hand traffic, speed limits in mph |
+| Berlin | Zone speed limits such as `DE:urban` ([OSM wiki, Key:maxspeed](https://wiki.openstreetmap.org/wiki/Key:maxspeed)) |
+| Washington, DC | Speed limits in mph |
+| Singapore | Left-hand traffic |
+| Cairo | Arabic names outside Saudi Arabia |
+
+The extracts are pinned so that results only change when the code changes. For each city, the
+data job cuts the roads in its bounding box out of a Geofabrik extract and stores them as an
+asset of the `bench-data-<date>` pre-release. Later runs download that asset. To add a city, add
+a row to `benchmarks/cities.csv` (name, Geofabrik URL, bounding box, speed profile, trips, bands).
+The next run cuts its extract; then generate its CSV with `generate` and commit it. To move to
+newer data, change `DATA_TAG` in `.github/workflows/benchmark.yml`, let the run build it, then
+rebaseline the CSVs.
 
 The quality report and benchmark summary appear on the workflow run page. The issue list and the
 per-trip results are attached as artifacts.

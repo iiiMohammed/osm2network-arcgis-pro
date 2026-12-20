@@ -60,3 +60,57 @@ def test_markdown_and_real_data():
     assert summary["connectivity"]["car"]["main_pct"] > 80
     md = Q.to_markdown(summary)
     assert "| residential |" in md and "Near misses" in md
+
+
+CHECKS = os.path.join(HERE, "data", "quality-checks.osm")
+
+
+@pytest.fixture(scope="module")
+def checks():
+    es, tags = Q.build(CHECKS, log=lambda *_: None)
+    return Q.analyze(es, tags, restrictions=Q.read_restrictions(CHECKS), trip_pairs=60, trip_km=(0.1, 10.0))
+
+
+def test_crossings_without_shared_node(checks):
+    summary, issues = checks
+    # 305 crosses the one-way 301 at grade; 306 passes over it on a bridge (layer 1); 307 is a footway
+    assert summary["crossings"] == {"car": 1, "other": 1}
+    found = {(i["issue"], frozenset((i["osm_id"], int(i["detail"].split()[2])))) for i in issues
+             if i["issue"].startswith("crossing")}
+    assert found == {("crossing_no_node", frozenset((301, 305))), ("crossing_no_node_other", frozenset((301, 307)))}
+    x = next(i for i in issues if i["issue"] == "crossing_no_node")
+    assert x["lon"] == pytest.approx(50.205, abs=1e-6) and x["lat"] == pytest.approx(26.3, abs=1e-6)
+
+
+def test_turn_restrictions(checks):
+    summary, issues = checks
+    r = summary["restrictions"]
+    assert (r["total"], r["via_node"], r["via_way"], r["outside"], r["valid"], r["invalid"]) == (7, 6, 1, 1, 2, 4)
+    bad = {i["osm_id"]: i["detail"] for i in issues if i["issue"] == "restriction_invalid"}
+    assert set(bad) == {402, 403, 404, 406}
+    assert "does not reach the via node" in bad[402]
+    assert "unknown restriction value 'no_left_turm'" in bad[403]
+    assert "2 'from' ways" in bad[404]
+    assert "not split at the via node" in bad[406]
+
+
+def test_one_way_trips(checks):
+    summary, issues = checks
+    t = summary["trips"]
+    assert t["pairs"] == 60 and t["flagged"] > 0
+    # only the one-way south side makes a trip take more than twice as long one way
+    assert {i["osm_id"] for i in issues if i["issue"] == "oneway_suspect"} == {301}
+
+
+def test_oneway_coverage(checks):
+    summary, _ = checks
+    by = {r["highway"]: r for r in summary["by_class"]}
+    assert 0 < by["residential"]["oneway_pct"] < 30
+    assert "oneway tagged or implied" in Q.to_markdown(summary)
+    assert "Turn restrictions: 7" in Q.to_markdown(summary)
+
+
+def test_no_restrictions_given(report):
+    summary, _ = report
+    assert summary["restrictions"] is None
+    assert "Turn restrictions" not in Q.to_markdown(summary)

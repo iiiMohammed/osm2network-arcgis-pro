@@ -51,6 +51,8 @@ screenshots: install, get OSM data, create, check, route and update.
 ## Contents
 
 - [Requirements](#requirements)
+- [Tested geodatabases](#tested-geodatabases)
+- [Licensing](#licensing)
 - [Quick start](#quick-start)
 - [Tools](#tools)
 - [Results on Al Khobar](#results-on-al-khobar)
@@ -65,9 +67,62 @@ screenshots: install, get OSM data, create, check, route and update.
 | | |
 |---|---|
 | ArcGIS Pro | 3.x, tested on 3.7 and 3.8 |
-| Licence | Any level for the import; the **Network Analyst** extension to create, update, build and check the network |
+| Licence | Basic for a file geodatabase, Standard for an enterprise geodatabase; the **Network Analyst** extension to create, update, build and check the network (see [Licensing](#licensing)) |
 | Input | An OpenStreetMap extract, `.osm.pbf` (recommended) or `.osm` XML |
 | Disk and memory | A small city needs a few MB. A large country needs several GB of memory; clip the extract to your area first |
+
+## Tested geodatabases
+
+The toolbox writes to a file geodatabase or to an enterprise geodatabase through a database
+connection (`.sde`). These combinations were tested with the Al Khobar extract: Create OSM Network
+Dataset, Check OSM Network (30 random routes per travel mode, all solved) and Update OSM Network
+Dataset followed by another check.
+
+| Geodatabase | DBMS and version | Geodatabase release | ArcGIS Pro | Create | Check | Update |
+|---|---|---|---|---|---|---|
+| File geodatabase | (none) | (file) | 3.8 | Passed | Passed | Passed |
+| File geodatabase | (none) | (file) | 3.7 | Passed (Monaco) | Passed (Monaco) | Not tested |
+| Enterprise | PostgreSQL 18.7 with PostGIS 3.7.0 | 12.2 | 3.8 | Passed | Passed | Passed |
+| Enterprise | Microsoft SQL Server 2022 (16.0, CU27) | 12.2 | 3.8 | Passed | Passed | Passed |
+| Enterprise | Oracle AI Database 26ai Free (23.26.3) | 12.2 | 3.8 | Passed | Passed | Passed |
+
+Other DBMS versions and geodatabase releases that ArcGIS Pro supports should work but have not
+been tested. In an enterprise geodatabase the feature dataset is registered as traditional
+versioned after the first build; see [Enterprise geodatabases](docs/enterprise-geodatabases.md).
+
+## Licensing
+
+| Tool | Network Analyst | ArcGIS Pro level, file geodatabase | ArcGIS Pro level, enterprise geodatabase |
+|---|---|---|---|
+| Check OSM Data Quality | no | Basic | Standard to save the problems in it |
+| 1. Download OSM Extract | no | Basic | (writes a file) |
+| 2. Import OSM Roads | no | Basic | Standard |
+| 3. Add OSM Attribute Indexes | no | Basic | Basic |
+| 4. Build OSM Network Dataset, Create OSM Network Dataset | yes | Basic | Standard |
+| Update OSM Network Dataset | yes | Basic | Standard |
+| Check OSM Network | yes | Basic | Standard to save the routes in it |
+| Publish OSM Routing Services | yes | Basic | Basic |
+
+Where these come from in the Esri documentation:
+
+- The **Network Analyst** extension is required at every license level by
+  [Create Network Dataset](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/create-network-dataset.htm),
+  [Create Network Dataset From Template](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/create-network-dataset-from-template.htm),
+  [Build Network](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/build-network.htm) and
+  [Dissolve Network](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/dissolve-network.htm). The toolbox also needs it to solve
+  routes (Check OSM Network) and to share network analysis services. The tools that need it are
+  turned off in ArcGIS Pro when the extension is not available.
+- **Standard** (or Advanced) is required to create or delete feature classes, feature datasets,
+  tables or other items in an enterprise geodatabase
+  ([ArcGIS Pro license levels](https://pro.arcgis.com/en/pro-app/latest/get-started/license-levels.htm), "Create enterprise geodatabases and modify schema"), and by
+  [Register As Versioned](https://pro.arcgis.com/en/pro-app/latest/tool-reference/data-management/register-as-versioned.htm) (Basic: No), which Create and
+  Update use in an enterprise geodatabase. In a file geodatabase every tool runs with Basic.
+- **Publishing** also needs the Network Analyst extension licensed on the ArcGIS Server site that
+  hosts the services ([Publish routing services](https://enterprise.arcgis.com/en/server/latest/develop/windows/publishing-routing-services.htm));
+  see [Publish routing services](docs/publish-routing-services.md).
+
+Testing used ArcGIS Pro Advanced with Network Analyst. The Basic and Standard columns follow the
+Esri licensing pages above and have not been run separately.
 
 ## Quick start
 
@@ -92,7 +147,7 @@ screenshots: install, get OSM data, create, check, route and update.
 | **Update OSM Network Dataset** | Reloads the roads of an existing network from a newer OSM file and rebuilds it; names, attributes and travel modes stay the same | yes |
 | **Check OSM Network** | Solves random routes per travel mode and reports the success rate; can save the routes | yes |
 | **Publish OSM Routing Services** | Checks a network against what ArcGIS Enterprise routing services need, then publishes it as your portal's routing services or writes a service definition (.sd) with the network analysis capability | yes |
-| **Check OSM Data Quality** | Reports name (Arabic and English), speed limit, lane and one-way coverage, islands, dead ends and near misses in an OSM file; can save the problems as points | no |
+| **Check OSM Data Quality** | Reports name (Arabic and English), speed limit, lane and one-way coverage, islands, dead ends, near misses, crossings without a shared node, broken turn restrictions and suspect one-way roads in an OSM file; can save the problems as points | no |
 | **Step by step** > **1. Download OSM Extract** | Downloads an `.osm.pbf` file from a URL | no |
 | **Step by step** > **2. Import OSM Roads** | Reads the OSM file and writes a routable road feature class | no |
 | **Step by step** > **3. Add OSM Attribute Indexes** | Indexes the fields the network reads | no |

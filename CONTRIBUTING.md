@@ -11,6 +11,23 @@ datasets. Bug reports, OSM tagging fixes, documentation and new features are all
   [`osm2network/rules.py`](osm2network/rules.py). Explain the OSM tagging you rely on and link the
   OSM wiki page.
 - **Improve the docs**: anything that confused you is worth a pull request.
+- **Ask a question or share an idea** in
+  [Discussions](https://github.com/iiiMohammed/osm2network-arcgis-pro/discussions). Use issues for
+  bugs and for work that is ready to be done.
+
+## Finding something to work on
+
+- [`good first issue`](https://github.com/iiiMohammed/osm2network-arcgis-pro/labels/good%20first%20issue):
+  small tasks with pointers to the files and clear acceptance criteria.
+- [`help wanted`](https://github.com/iiiMohammed/osm2network-arcgis-pro/labels/help%20wanted):
+  larger tasks the maintainers would welcome a pull request for. Comment with your plan before you
+  start, so work is not done twice.
+- [`no-arcgis-needed`](https://github.com/iiiMohammed/osm2network-arcgis-pro/labels/no-arcgis-needed):
+  pure Python or docs; `ruff` and `pytest` are enough.
+- [`needs-arcgis-pro`](https://github.com/iiiMohammed/osm2network-arcgis-pro/labels/needs-arcgis-pro):
+  the change has to be tested inside ArcGIS Pro (see below).
+
+Comment on an issue to say you are working on it.
 
 ## Project layout
 
@@ -52,6 +69,20 @@ To test inside ArcGIS Pro (needs the Network Analyst extension), from a command 
 
 It must print `PASS`. While editing the toolbox in Pro, right-click the toolbox in the
 Catalog pane and choose **Refresh** to load your changes; the toolbox reloads its modules.
+
+## Changes that need ArcGIS Pro
+
+CI runs `ruff`, `pytest`, the OD benchmark and the privacy check on every pull request, but it
+cannot run `arcpy`: ArcGIS Pro and the Network Analyst extension need a licence. So when a pull
+request changes the toolbox (`OSM2Network.pyt`), `osm2network/arcgis_ops.py`, the network template
+or anything else that only shows up in a built network dataset:
+
+- A maintainer runs the ArcGIS Pro tests in `tests/arcgis/` (at least `smoke_test.py`) on a recent
+  ArcGIS Pro release before merging, and notes the Pro version and the result in the pull request.
+- You do not need ArcGIS Pro to contribute. If you have it, run the smoke test yourself and say
+  which version you used; it makes the review faster.
+- Keep as much of the logic as you can in the pure-Python modules, with unit tests, so CI can check
+  it.
 
 ## Pull requests
 

@@ -6,6 +6,11 @@ file (`.sde`) as **Output Geodatabase**.
 
 ## Before you start
 
+- ArcGIS Pro Standard or Advanced, with the Network Analyst extension. Basic cannot create feature
+  classes, feature datasets or tables in an enterprise geodatabase
+  ([ArcGIS Pro license levels](https://pro.arcgis.com/en/pro-app/latest/get-started/license-levels.htm))
+  or run [Register As Versioned](https://pro.arcgis.com/en/pro-app/latest/tool-reference/data-management/register-as-versioned.htm).
+  See [Licensing](../README.md#licensing).
 - ArcGIS Pro needs the database client for the DBMS: PostgreSQL works out of the box, SQL Server
   needs the Microsoft ODBC Driver for SQL Server and Oracle needs the Oracle Client (for example
   Instant Client, 64-bit). See Esri's *Connect to a database* topics for the supported versions.
@@ -43,7 +48,8 @@ The barrier `access` tag is stored in a field called `osm_access`, because `ACCE
 ## Tested
 
 Al Khobar extract (18,325 edges, 49 turn restrictions), ArcGIS Pro 3.8, enterprise geodatabases
-release 12.2 on PostgreSQL (PostGIS), SQL Server 2022 and Oracle Database 23ai Free. In each one:
+release 12.2 on PostgreSQL 18.7 (PostGIS 3.7.0), SQL Server 2022 (16.0, CU27) and Oracle AI Database
+26ai Free (23.26.3). In each one:
 Create OSM Network Dataset, Check OSM Network (30 routes per travel mode), Update OSM Network
 Dataset, Check OSM Network again and the routing service readiness check all passed, with 90 of
 90 routes solved before and after the update.

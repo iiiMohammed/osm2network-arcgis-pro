@@ -74,7 +74,8 @@ def main(osm_file, work, profile="Generic"):
     result["edges"] = int(arcpy.management.GetCount(roads)[0])
     modes = sorted(arcpy.nax.GetTravelModes(nd).keys())
     result["travel_modes"] = modes
-    assert modes == ["Cycling", "Driving", "Driving Distance", "Walking"], modes
+    assert modes == sorted(["Driving", "Walking", "Cycling", "Driving Distance", "Driving Avoiding Highways",
+                            "Driving Without Hierarchy"]), modes
 
     routes = os.path.join(gdb, "CheckRoutes")
     arcpy.osm2network.CheckOSMNetwork(nd, 50, 42, routes)
@@ -119,7 +120,7 @@ def main(osm_file, work, profile="Generic"):
     n_new = int(arcpy.management.GetCount(roads3)[0])
     result["update_edges"] = [n_old, n_new]
     assert n_new == result["edges"] and n_new > n_old, (n_old, n_new)
-    assert sorted(arcpy.nax.GetTravelModes(nd3).keys()) == ["Cycling", "Driving", "Driving Distance", "Walking"]
+    assert sorted(arcpy.nax.GetTravelModes(nd3).keys()) == modes
     routes3 = os.path.join(gdb3, "CheckRoutes")
     arcpy.osm2network.CheckOSMNetwork(nd3, 20, 7, routes3)
     counts3 = {}

@@ -44,6 +44,8 @@ RESTR = [
     ("Driving: Avoid Unpaved Roads", "!unpaved! == 1", "!unpaved! == 1", AVOID_HIGH),
     # not in the default travel modes; turn it on in a custom travel mode
     ("Driving: Avoid Toll Roads", "!toll! == 1", "!toll! == 1", AVOID_MEDIUM),
+    # motorways and motorroads; Esri's default usage is avoid medium
+    ("Driving: Avoid Limited Access Roads", "!limited! == 1", "!limited! == 1", AVOID_MEDIUM),
     ("Walking: Avoid Stairways", "!highway! == 'steps'", "!highway! == 'steps'", AVOID_HIGH),
 ]
 
@@ -146,6 +148,20 @@ TURN_DELAYS = [
 
 
 TURN_DELAY_ATTRIBUTES = {"DriveTime": TURN_DELAYS}
+# Driving side. Where traffic keeps left, the turn across oncoming traffic is the right
+# turn, so the right and left delays swap (OSRM car profile: the turn bias and the
+# oncoming-turn penalty are mirrored for left-hand driving).
+DRIVING_SIDES = ("Right", "Left")
+_MIRROR = {"Right": "Left", "Left": "Right"}
+
+
+def turn_delays_for(side="Right", delays=TURN_DELAYS):
+    """Turn delay categories for a driving side: as given for right-hand traffic, mirrored for left."""
+    if side not in DRIVING_SIDES:
+        raise ValueError("driving side must be Right or Left, not %r" % (side,))
+    if side == "Right":
+        return list(delays)
+    return [(_MIRROR.get(d[0], d[0]),) + tuple(d[1:]) for d in delays]
 
 
 def _turn_delay_category(angle, frm, to, cross, seconds):
@@ -285,30 +301,37 @@ DRIVING_RESTR = ["Driving: Oneway", "Driving: Not Allowed", "Driving: Avoid Priv
                  "Driving: Avoid Unpaved Roads"]
 
 
+# Travel modes that give a different route between the same points (alternatives), as
+# ArcGIS Online's travel modes do: Esri's Avoid Limited Access Roads restriction (usage
+# avoid medium, Esri's default) and driving without hierarchy, which "considers all the
+# streets and doesn't prefer higher-order streets" (ArcGIS Online, Configure travel modes).
+AVOID_HIGHWAYS_MODE = "Driving Avoiding Highways"
+NO_HIERARCHY_MODE = "Driving Without Hierarchy"
+
+
 def travel_modes(traffic=False):
-    """Travel modes; with traffic, Driving uses the time-aware TravelTime cost."""
+    """Travel modes; with traffic, the driving time modes use the time-aware TravelTime cost."""
     drive = TRAFFIC_ATTRIBUTE if traffic else "DriveTime"
-    return [travel_mode("Driving", "AUTOMOBILE", drive, DRIVING_RESTR, "esriNFSBAtDeadEndsAndIntersections",
-                        hierarchy=True)] + MODES[1:-1] + [
-        travel_mode("Driving Distance", "AUTOMOBILE", "Length", DRIVING_RESTR,
-                    "esriNFSBAtDeadEndsAndIntersections", time_attr=drive, hierarchy=True)]
+    car = "esriNFSBAtDeadEndsAndIntersections"
+    return [
+        # "Driving travel modes use hierarchy, but walking modes don't" (ArcGIS Pro, Travel modes):
+        # routes keep to main roads as a driver would
+        travel_mode("Driving", "AUTOMOBILE", drive, DRIVING_RESTR, car, hierarchy=True),
+        travel_mode("Walking", "WALK", "WalkTime",
+                    ["Walking: Not Allowed", "Walking: Avoid Private Roads", "Walking: Avoid Stairways"],
+                    "esriNFSBAllowBacktrack"),
+        travel_mode("Cycling", "OTHER", "BikeTime",
+                    ["Cycling: Oneway", "Cycling: Not Allowed", "Cycling: Avoid Private Roads"], car),
+        # shortest path by car (Esri's standard "Driving Distance" mode)
+        travel_mode("Driving Distance", "AUTOMOBILE", "Length", DRIVING_RESTR, car, time_attr=drive,
+                    hierarchy=True),
+        travel_mode(AVOID_HIGHWAYS_MODE, "AUTOMOBILE", drive, DRIVING_RESTR + ["Driving: Avoid Limited Access Roads"],
+                    car, hierarchy=True),
+        travel_mode(NO_HIERARCHY_MODE, "AUTOMOBILE", drive, DRIVING_RESTR, car, hierarchy=False),
+    ]
 
 
-MODES = [
-    # "Driving travel modes use hierarchy, but walking modes don't" (ArcGIS Pro, Travel modes):
-    # routes keep to main roads as a driver would
-    travel_mode("Driving", "AUTOMOBILE", "DriveTime", DRIVING_RESTR, "esriNFSBAtDeadEndsAndIntersections",
-                hierarchy=True),
-    travel_mode("Walking", "WALK", "WalkTime",
-                ["Walking: Not Allowed", "Walking: Avoid Private Roads", "Walking: Avoid Stairways"],
-                "esriNFSBAllowBacktrack"),
-    travel_mode("Cycling", "OTHER", "BikeTime",
-                ["Cycling: Oneway", "Cycling: Not Allowed", "Cycling: Avoid Private Roads"],
-                "esriNFSBAtDeadEndsAndIntersections"),
-    # shortest path by car (Esri's standard "Driving Distance" mode)
-    travel_mode("Driving Distance", "AUTOMOBILE", "Length", DRIVING_RESTR,
-                "esriNFSBAtDeadEndsAndIntersections", time_attr="DriveTime", hierarchy=True),
-]
+MODES = travel_modes()
 
 
 # restriction -> expression on the barrier points (junction source) and on the turn features
@@ -320,7 +343,7 @@ TURN_RESTR = {"Driving: Not Allowed": "!car_r! == 1", "Cycling: Not Allowed": "!
 
 
 def build(base, source="roads", time_zone=False, junction_source=None, turn_source=None, turn_delays=True,
-          traffic=False):
+          traffic=False, driving_side="Right"):
     """Return the routing template XML for a base template string.
 
     ``junction_source`` (barrier points) and ``turn_source`` (restricted
@@ -347,7 +370,7 @@ def build(base, source="roads", time_zone=False, junction_source=None, turn_sour
         i += 1
         for elem in ("esriNETJunction", "esriNETEdge", "esriNETTurn"):
             if elem == "esriNETTurn" and turn_delays and name in TURN_DELAY_ATTRIBUTES:
-                assigns.append(turn_delay_assign(name, TURN_DELAY_ATTRIBUTES[name]))
+                assigns.append(turn_delay_assign(name, turn_delays_for(driving_side, TURN_DELAY_ATTRIBUTES[name])))
             else:
                 assigns.append(default_assign(name, "xs:double", 0, elem))
         for d in ("esriNEDAlongDigitized", "esriNEDAgainstDigitized"):
@@ -399,7 +422,7 @@ def build(base, source="roads", time_zone=False, junction_source=None, turn_sour
         i += 1
         for elem in ("esriNETJunction", "esriNETEdge", "esriNETTurn"):
             if elem == "esriNETTurn" and turn_delays:
-                assigns.append(turn_delay_assign(TRAFFIC_ATTRIBUTE))
+                assigns.append(turn_delay_assign(TRAFFIC_ATTRIBUTE, turn_delays_for(driving_side)))
             else:
                 assigns.append(default_assign(TRAFFIC_ATTRIBUTE, "xs:double", 0, elem))
         for d in both_dirs:
@@ -441,10 +464,10 @@ def build(base, source="roads", time_zone=False, junction_source=None, turn_sour
 
 
 def build_file(base_xml, out_xml, source="roads", time_zone=False, junction_source=None, turn_source=None,
-               turn_delays=True, traffic=False):
+               turn_delays=True, traffic=False, driving_side="Right"):
     with open(base_xml, encoding="utf-8-sig") as f:
         base = f.read()
-    xml = build(base, source, time_zone, junction_source, turn_source, turn_delays, traffic)
+    xml = build(base, source, time_zone, junction_source, turn_source, turn_delays, traffic, driving_side)
     with open(out_xml, "w", encoding="utf-8", newline="") as f:
         f.write(xml)
     return out_xml
