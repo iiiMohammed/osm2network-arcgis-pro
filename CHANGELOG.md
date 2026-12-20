@@ -28,6 +28,11 @@ All notable changes are listed here. The format follows
   where one direction takes more than twice as long (one-way roads on the faster route are listed
   to review). New issue types: `crossing_no_node`, `crossing_no_node_other`,
   `restriction_invalid`, `oneway_suspect`.
+- **Driving Side** parameter (Right, Left) on Create OSM Network Dataset and 4. Build OSM Network
+  Dataset: with Left, the right and left turn delays swap (left-hand traffic, as in OSRM).
+- More maxspeed zone codes from the OSM wiki "Default speed limits" table: `GB:nsl_single`,
+  `GB:nsl_dual`, `GB:nsl_restricted`, `GB:motorway`, `DE:*`, `FR:*`; a zone code in
+  `maxspeed:type` or `source:maxspeed` is read when `maxspeed` has no number.
 - The Benchmark workflow covers cities in several countries (`benchmarks/cities.csv`): Al Khobar,
   Riyadh, Dubai, London, Berlin, Washington DC, Singapore and Cairo. Each city has its own
   pinned extract, speed profile and OD file.

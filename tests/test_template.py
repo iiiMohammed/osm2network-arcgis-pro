@@ -276,3 +276,19 @@ def test_traffic_times_include_junction_delays():
     modes = [json.loads(p.findtext("Value")) for p in root.iter("PropertySetProperty")
              if (p.findtext("Key") or "").startswith("TravelMode") and p.findtext("Key") != "TravelModeCount"]
     assert {m["name"]: m["useHierarchy"] for m in modes}["Driving"] is True
+
+
+def test_left_hand_traffic_mirrors_turn_delays():
+    right = {(d[0], d[1], d[2], d[3]): d[4] for d in T.turn_delays_for("Right")}
+    left = {(d[0], d[1], d[2], d[3]): d[4] for d in T.turn_delays_for("Left")}
+    for (angle, frm, to, cross), sec in right.items():
+        mirrored = {"Right": "Left", "Left": "Right"}.get(angle, angle)
+        assert left[(mirrored, frm, to, cross)] == sec
+    # the turn across oncoming traffic costs more: left where traffic keeps right, right where it keeps left
+    assert right[("Left", "Local", "Local", "Any")] > right[("Right", "Local", "Local", "Any")]
+    assert left[("Right", "Local", "Local", "Any")] > left[("Left", "Local", "Local", "Any")]
+    with open(BASE, encoding="utf-8-sig") as f:
+        base = f.read()
+    assert T.build(base, "Roads", driving_side="Left") != T.build(base, "Roads")
+    with pytest.raises(ValueError):
+        T.turn_delays_for("Middle")

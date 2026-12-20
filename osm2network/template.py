@@ -148,6 +148,20 @@ TURN_DELAYS = [
 
 
 TURN_DELAY_ATTRIBUTES = {"DriveTime": TURN_DELAYS}
+# Driving side. Where traffic keeps left, the turn across oncoming traffic is the right
+# turn, so the right and left delays swap (OSRM car profile: the turn bias and the
+# oncoming-turn penalty are mirrored for left-hand driving).
+DRIVING_SIDES = ("Right", "Left")
+_MIRROR = {"Right": "Left", "Left": "Right"}
+
+
+def turn_delays_for(side="Right", delays=TURN_DELAYS):
+    """Turn delay categories for a driving side: as given for right-hand traffic, mirrored for left."""
+    if side not in DRIVING_SIDES:
+        raise ValueError("driving side must be Right or Left, not %r" % (side,))
+    if side == "Right":
+        return list(delays)
+    return [(_MIRROR.get(d[0], d[0]),) + tuple(d[1:]) for d in delays]
 
 
 def _turn_delay_category(angle, frm, to, cross, seconds):
@@ -329,7 +343,7 @@ TURN_RESTR = {"Driving: Not Allowed": "!car_r! == 1", "Cycling: Not Allowed": "!
 
 
 def build(base, source="roads", time_zone=False, junction_source=None, turn_source=None, turn_delays=True,
-          traffic=False):
+          traffic=False, driving_side="Right"):
     """Return the routing template XML for a base template string.
 
     ``junction_source`` (barrier points) and ``turn_source`` (restricted
@@ -356,7 +370,7 @@ def build(base, source="roads", time_zone=False, junction_source=None, turn_sour
         i += 1
         for elem in ("esriNETJunction", "esriNETEdge", "esriNETTurn"):
             if elem == "esriNETTurn" and turn_delays and name in TURN_DELAY_ATTRIBUTES:
-                assigns.append(turn_delay_assign(name, TURN_DELAY_ATTRIBUTES[name]))
+                assigns.append(turn_delay_assign(name, turn_delays_for(driving_side, TURN_DELAY_ATTRIBUTES[name])))
             else:
                 assigns.append(default_assign(name, "xs:double", 0, elem))
         for d in ("esriNEDAlongDigitized", "esriNEDAgainstDigitized"):
@@ -408,7 +422,7 @@ def build(base, source="roads", time_zone=False, junction_source=None, turn_sour
         i += 1
         for elem in ("esriNETJunction", "esriNETEdge", "esriNETTurn"):
             if elem == "esriNETTurn" and turn_delays:
-                assigns.append(turn_delay_assign(TRAFFIC_ATTRIBUTE))
+                assigns.append(turn_delay_assign(TRAFFIC_ATTRIBUTE, turn_delays_for(driving_side)))
             else:
                 assigns.append(default_assign(TRAFFIC_ATTRIBUTE, "xs:double", 0, elem))
         for d in both_dirs:
@@ -450,10 +464,10 @@ def build(base, source="roads", time_zone=False, junction_source=None, turn_sour
 
 
 def build_file(base_xml, out_xml, source="roads", time_zone=False, junction_source=None, turn_source=None,
-               turn_delays=True, traffic=False):
+               turn_delays=True, traffic=False, driving_side="Right"):
     with open(base_xml, encoding="utf-8-sig") as f:
         base = f.read()
-    xml = build(base, source, time_zone, junction_source, turn_source, turn_delays, traffic)
+    xml = build(base, source, time_zone, junction_source, turn_source, turn_delays, traffic, driving_side)
     with open(out_xml, "w", encoding="utf-8", newline="") as f:
         f.write(xml)
     return out_xml
