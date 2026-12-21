@@ -127,9 +127,15 @@ TOOLS = {
             "Stop any service that uses the network before you run the tool: the roads are replaced "
             "and the network is rebuilt in place.",
             "Use an OSM file that covers the same area as the original one.",
-            "In an enterprise geodatabase the roads are replaced in an edit session on the version "
-            "of the connection (traditional versioning); reconcile, post and compress as usual "
-            "afterwards.",
+            "In an enterprise geodatabase the Rebuild method (default) unregisters the feature "
+            "dataset as versioned (edits of the Default version are compressed to the base tables), "
+            "recreates the network from its own template, builds it in full and registers it as "
+            "versioned again. It needs an exclusive lock and stops if the geodatabase has versions "
+            "other than Default. On Riyadh it took 16 minutes, with routes identical to a new network.",
+            "The In place method replaces the roads in an edit session on the version of the "
+            "connection and builds incrementally, without an exclusive lock, but deletes the old "
+            "roads row by row: on Riyadh the delete alone took over 45 minutes. Reconcile, post and "
+            "compress as usual afterwards.",
             "Requires the Network Analyst extension.",
         ],
         "tags": ["update", "refresh", "network dataset", "OpenStreetMap"],
@@ -142,6 +148,10 @@ TOOLS = {
             "out_network": ("The updated network dataset.", None),
             "speed_profile": _PROFILE,
             "urban_density": _URBAN,
+            "update_method": ("How to update a network in an enterprise geodatabase: Rebuild (fast, "
+                              "needs an exclusive lock: stop services first) or In place (no "
+                              "exclusive lock, much slower). Ignored for file geodatabases.",
+                              None),
         },
         "examples": [(
             "UpdateOSMNetworkDataset example (stand-alone script)",

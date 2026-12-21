@@ -7,6 +7,11 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Changed
+- Update OSM Network Dataset in an enterprise geodatabase rebuilds the network by default, as in
+  a file geodatabase: it unregisters versioning, recreates the network from its own template,
+  builds it in full and registers it again (Riyadh on PostgreSQL: 16 minutes, routes identical).
+  The old in-place reload (row-by-row delete in an edit session; over 45 minutes for the delete
+  alone on Riyadh) stays available as the In place method for services that cannot stop.
 - Results are exact by default: no speed setting may change them. The Driving, Driving Distance
   and Driving Avoiding Highways travel modes no longer use the hierarchy, and the service
   definition from Publish OSM Routing Services makes standard service area polygons again.

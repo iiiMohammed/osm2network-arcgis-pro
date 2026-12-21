@@ -252,7 +252,11 @@ class UpdateOSMNetworkDataset(object):
         out = _param("out_network", "Updated Network Dataset", "DENetworkDataset", direction="Output", derived=True)
         sp = _speed_profile_param()
         ud = _urban_density_param()
-        return [nd, osm, kc, out, sp, ud]
+        um = _param("update_method", "Enterprise Geodatabase Update Method", "GPString", required=False)
+        um.filter.type = "ValueList"
+        um.filter.list = [arcgis_ops.UPDATE_REBUILD, arcgis_ops.UPDATE_IN_PLACE]
+        um.value = arcgis_ops.UPDATE_REBUILD
+        return [nd, osm, kc, out, sp, ud, um]
 
     def isLicensed(self):
         return arcpy.CheckExtension("Network") == "Available"
@@ -260,7 +264,8 @@ class UpdateOSMNetworkDataset(object):
     def execute(self, parameters, messages):
         p = parameters
         p[3].value = arcgis_ops.update_network(p[0].valueAsText, p[1].valueAsText, bool(p[2].value),
-                                               p[4].valueAsText or rules.DEFAULT_PROFILE, bool(p[5].value))
+                                               p[4].valueAsText or rules.DEFAULT_PROFILE, bool(p[5].value),
+                                               p[6].valueAsText or arcgis_ops.UPDATE_REBUILD)
 
 
 class CheckOSMNetwork(object):

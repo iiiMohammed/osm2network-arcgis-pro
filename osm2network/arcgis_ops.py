@@ -186,6 +186,32 @@ def _register_as_versioned(fds):
         arcpy.management.RegisterAsVersioned(fds, "NO_EDITS_TO_BASE")
 
 
+UPDATE_REBUILD = "Rebuild"
+UPDATE_IN_PLACE = "In place"
+
+
+def _unregister_versioned(fds):
+    """Unregister an enterprise feature dataset (traditional versioned) before a rebuild.
+
+    The edits of the Default version are compressed to the base tables; edits in
+    other versions would be deleted (Esri, Unregister As Versioned), so the tool
+    refuses when the geodatabase has versions other than Default.
+    """
+    if not arcpy.Describe(fds).isVersioned:
+        return
+    gdb = os.path.dirname(fds)
+    others = [v.name for v in arcpy.da.ListVersions(gdb) if not v.name.upper().endswith(".DEFAULT")]
+    if others:
+        raise arcpy.ExecuteError(
+            "The geodatabase has versions other than Default (%s). Unregistering would delete their "
+            "edits: reconcile, post and delete them, or run Update with the In place method."
+            % ", ".join(others[:5]))
+    _progress("Unregistering %s as versioned" % fds)
+    arcpy.management.ClearWorkspaceCache()
+    # KEEP_EDIT fails with ERROR 000316 after a build (the build writes edits), so compress Default instead
+    arcpy.management.UnregisterAsVersioned(fds, "NO_KEEP_EDIT", "COMPRESS_DEFAULT")
+
+
 def _add_fields(table, fields):
     """Add (name, type, length, alias) fields in one Add Fields call instead of one Add Field each."""
     arcpy.management.AddFields(table, [[name, ftype, alias or "", length or "", "", ""]
@@ -571,13 +597,19 @@ def _replace_without_network(nd, gdb, sources, edge_list, roads):
 
 
 def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAULT_PROFILE,
-                   urban_density=rules.URBAN_DENSITY_DEFAULT):
+                   urban_density=rules.URBAN_DENSITY_DEFAULT, method=UPDATE_REBUILD):
     """Reload a network dataset's roads from a newer OSM file and rebuild it.
 
     The network dataset, its attributes and travel modes, and the feature
     class names stay the same, so maps, layers and services that use the
-    network keep working. Stop services that use the network first: the
-    roads are replaced and the network is rebuilt in place.
+    network keep working. Stop services that use the network first.
+
+    method (enterprise geodatabases only): UPDATE_REBUILD unregisters versioning,
+    recreates the network from its own template like a file geodatabase, builds
+    it in full and registers it again (Riyadh: 16 minutes); UPDATE_IN_PLACE
+    reloads the versioned sources in an edit session and builds incrementally,
+    without exclusive locks, but deletes row by row (Riyadh: over 45 minutes for
+    the delete alone).
 
     Returns the network dataset path.
     """
@@ -608,10 +640,13 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         else:
             _msg("This network has no barrier and turn sources; create it again to add them.")
 
-        versioned = _is_enterprise(fds)
+        enterprise = _is_enterprise(fds)
+        versioned = enterprise and method == UPDATE_IN_PLACE
         gdb = os.path.dirname(fds)
         sources = [roads] + ([b_fc, t_fc] if has_extras else [])
         template = None
+        if enterprise and not versioned:
+            _unregister_versioned(fds)
         if versioned:
             _register_as_versioned(fds)
             _replace_in_network(gdb, sources, _projected_scratch(edge_list, sr), roads, versioned)
@@ -642,6 +677,8 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         _progress("Building the network dataset")
         t = time.time()
         arcpy.na.BuildNetwork(nd)
+        if enterprise:
+            _register_as_versioned(fds)  # as after Create: turns are linked by editing
         if has_extras and _has_rows(t_fc):
             _relink_turns(nd, t_fc)
         _msg("Built %s in %.1f s" % (nd, time.time() - t))
