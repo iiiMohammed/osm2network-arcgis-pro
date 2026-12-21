@@ -15,10 +15,11 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import osm2network  # noqa: E402
+from osm2network import publishing as pub, service_checks  # noqa: E402
 from osm2network import arcgis_ops, edges, quality, routing_services, rules, template, traffic  # noqa: E402
 
 # Pick up code edits without restarting Pro (Refresh the toolbox in Catalog).
-for _m in (rules, edges, quality, traffic, template, routing_services, arcgis_ops):
+for _m in (rules, edges, quality, traffic, template, routing_services, pub, service_checks, arcgis_ops):
     importlib.reload(_m)
 
 
@@ -336,22 +337,17 @@ class CheckOSMNetwork(object):
 
 
 class PublishOSMRoutingServices(object):
-    MODES = ("ArcGIS Enterprise routing services", "Service definition with network analysis (.sd)")
+    MODES = (pub.SUITE, pub.SD, pub.MAP, pub.CHECK)
 
     def __init__(self):
         self.label = "Publish OSM Routing Services"
         self.description = (
-            "Checks that a network dataset made by this toolbox meets what ArcGIS Enterprise needs, then "
-            "either publishes it as the standard routing services of your portal (Route, Closest Facility, "
-            "Service Area, OD Cost Matrix, Location-Allocation, Vehicle Routing Problem and the routing "
-            "utilities, registered as the portal's Directions and Routing utility services; ArcGIS "
-            "Enterprise 11.0 or later) or writes a service definition (.sd) of a map service with the "
-            "network analysis capability that you can upload to any ArcGIS Server site. Without portal "
-            "details it writes the request and the portal steps, and publishes nothing.")
+            "Preview or publish an independent routing service, write a service definition, "
+            "configure Enterprise routing utility services, or check an existing standalone service.")
         self.canRunInBackground = True
 
     def getParameterInfo(self):
-        nd = _param("in_network", "Input Network Dataset", "DENetworkDataset")
+        nd = _param("in_network", "Input Network Dataset", "DENetworkDataset", required=False)
         mode = _param("publish_mode", "Publish As", "GPString")
         mode.filter.type = "ValueList"
         mode.filter.list = list(self.MODES)
@@ -359,10 +355,10 @@ class PublishOSMRoutingServices(object):
         folder = _param("out_folder", "Output Folder", "DEFolder")
         ent = "ArcGIS Enterprise"
         portal = _param("portal_url", "Portal URL", "GPString", required=False, category=ent)
-        server = _param("server_url", "Hosting Server URL", "GPString", required=False, category=ent)
+        server = _param("server_url", "ArcGIS Server URL", "GPString", required=False, category=ent)
         user = _param("username", "Administrator or Publisher User Name", "GPString", required=False, category=ent)
         pwd = _param("password", "Password", "GPStringHidden", required=False, category=ent)
-        ds_id = _param("datastore_id", "Folder Data Store Item ID", "GPString", required=False, category=ent)
+        ds_id = _param("datastore_id", "Folder or Database Data Store Item ID", "GPString", required=False, category=ent)
         ds_folder = _param("datastore_folder", "Data Store Folder", "DEFolder", required=False, category=ent)
         copy = _param("copy_data", "Copy the Geodatabase to the Data Store Folder", "GPBoolean",
                       required=False, category=ent)
@@ -376,43 +372,90 @@ class PublishOSMRoutingServices(object):
         solvers.filter.type = "ValueList"
         solvers.filter.list = list(routing_services.SOLVERS)
         solvers.values = list(routing_services.DEFAULT_SOLVERS)
-        sd = "Service definition"
+        sd = "Standalone service or definition"
         name = _param("service_name", "Service Name", "GPString", required=False, category=sd)
         name.value = "OSM_Routing"
         out = _param("out_file", "Output File", "DEFile", direction="Output", derived=True)
+        data = _param("data_mode", "Network Data", "GPString", required=False, category=sd)
+        data.filter.type = "ValueList"
+        data.filter.list = [pub.REFERENCE, pub.COPY]
+        overwrite = _param("overwrite_service", "Overwrite Existing Service", "GPBoolean", required=False, category=sd)
+        overwrite.value = False
+        preview = _param("preview_publish", "Preview Publish", "GPBoolean", required=False)
+        preview.value = False
+        validate = _param("validate_services", "Validate Published Services", "GPBoolean", required=False)
+        validate.value = False
+        points = _param("validation_points", "Two WGS84 Stops (lon,lat lon,lat)", "GPString", required=False)
+        config = _param("config_file", "Advanced Configuration (JSON)", "DEFile", required=False)
+        config.filter.list = ["json"]
         return [nd, mode, folder, portal, server, user, pwd, ds_id, ds_folder, copy, path, svc_folder, solvers,
-                name, out]
+                name, out, data, overwrite, preview, validate, points, config]
 
     def isLicensed(self):
         return arcpy.CheckExtension("Network") == "Available"
 
     def updateParameters(self, parameters):
         p = parameters
-        enterprise = p[1].valueAsText != self.MODES[1]
-        for i in range(3, 13):
-            p[i].enabled = enterprise
-        p[13].enabled = not enterprise
+        mode = p[1].valueAsText
+        database = ".sde/" in (p[0].valueAsText or "").lower().replace(chr(92), "/")
+        p[0].enabled = mode != pub.CHECK
+        for i in (3, 4, 5, 6, 11):
+            p[i].enabled = mode != pub.SD
+        for i in (7, 8, 9, 10, 12):
+            p[i].enabled = mode == pub.SUITE and not (database and i in (8, 9))
+        p[13].enabled = mode != pub.SUITE
+        p[15].enabled = mode in (pub.SD, pub.MAP)
+        if p[15].enabled and not p[15].altered:
+            p[15].value = pub.COPY if mode == pub.SD else pub.REFERENCE
+        p[16].enabled = mode == pub.MAP
+        p[17].enabled = mode != pub.CHECK
+        p[18].enabled = p[20].enabled = mode in (pub.SUITE, pub.MAP)
+        p[19].enabled = mode == pub.CHECK or (p[18].enabled and bool(p[18].value))
 
     def updateMessages(self, parameters):
         p = parameters
-        if p[1].valueAsText == self.MODES[0]:
-            if p[9].value and not p[8].valueAsText:
+        mode = p[1].valueAsText
+        if mode != pub.CHECK and not p[0].valueAsText:
+            p[0].setErrorMessage("Select a network dataset.")
+        if mode == pub.SUITE:
+            if p[9].enabled and p[9].value and not p[8].valueAsText:
                 p[8].setErrorMessage("Set the data store folder to copy the geodatabase to.")
             if p[10].valueAsText and not p[10].valueAsText.startswith("/"):
-                p[10].setErrorMessage("Use a path relative to the data store that starts with '/', "
-                                      "for example /Khobar.gdb/OSM/OSM_ND.")
+                p[10].setErrorMessage("Start the relative path with /, for example /Khobar.gdb/OSM/OSM_ND.")
+        if p[19].enabled:
+            try:
+                self._points(p[19].valueAsText)
+            except ValueError:
+                p[19].setErrorMessage("Enter two distinct reachable WGS84 stops as lon,lat lon,lat.")
+
+    @staticmethod
+    def _points(text):
+        return service_checks.validate_points([tuple(map(float, pair.split(","))) for pair in (text or "").split()])
 
     def execute(self, parameters, messages):
         p = parameters
-        if p[1].valueAsText == self.MODES[1]:
-            p[14].value = arcgis_ops.routing_service_definition(p[0].valueAsText, p[2].valueAsText,
-                                                                p[13].valueAsText or "OSM_Routing")
-            return
-        solvers = [v for v in (p[12].values or [])] or list(routing_services.DEFAULT_SOLVERS)
-        p[14].value = arcgis_ops.publish_routing_services(
-            p[0].valueAsText, p[2].valueAsText, p[4].valueAsText, p[3].valueAsText, p[5].valueAsText,
-            p[6].valueAsText, p[7].valueAsText, p[8].valueAsText, p[10].valueAsText,
-            p[11].valueAsText or "Routing", solvers, bool(p[9].value))
+        mode = p[1].valueAsText
+        suite = mode == pub.SUITE
+        file_store = suite and ".sde/" not in (p[0].valueAsText or "").lower().replace(chr(92), "/")
+        validate = mode in (pub.SUITE, pub.MAP) and bool(p[18].value)
+        points = self._points(p[19].valueAsText) if validate or mode == pub.CHECK else None
+        solvers = list(p[12].values or routing_services.DEFAULT_SOLVERS) if suite else None
+        remote = mode != pub.SD
+        try:
+            p[14].value = arcgis_ops.publish_routing_services(
+                p[0].valueAsText, p[2].valueAsText, p[4].valueAsText if remote else None,
+                p[3].valueAsText if remote else None, p[5].valueAsText if remote else None,
+                p[6].valueAsText if remote else None, p[7].valueAsText if suite else None,
+                p[8].valueAsText if file_store else None, p[10].valueAsText if suite else None,
+                (p[11].valueAsText or "Routing") if remote else None, solvers, file_store and bool(p[9].value),
+                mode=mode, service_name=p[13].valueAsText or "OSM_Routing",
+                data_mode=p[15].valueAsText if mode in (pub.MAP, pub.SD) else None,
+                overwrite=mode == pub.MAP and bool(p[16].value), preview=mode != pub.CHECK and bool(p[17].value),
+                validate=validate, validation_points=points,
+                config_file=p[20].valueAsText if mode in (pub.SUITE, pub.MAP) else None)
+        except (ValueError, routing_services.RestError) as exc:
+            arcpy.AddError(str(exc))
+            raise arcpy.ExecuteError(str(exc)) from None
 
 
 class CheckOSMDataQuality(object):

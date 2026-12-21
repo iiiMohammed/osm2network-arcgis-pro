@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
+### Added
+- [Publish OSM Routing Services](docs/publish-routing-services.md) can preview a
+  deployment locally, publish an independent network analysis service and check
+  a live service without changing the organization's routing defaults.
+- Choose registered data or a packaged copy. Independent publication verifies the
+  network's actual source, supports explicit overwrite from Server 11.5 and accepts
+  instance and timeout settings.
+- The standard Enterprise workflow accepts registered database items, qualified
+  network paths and an Esri routing services configuration file.
+- Optional validation solves Route, Service Area, Closest Facility and OD Cost Matrix
+  and checks advertised geoprocessing tasks for the Enterprise suite.
+
 ## [0.4.0] - 2026-12-21
 
 ### Added
@@ -264,7 +278,8 @@ First release.
   template exported by ArcGIS Pro 3.7, ZIP build), an ArcGIS Pro smoke test covering create,
   check and update, and GitHub Actions CI.
 
-[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.1.1...v0.2.0

@@ -6,7 +6,7 @@ Run with ArcGIS Pro's Python (propy.bat) on a machine with Network Analyst:
 
 It builds a network with the toolbox, checks that it supports directions and
 has a hierarchy and a time zone, solves a route with directions, runs Publish
-OSM Routing Services in both modes without contacting any server, and writes
+OSM Routing Services for both data modes and preview without contacting any server, and writes
 <work_folder>/routing_result.json. Exit code 0 means pass.
 """
 import json
@@ -104,6 +104,24 @@ def main(osm_file, work, time_zone="Arab Standard Time"):
     assert os.path.exists(sd)
     result["sd_mb"] = round(os.path.getsize(sd) / 1e6, 2)
     result["sd_s"] = round(time.time() - t, 2)
+
+    # Preview must keep both the server and the local output folder untouched.
+    preview = os.path.join(work, "preview")
+    os.makedirs(preview, exist_ok=True)
+    assert not os.listdir(preview)
+    arcpy.osm2network.PublishOSMRoutingServices(
+        nd, "Standalone routing service", preview, service_name="City", service_folder="Routing",
+        data_mode="Reference Registered Data", overwrite_service=True, preview_publish=True,
+        validate_services=True, validation_points="4.891,52.373 4.899,52.377")
+    assert not os.listdir(preview)
+    assert "Local preview only" in arcpy.GetMessages()
+    result["preview"] = True
+
+    arcpy.osm2network.PublishOSMRoutingServices(
+        nd, "Service definition with network analysis (.sd)", out, service_name="RefCity",
+        data_mode="Reference Registered Data")
+    assert os.path.getsize(os.path.join(out, "RefCity.sd")) > 0
+    result["reference_staged"] = True
 
     result["passed"] = True
     with open(os.path.join(work, "routing_result.json"), "w") as f:

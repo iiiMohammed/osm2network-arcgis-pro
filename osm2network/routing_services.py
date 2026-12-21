@@ -14,6 +14,8 @@ relative path of the network in its data store, and a small REST client for
 the task. Standard library only.
 """
 import json
+import os
+import uuid
 import posixpath
 import time
 import urllib.error
@@ -121,52 +123,101 @@ class RestError(Exception):
     pass
 
 
-class Client(object):
-    """Minimal ArcGIS REST client for the Publish Routing Services task."""
+def endpoint(value):
+    """Never put credentials, tokens or untrusted query strings into a service URL."""
+    parts = urllib.parse.urlsplit(value)
+    if (parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.query
+            or parts.fragment or "\\" in value or any(x.isspace() for x in value)):
+        raise ValueError("Use a trusted HTTPS base URL without credentials, a query or a fragment.")
+    return value.rstrip("/")
+
+
+class Client:
+    """ArcGIS REST client for one trusted server and optionally its Portal."""
 
     def __init__(self, portal_url, server_url, opener=None, timeout=120):
-        self.portal_url = portal_url.rstrip("/")
-        self.server_url = server_url.rstrip("/")
-        self.referer = self.portal_url
+        self.portal_url = endpoint(portal_url) if portal_url else None
+        self.server_url = endpoint(server_url)
+        self.referer = self.portal_url or self.server_url
         self.token = None
         self.timeout = timeout
         self._open = opener or urllib.request.urlopen
 
     def _post(self, url, fields):
-        data = dict(fields)
+        if not any(base and url.startswith(base + "/") for base in (self.server_url, self.portal_url)):
+            raise ValueError("Unexpected REST destination.")
+        data = {"f": "json", **fields}
         if self.token:
             data["token"] = self.token
         req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode("utf-8"),
                                      headers={"Referer": self.referer,
                                               "Content-Type": "application/x-www-form-urlencoded"})
+        return self._read(req, self.timeout)
+
+    def _read(self, req, timeout):
         try:
-            with self._open(req, timeout=self.timeout) as resp:
-                body = resp.read().decode("utf-8")
+            with self._open(req, timeout=timeout) as resp:
+                out = json.load(resp)
         except urllib.error.HTTPError as e:
-            raise RestError("HTTP %s from %s" % (e.code, url)) from None
-        try:
-            out = json.loads(body)
-        except ValueError:
-            raise RestError("Unexpected answer from %s" % url) from None
-        if isinstance(out, dict) and "error" in out:
-            err = out["error"]
-            details = "; ".join(err.get("details") or [])
-            raise RestError(("%s %s %s" % (err.get("code", ""), err.get("message", ""), details)).strip())
+            raise RestError("HTTP %s from %s" % (e.code, req.full_url)) from None
+        except (OSError, ValueError):
+            raise RestError("No valid JSON response from " + req.full_url) from None
+        if not isinstance(out, dict):
+            raise RestError("Unexpected answer from " + req.full_url)
+        if "error" in out or out.get("status") in ("failed", "failure", "error"):
+            err = out.get("error") or out
+            message = "Invalid token" if err.get("code") == 498 else "Check permissions and server logs."
+            raise RestError("ArcGIS error %s at %s. %s" % (err.get("code", ""), req.full_url, message))
         return out
 
-    def sign_in(self, username, password, minutes=TOKEN_MINUTES):
-        out = self._post(self.portal_url + "/sharing/rest/generateToken",
-                         {"username": username, "password": password, "client": "referer",
-                          "referer": self.referer, "expiration": minutes, "f": "json"})
-        if "token" not in out:
-            raise RestError("The portal did not return a token.")
-        self.token = out["token"]
-        expires = out.get("expires")
-        if expires:
-            left = (int(expires) / 1000.0 - time.time()) / 60.0
+    def get_manifest(self, url):
+        """Some sites serve the static manifest only over GET. Keep tokens out of URLs."""
+        if not url.startswith(self.server_url + "/admin/services/") or not url.endswith("/iteminfo/manifest/manifest.json"):
+            raise ValueError("Unexpected manifest URL.")
+        # Do not send authorization headers across redirects.
+        req = urllib.request.Request(url + "?f=json", headers={"Referer": self.referer})
+        req.add_unredirected_header("X-Esri-Authorization", "Bearer " + self.token)
+        return self._read(req, self.timeout)
+
+    def upload(self, url, path):
+        """Stream a multipart administrator upload, keeping large copies out of RAM."""
+        if url != self.server_url + "/admin/uploads/upload" or not self.token:
+            raise RestError("Sign in to the target server before uploading.")
+        boundary = uuid.uuid4().hex
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in (".sd", ".json"):
+            raise ValueError("Only service definitions and configuration JSON can be uploaded.")
+        header = (f'--{boundary}\r\nContent-Disposition: form-data; name="f"\r\n\r\njson\r\n'
+                  f'--{boundary}\r\nContent-Disposition: form-data; name="token"\r\n\r\n{self.token}\r\n'
+                  f'--{boundary}\r\nContent-Disposition: form-data; name="itemFile"; filename="routing{ext}"\r\n'
+                  'Content-Type: application/octet-stream\r\n\r\n').encode()
+        tail = f"\r\n--{boundary}--\r\n".encode()
+
+        def stream(src):
+            yield header
+            yield from iter(lambda: src.read(1024 * 1024), b"")
+            yield tail
+
+        with open(path, "rb") as src:
+            size = os.fstat(src.fileno()).st_size + len(header) + len(tail)
+            req = urllib.request.Request(url, data=stream(src), headers={
+                "Content-Type": "multipart/form-data; boundary=" + boundary,
+                "Content-Length": str(size), "Referer": self.referer})
+            return self._read(req, max(self.timeout, 900))
+
+    def sign_in(self, username, password, minutes=TOKEN_MINUTES, require_long_token=True):
+        url = (self.portal_url + "/sharing/rest/generateToken" if self.portal_url
+               else self.server_url + "/admin/generateToken")
+        out = self._post(url, {"username": username, "password": password, "client": "referer",
+                               "referer": self.referer, "expiration": minutes})
+        if not out.get("token"):
+            raise RestError("No token returned. Check the server URL and sign-in method.")
+        if require_long_token and out.get("expires"):
+            left = (int(out["expires"]) / 1000.0 - time.time()) / 60.0
             if left < 120:
-                raise RestError("The portal gives tokens valid for %d minutes; Publish Routing Services needs "
-                                "at least 120. Raise the maximum token duration first." % left)
+                raise RestError("The portal gives tokens valid for %d minutes. Publish Routing Services needs "
+                                "at least 120. Check the maximum token duration." % left)
+        self.token = out["token"]
         return self.token
 
     def task_url(self):

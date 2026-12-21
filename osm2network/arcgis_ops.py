@@ -3,6 +3,8 @@
 Each public function maps to one geoprocessing tool and can also be called
 from a Python window or a standalone script run with ArcGIS Pro's Python.
 """
+from contextlib import nullcontext
+import json
 import os
 import random
 import shutil
@@ -14,6 +16,8 @@ import arcpy
 import numpy as np
 
 from . import edges as E
+from . import publishing as P
+from . import service_checks
 from . import routing_services as R
 from . import rules
 from . import template as T
@@ -1117,77 +1121,152 @@ def check_routing_readiness(nd):
 
 def _gdb_of(nd):
     path = nd
-    while path and not path.lower().endswith(".gdb"):
+    while path and not path.lower().endswith((".gdb", ".sde")):
         parent = os.path.dirname(path)
         if parent == path:
-            raise arcpy.ExecuteError("%s is not in a file geodatabase." % nd)
+            break
         path = parent
+    if not path or not path.lower().endswith((".gdb", ".sde")):
+        raise ValueError("Choose a network in a file geodatabase or an enterprise database connection.")
     return path
+
+
+def _publish_suite(client, fields, config_file):
+    with P.uploaded(client, config_file, _msg) if config_file else nullcontext() as item:
+        if item:
+            fields["configFile"] = json.dumps({"itemID": item})
+        job = client.submit(fields)
+        _msg("Publication job " + job)
+        client.wait(job, log=_msg)
 
 
 def publish_routing_services(nd, out_folder, server_url=None, portal_url=None, username=None, password=None,
                              datastore_id=None, datastore_folder=None, network_path=None,
-                             service_folder="Routing", solvers=R.DEFAULT_SOLVERS, copy_data=False):
-    """Publish a network dataset as ArcGIS Enterprise routing services.
+                             service_folder="Routing", solvers=R.DEFAULT_SOLVERS, copy_data=False, *,
+                             mode=P.SUITE, service_name="OSM_Routing", data_mode=None, overwrite=False,
+                             preview=False, validate=False, validation_points=None, config_file=None):
+    """Validate a local deployment plan, then execute only the selected operation."""
+    suite, offline, check_only = mode == P.SUITE, mode == P.SD, mode == P.CHECK
+    if mode not in (P.SUITE, P.MAP, P.SD, P.CHECK):
+        raise ValueError("Choose a supported publishing mode.")
+    if overwrite and mode != P.MAP:
+        raise ValueError("Overwrite is available only when publishing a standalone routing service.")
+    if (validate or config_file) and offline:
+        raise ValueError("Validation and advanced settings require a publishing target.")
+    if copy_data and not suite:
+        raise ValueError("Copy to the data store folder applies only to the Enterprise suite.")
+    data_mode = data_mode or (P.COPY if offline else P.REFERENCE)
+    if data_mode not in (P.COPY, P.REFERENCE) or (suite and data_mode != P.REFERENCE):
+        raise ValueError("The Enterprise suite requires a registered data store.")
+    reference = data_mode == P.REFERENCE
+    if check_only and (config_file or preview):
+        raise ValueError("Validation only cannot publish, preview or configure a service.")
+    if check_only or validate:
+        validation_points = service_checks.validate_points(validation_points)
+    if not offline or service_folder:
+        P.identifier(service_folder)
+    if not suite:
+        P.service_identifier(service_name)
+    if server_url:
+        server_url = R.endpoint(server_url)
+    if portal_url:
+        portal_url = R.endpoint(portal_url)
+    settings = P.configuration(config_file, suite)
+    if not check_only and not nd:
+        raise ValueError("Select a network dataset.")
+    if not check_only and check_routing_readiness(nd):
+        raise arcpy.ExecuteError("The network dataset is not ready for routing services.")
+    remote = bool(server_url and username and password and (not suite or (portal_url and datastore_id)))
+    if (check_only or (mode == P.MAP and not preview) or (validate and not preview)) and not remote:
+        raise ValueError("Provide the server URL, credentials and, for Enterprise routing, Portal and data store item.")
+    lines = ["Mode: " + mode]
+    if not offline:
+        target_name = "NetworkAnalysis" if suite else service_name
+        url = (server_url or "<server URL>") + "/rest/services/" + service_folder + "/" + target_name + "/NAServer"
+        lines.append("Network analysis endpoint: " + url)
+    if check_only:
+        lines.append("Validation only. No publication or overwrite.")
+    elif suite:
+        gdb = _gdb_of(nd)
+        path = P.network_path(nd, gdb, datastore_folder, network_path, copy_data)
+        if copy_data:
+            target = os.path.join(datastore_folder, os.path.basename(gdb))
+            if arcpy.Exists(target) or os.path.exists(target):
+                raise ValueError("Data store destination already exists. Use the registered source or choose an empty target.")
+            lines.append("Copy the file geodatabase to " + target)
+        fields = R.publish_request(datastore_id or "<data store item ID>", path, service_folder, solvers)
+        lines += ["Changes Portal Directions and Routing utility services when published.",
+                  "Data store path: " + path, "Solvers: " + ", ".join(solvers),
+                  "POST <server URL>/rest/services/%s/submitJob" % R.PUBLISH_TASK]
+        lines.extend("%s=%s" % item for item in fields.items())
+        if gdb.lower().endswith(".gdb"):
+            lines.append(R.portal_steps(path, datastore_folder or "<registered folder>", service_folder))
+        else:
+            lines.append("Use a registered database data store item and the qualified path above.")
+    else:
+        lines += ["Service name: " + service_name, "Network data: " + data_mode,
+                  "Route, ClosestFacility, ServiceArea and ODCostMatrix. No change to Portal utility services.",
+                  "Verify the registration and the actual server source before refreshing. Stop affected services first."
+                  if reference else "Copied network. Source edits need an overwrite or a new publication."]
+        if offline:
+            lines.append("Stage a local .sd only. No upload.")
+        else:
+            lines.append("Overwrite the existing service. Save its definition and data first."
+                         if overwrite else "Create a new service. Refuse an existing name.")
+    if settings:
+        lines.append("Advanced settings: " + ("Esri routing properties file" if suite else json.dumps(settings)))
+    if validate or check_only:
+        lines.append("Validate published services using the supplied WGS84 locations.")
+    for line in lines:
+        _msg(line)
+    if preview:
+        _msg("Local preview only. No server, registration or target checks. No files written.")
+        return None
 
-    Checks the network, optionally copies its geodatabase into the data store
-    folder, then runs the portal's Publish Routing Services task when the
-    portal, server, account and data store item are given. Without them it
-    only writes the request and the portal steps to out_folder.
-
-    Returns the path of the report written to out_folder.
-    """
     os.makedirs(out_folder, exist_ok=True)
-    report = os.path.join(out_folder, "routing_services_request.txt")
-    if check_routing_readiness(nd):
-        raise arcpy.ExecuteError("The network dataset cannot be published as routing services yet.")
+    if offline:
+        return routing_service_definition(nd, out_folder, service_name, reference, service_folder)
 
-    gdb = _gdb_of(nd)
-    if copy_data:
-        if not datastore_folder:
-            raise arcpy.ExecuteError("Set the data store folder to copy the network to.")
-        target = os.path.join(datastore_folder, os.path.basename(gdb))
-        if arcpy.Exists(target):
-            raise arcpy.ExecuteError("%s already exists. Stop the routing services and delete it, "
-                                     "or publish from it as it is." % target)
-        _progress("Copying %s to %s" % (gdb, datastore_folder))
-        arcpy.management.Copy(gdb, target)
-        nd = os.path.join(target, os.path.relpath(nd, gdb))
-    if not network_path:
-        if not datastore_folder:
-            raise arcpy.ExecuteError("Set the network path in the data store, or the data store folder.")
-        network_path = R.relative_path(nd, datastore_folder)
-    fields = R.publish_request(datastore_id or "<data store item ID>", network_path, service_folder, solvers)
+    report = os.path.join(out_folder, "routing_services_request.txt" if suite else "routing_service_result.txt")
 
-    lines = ["Network dataset: " + nd,
-             "Network dataset relative path in the data store: " + network_path,
-             "Service folder: " + service_folder,
-             "Solvers: " + ", ".join(solvers), "",
-             "REST request (POST, form fields), sent by an administrator or a publisher:",
-             "<server URL>/rest/services/%s/submitJob" % R.PUBLISH_TASK]
-    lines += ["  %s=%s" % kv for kv in fields.items()]
-    lines += ["", R.portal_steps(network_path, datastore_folder or "the folder that holds the geodatabase",
-                                 service_folder)]
-    with open(report, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-    _msg("Wrote " + report)
+    def save(message):
+        lines.append(message)
+        _msg(message)
+        with open(report, "w", encoding="utf-8") as output:
+            output.write("\n".join(lines) + "\n")
 
-    if not (server_url and portal_url and username and password and datastore_id):
-        _msg("Portal, server, account or data store item not set: nothing was published. "
-             "Follow the steps in the report, or fill them in and run the tool again.")
+    if remote:
+        client = R.Client(portal_url, server_url)
+        client.sign_in(username, password, require_long_token=suite)
+    if suite and copy_data:
+        _progress("Copying the file geodatabase to the specified data store folder")
+        with arcpy.EnvManager(overwriteOutput=False):
+            arcpy.management.Copy(gdb, target)
+    if not remote:
+        save("No publication. Complete the Enterprise connection and data store settings to publish.")
         return report
 
-    client = R.Client(portal_url, server_url)
-    try:
-        _progress("Signing in to the portal")
-        client.sign_in(username, password)
-        _progress("Submitting Publish Routing Services")
-        job = client.submit(fields)
-        _msg("Job " + job)
-        client.wait(job, log=_msg)
-    except R.RestError as e:
-        raise arcpy.ExecuteError(str(e)) from None
-    _msg("Routing services published to the %s folder and registered with the portal." % service_folder)
+    save("Checking the live service." if check_only else "Preparing publication.")
+    if suite:
+        arcpy.AddWarning("Publishing standard services changes the organization's routing utility settings.")
+        _publish_suite(client, fields, config_file)
+        save("Published Enterprise routing services.")
+    elif not check_only:
+        expected = P.target(client, service_folder, service_name, overwrite)
+        with tempfile.TemporaryDirectory(prefix="routing-") as stage:
+            sd = routing_service_definition(nd, stage, service_name, reference, service_folder,
+                                            standalone_server=not portal_url)
+            deployed = P.publish_map(client, sd, service_folder, service_name, reference, overwrite, settings,
+                                     log=save, network_name=os.path.basename(nd), expected=expected)
+        save("Verified network source. byReference=%s" % deployed["byReference"])
+    if check_only or validate:
+        try:
+            results = service_checks.validate(client._post, url, validation_points,
+                                              solvers if suite else service_checks.MAP_SOLVERS, enterprise=suite)
+        except ValueError as exc:
+            save("Validation failed. Inspect the existing service before retrying. " + str(exc))
+            raise
+        save("Validation: " + json.dumps(results, sort_keys=True))
     return report
 
 
@@ -1226,64 +1305,83 @@ def _enable_naserver(sddraft):
         doc.writexml(f)
 
 
-def routing_service_definition(nd, out_folder, service_name="OSM_Routing"):
-    """Write a .sd of a map service with Route, Closest Facility, Service Area and OD Cost Matrix layers.
-
-    The map service has the network analysis capability (NAServer) and
-    carries a copy of the network. The draft is made offline, so nothing here
-    signs in to a portal; upload the .sd to an ArcGIS Server site with Network
-    Analyst (Upload Service Definition tool, ArcGIS Server Manager, or the
-    server's admin API). Returns the .sd path.
-    """
+def routing_service_definition(nd, out_folder, service_name="OSM_Routing", reference=False, service_folder=None,
+                               standalone_server=False):
+    """Stage the four NAServer layers offline. The original three arguments still produce a copy."""
+    P.service_identifier(service_name)
+    if service_folder:
+        P.identifier(service_folder)
     _check_na()
     try:
-        out_folder = os.path.abspath(out_folder)  # Stage Service needs a full path (ERROR 000647)
+        out_folder = os.path.abspath(out_folder)
         os.makedirs(out_folder, exist_ok=True)
         work = tempfile.mkdtemp(prefix="osm2network_sd_")
-        aprx = _blank_project(work)
-        m = aprx.listMaps()[0]
-        default_mode = arcpy.Describe(nd).defaultTravelModeName or None
-        overwrite = arcpy.env.overwriteOutput
-        arcpy.env.overwriteOutput = True  # analysis layer names must be unique in a Pro session
         try:
-            for layer_name, tool in NA_LAYERS:
-                _progress("Adding the %s layer" % layer_name)
-                kwargs = {}
-                if tool == "MakeServiceAreaAnalysisLayer":
-                    # Exact by default: generalized polygons use the hierarchy (Esri, Make
-                    # Service Area Analysis Layer), so they can differ from the true reachable
-                    # area. Requests can still ask for generalized polygons, which are 6.5-10
-                    # times faster (docs/performance.md).
-                    kwargs["polygon_detail"] = "STANDARD"
-                res = getattr(arcpy.na, tool)(nd, layer_name, default_mode, **kwargs)
-                m.addLayer(res.getOutput(0))
+            return _stage_map(nd, work, out_folder, service_name, reference, service_folder, standalone_server)
         finally:
-            arcpy.env.overwriteOutput = overwrite
-        try:
-            m.addDataFromPath(nd)  # the network dataset layer serves the locate operation
-        except Exception as e:
-            arcpy.AddWarning("Network dataset layer not added: %s" % e)
-        aprx.save()  # the sharing draft reads the saved map; an unsaved one looks empty
-
-        # An offline draft needs no portal sign-in; the .sd works on federated and stand-alone servers.
-        draft = m.getWebLayerSharingDraft("FEDERATED_SERVER", "MAP_IMAGE", service_name)
-        draft.offline = True
-        draft.copyDataToServer = True
-        draft.summary = "Routing on an OpenStreetMap network dataset (OSM2Network)"
-        sddraft = os.path.join(work, service_name + ".sddraft")
-        draft.exportToSDDraft(sddraft)
-        _enable_naserver(sddraft)
-        sd = os.path.join(out_folder, service_name + ".sd")
-        if os.path.exists(sd):
-            os.remove(sd)
-        _progress("Staging " + sd)
-        arcpy.server.StageService(sddraft, sd)
-        _msg("Wrote %s. Upload it with Upload Service Definition, ArcGIS Server Manager or the "
-             "server's admin API; enter its NAServer layer URLs in the portal's Directions and Routing "
-             "settings (Existing routing services) if you want the portal to use them." % sd)
-        return sd
+            # Release local layer references before trying to remove the temporary geodatabase.
+            scratch = os.path.join(work, "analysis.gdb")
+            if arcpy.Exists(scratch):
+                arcpy.management.ClearWorkspaceCache(scratch)
+            shutil.rmtree(work, ignore_errors=True)
     finally:
         arcpy.CheckInExtension("Network")
+
+
+def _stage_map(nd, work, out_folder, service_name, reference, service_folder, standalone_server):
+    aprx = _blank_project(work)
+    m = aprx.createMap(service_name)
+    for layer in m.listLayers():
+        m.removeLayer(layer)
+    default_mode = arcpy.Describe(nd).defaultTravelModeName or None
+    scratch = os.path.join(work, "analysis.gdb")
+    arcpy.management.CreateFileGDB(work, "analysis.gdb")
+    with arcpy.EnvManager(workspace=scratch, scratchWorkspace=scratch, overwriteOutput=True):
+        for layer_name, tool in NA_LAYERS:
+            _progress("Adding the %s layer" % layer_name)
+            kwargs = {}
+            if tool == "MakeServiceAreaAnalysisLayer":
+                # Exact by default: generalized polygons use the hierarchy (Esri, Make
+                # Service Area Analysis Layer), so they can differ from the true reachable
+                # area. Requests can still ask for generalized polygons, which are 6.5-10
+                # times faster (docs/performance.md).
+                kwargs["polygon_detail"] = "STANDARD"
+            res = getattr(arcpy.na, tool)(nd, layer_name, default_mode, **kwargs)
+            m.addLayer(res.getOutput(0))
+    try:
+        m.addDataFromPath(nd)  # the network dataset layer serves the locate operation
+    except Exception as e:
+        arcpy.AddWarning("Network dataset layer not added: %s" % e)
+    aprx.save()  # the sharing draft reads the saved map; an unsaved one looks empty
+
+    if standalone_server:
+        draft = arcpy.sharing.CreateSharingDraft("STANDALONE_SERVER", "MAP_SERVICE", service_name, m)
+    else:
+        draft = m.getWebLayerSharingDraft("FEDERATED_SERVER", "MAP_IMAGE", service_name)
+    draft.offline = True
+    if reference and not standalone_server:
+        draft.offlineTarget = "ENTERPRISE_11"
+    if hasattr(draft, "pooling"):
+        draft.pooling.type = "DEDICATED"
+    capability = getattr(getattr(draft, "extension", None), "networkAnalysis", None)
+    if capability is not None:
+        capability.isEnabled = True
+    draft.copyDataToServer = not reference
+    if service_folder:
+        draft.serverFolder = service_folder
+    draft.summary = "Routing on an OpenStreetMap network dataset (OSM2Network)"
+    draft.credits = "OpenStreetMap contributors, ODbL"
+    sddraft = os.path.join(work, service_name + ".sddraft")
+    draft.exportToSDDraft(sddraft)
+    if capability is None:
+        _enable_naserver(sddraft)  # Older ArcGIS Pro releases lack the public sharing property.
+    sd = os.path.join(out_folder, service_name + ".sd")
+    _progress("Staging " + sd)
+    staged = os.path.join(work, service_name + ".sd")
+    arcpy.server.StageService(sddraft, staged)
+    shutil.move(staged, sd)
+    _msg("Staged %s (%s)." % (sd, P.REFERENCE if reference else P.COPY))
+    return sd
 
 
 # ---------------------------------------------------------------------------
