@@ -20,7 +20,7 @@ weekday and hour, from data they are licensed to use:
 TomTom Traffic Index definition, https://www.tomtom.com/traffic-index/about/);
 it is converted with speed_factor = 1 / (1 + congestion_pct / 100).
 
-Every driving edge gets the profile of each weekday, so the CSV should describe
+Drivable roads except ferries get the profile of each weekday, so the CSV should describe
 the area of the network as a whole (for example a city-wide average).
 
 No ArcGIS needed; testable anywhere.

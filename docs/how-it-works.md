@@ -3,7 +3,7 @@
 ```
  .osm.pbf / .osm
        │  2. Import OSM Roads
-       │     • read ways with a highway tag and their nodes (built-in reader)
+       │     • read highway and route=ferry ways and their nodes (built-in reader)
        │     • decide car / foot / bicycle access and direction per way
        │     • split ways at shared nodes and compute speed and time per edge
        │     • optional: close each mode outside its largest connected network

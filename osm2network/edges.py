@@ -124,6 +124,7 @@ def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rul
     Valhalla uses the density of the node an edge leaves. Generic: with urban_density, a way
     without maxspeed gets the urban speed (rules.URBAN_FACTORS) in urban areas. Measured
     profiles (Saudi Arabia) always use the rural, suburban or urban table.
+    A ferry carries every allowed mode at the same speed for the full crossing.
     """
     measured = rules.uses_density(profile)
     use_density = (urban_density or measured) and len(ids)
@@ -132,6 +133,8 @@ def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rul
     # how often each node is used: ends count twice so ways always split there
     all_refs = []
     for _, _, refs in ways:
+        if len(refs) < 2:
+            continue
         all_refs.extend(refs)
         all_refs.append(refs[0])
         all_refs.append(refs[-1])
@@ -151,62 +154,83 @@ def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rul
         if len(refs) < 2:
             continue
         pos, found, cnt = lookup(refs)
+        ferry = rules.is_ferry(tags)
+        if ferry and not found.all():
+            # A clipped crossing has neither a reliable length nor a full duration.
+            continue
+        parts = _segments(refs, pos, found, cnt, lons, lats, min_length)
         (car, foot, bike), prv = rules.access(tags)
-        car_kph = rules.car_speed(tags, profile) if car else 0
-        ms = rules.maxspeed(tags)
         speeds = None
-        if rel is not None and car and (measured or (ms is None and tags["highway"] in rules.URBAN_FACTORS)):
-            speeds = {"rural": car_kph, "urban": rules.car_speed(tags, profile, area="urban")}
-            if measured:
-                speeds["suburban"] = rules.car_speed(tags, profile, area="suburban")
-        kph = car_kph
+        if ferry:
+            ms = None
+            kph = rules.FERRY_SPEED
+            duration = rules.duration_minutes(tags.get("duration"))
+            if duration is not None:
+                # Buffer only this crossing. Allocate its duration by the length
+                # of each emitted part, including splits at controls and terminals.
+                parts = list(parts)
+                kph = sum(length for _, _, _, length in parts) * 0.06 / duration
+        else:
+            kph = rules.car_speed(tags, profile) if car else 0
+            ms = rules.maxspeed(tags)
+            if rel is not None and car and (measured or (ms is None and tags["highway"] in rules.URBAN_FACTORS)):
+                speeds = {"rural": kph, "urban": rules.car_speed(tags, profile, area="urban")}
+                if measured:
+                    speeds["suburban"] = rules.car_speed(tags, profile, area="suburban")
         ow = rules.oneway(tags)
         bow = rules.oneway(tags, for_bike=True)
-        seg, seg_ids = [], []
-        n = len(refs)
-        for i in range(n):
-            if not found[i]:
-                # missing node (clipped extract): end the current piece here
-                if len(seg) >= 2:
-                    yield from _emit(seg, seg_ids, wid, tags, car, foot, bike, kph, ms, ow, bow, min_length, prv)
-                seg, seg_ids = [], []
-                continue
-            if not seg:
-                kph = speeds[areas[rel[pos[i]]]] if speeds else car_kph
-            seg.append((float(lons[pos[i]]), float(lats[pos[i]])))
-            seg_ids.append(int(refs[i]))
-            if i > 0 and cnt[i] >= 2 and len(seg) >= 2:
-                yield from _emit(seg, seg_ids, wid, tags, car, foot, bike, kph, ms, ow, bow, min_length, prv)
-                seg, seg_ids = [seg[-1]], [seg_ids[-1]]
-                kph = speeds[areas[rel[pos[i]]]] if speeds else car_kph
-        if len(seg) >= 2:
-            yield from _emit(seg, seg_ids, wid, tags, car, foot, bike, kph, ms, ow, bow, min_length, prv)
+        for seg, ends, start, length in parts:
+            speed = speeds[areas[rel[start]]] if speeds else kph
+            yield _edge(seg, ends, length, wid, tags, car, foot, bike, speed, ms, ow, bow, prv, ferry)
 
 
-def _emit(seg, seg_ids, wid, tags, car, foot, bike, car_kph, ms, ow, bow, min_length, prv):
+def _segments(refs, pos, found, cnt, lons, lats, min_length):
+    """Split at junctions and gaps. Retain the first node index for road density."""
+    seg = []
     length = 0.0
-    for (x1, y1), (x2, y2) in zip(seg, seg[1:]):
-        length += haversine(x1, y1, x2, y2)
-    if length < min_length:      # duplicate nodes give zero-length edges, which fail the build
-        return
-    def minutes(kph):
-        return round(length / 1000.0 / kph * 60.0, 6)
-    car_min = minutes(car_kph) if car and car_kph else None
+    for i in range(len(refs)):
+        if found[i]:
+            point = (float(lons[pos[i]]), float(lats[pos[i]]))
+            if not seg:
+                start = i
+            else:
+                length += haversine(*seg[-1], *point)
+            seg.append(point)
+            if cnt[i] < 2:
+                continue
+        if len(seg) >= 2 and length >= min_length and length > 0:
+            end = i if found[i] else i - 1
+            yield seg, (int(refs[start]), int(refs[end])), pos[start], length
+        # The split point starts the next edge. A gap breaks the way.
+        seg = seg[-1:] if found[i] else []
+        start = i
+        length = 0.0
+
+
+def _edge(seg, ends, length, wid, tags, car, foot, bike, kph, ms, ow, bow, prv, ferry):
+    # Keep tiny fractions of a crossing positive and avoid cumulative rounding.
+    crossing = length * 0.06 / kph if ferry else None
+
+    def minutes(speed):
+        if ferry:
+            return crossing
+        return round(length / 1000.0 / speed * 60.0, 6)
+
     name_ar, name_en = rules.names(tags)
     values = (
-        float(wid), tags.get("highway"), tags.get("name"), tags.get("ref"), ow, bow, ms,
-        float(car_kph) if car else None,
+        float(wid), "ferry" if ferry else tags.get("highway"), tags.get("name"), tags.get("ref"), ow, bow, ms,
+        float(kph) if car else None,
         int(bool(car)), int(bool(foot)), int(bool(bike)),
         int(bool(prv[0])), int(bool(prv[1])), int(bool(prv[2])),
         round(length, 3),
-        car_min,
+        minutes(kph) if car and kph else None,
         minutes(rules.WALK_SPEED) if foot else None,
         minutes(bike) if bike else None,
-        int(rules.is_roundabout(tags)), int(bool(rules.unpaved(tags))), int(rules.is_toll(tags)),
-        int(rules.is_limited_access(tags)),
+        int(not ferry and rules.is_roundabout(tags)), int(not ferry and rules.unpaved(tags)), int(rules.is_toll(tags)),
+        int(not ferry and rules.is_limited_access(tags)),
         name_ar, name_en, "ar" if name_ar else None, "en" if name_en else None,
     )
-    yield Edge(list(seg), values, (seg_ids[0], seg_ids[-1]))
+    return Edge(seg, values, ends)
 
 
 # mode -> (allowed field, direction field or None, time field)
@@ -434,6 +458,8 @@ def infer_signals(ways, nodes, barriers, profile=rules.DEFAULT_PROFILE):
     arms, names = {}, {}
     roundabout = set()
     for _, tags, refs in ways:
+        if rules.is_ferry(tags):
+            continue
         hw = tags.get("highway")
         major = hw in rules.SIGNAL_CLASSES
         last = len(refs) - 1

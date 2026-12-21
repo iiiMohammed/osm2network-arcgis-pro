@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="OSM2Network fixture">
+  <!-- Map data (c) OpenStreetMap contributors, https://www.openstreetmap.org/copyright | ODbL 1.0 | Filtered BBBike Amsterdam, 2026-12-19T00:00:00Z -->
+  <node id="1752654876" lat="52.4212466" lon="4.8265667" />
+  <node id="1752670489" lat="52.4215163" lon="4.8265599" />
+  <node id="2372565729" lat="52.4179439" lon="4.8268994" />
+  <node id="2372565732" lat="52.4213935" lon="4.8265715" />
+  <node id="4848393940" lat="52.4180666" lon="4.8268893" />
+  <node id="13131594806" lat="52.4214698" lon="4.8265739" />
+  <way id="690687300">
+    <nd ref="4848393940" />
+    <nd ref="1752654876" />
+    <tag k="bicycle" v="yes" />
+    <tag k="duration" v="00:07" />
+    <tag k="foot" v="yes" />
+    <tag k="motor_vehicle" v="yes" />
+    <tag k="motorcar" v="yes" />
+    <tag k="route" v="ferry" />
+    <tag k="toll" v="yes" />
+  </way>
+  <way id="799426461">
+    <nd ref="2372565729" />
+    <nd ref="4848393940" />
+    <tag k="highway" v="secondary" />
+    <tag k="maxspeed" v="10" />
+  </way>
+  <way id="1197161159">
+    <nd ref="1752654876" />
+    <nd ref="2372565732" />
+    <nd ref="13131594806" />
+    <nd ref="1752670489" />
+    <tag k="bicycle" v="yes" />
+    <tag k="highway" v="secondary" />
+    <tag k="maxspeed" v="50" />
+  </way>
+</osm>

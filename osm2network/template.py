@@ -100,6 +100,8 @@ ROAD_CLASS_PRELOGIC = (
     "    h = h or ''\n"
     "    if r == 1:\n"
     "        return 5\n"
+    "    if h == 'ferry':\n"
+    "        return 4\n"
     "    if h in ('motorway', 'trunk'):\n"
     "        return 2\n"
     "    if h.endswith('_link'):\n"

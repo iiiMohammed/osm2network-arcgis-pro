@@ -1,5 +1,6 @@
 import os
 
+import numpy as np
 import pytest
 
 from osm2network import edges as E
@@ -78,3 +79,64 @@ def test_utm():
     assert E.utm_epsg(7.42, 43.73) == 32632
     assert E.utm_epsg(46.7, 24.7) == 32638
     assert E.utm_epsg(-70, -33) == 32719
+
+
+def _crossing(tags, refs=(1, 2, 3), split_at=(), **kwargs):
+    ids = np.array([1, 2, 3])
+    lons = np.array([0.0, 0.01, 0.04])
+    return list(E.build_edges([(1, tags, refs)], ids, lons, np.zeros(3), split_at=split_at, **kwargs))
+
+
+@pytest.mark.parametrize("profile", ["Generic", "Saudi Arabia"])
+def test_ferry_duration_is_shared_across_unequal_parts_and_modes(profile):
+    tags = {"route": "ferry", "duration": "00:01", "name": "Canal", "toll": "yes", "motorcar": "private",
+            "oneway": "-1", "oneway:bicycle": "no", "highway": "primary", "maxspeed": "10",
+            "surface": "gravel", "junction": "roundabout", "motorroad": "yes"}
+    original = tags.copy()
+    parts = _crossing(tags, split_at=[2], profile=profile, urban_density=True)
+    assert tags == original
+    assert not E.density.is_density_road(tags)
+    assert [e.ends for e in parts] == [(1, 2), (2, 3)]
+    for field in ("car_min", "walk_min", "bike_min"):
+        assert [v(e, field) for e in parts] == pytest.approx([0.25, 0.75])
+    for e in parts:
+        assert v(e, "car_kph") == pytest.approx(E.haversine(0, 0, 0.04, 0) * 0.06)
+        assert v(e, "highway") == "ferry" and v(e, "name") == "Canal"
+        assert v(e, "toll") == v(e, "car_prv") == 1
+        assert v(e, "oneway") == "TF" and v(e, "bike_oneway") == "B"
+        assert v(e, "maxspeed_kph") is None
+        assert v(e, "roundabout") == v(e, "unpaved") == v(e, "limited") == 0
+
+
+def test_foot_only_ferry_uses_crossing_time():
+    e, = _crossing({"route": "ferry", "duration": "00:07", "foot": "yes", "motorcar": "no", "bicycle": "no"})
+    assert v(e, "walk_min") == pytest.approx(7)
+    assert v(e, "car_kph") is v(e, "car_min") is v(e, "bike_min") is None
+    assert [v(e, key) for key in ("car_ok", "foot_ok", "bike_ok")] == [0, 1, 0]
+
+
+@pytest.mark.parametrize("duration", [None, "invalid", "00:00"])
+def test_ferry_without_valid_duration_uses_constant_speed(duration):
+    tags = {"route": "ferry", "maxspeed": "120"}
+    if duration is not None:
+        tags["duration"] = duration
+    e, = _crossing(tags, profile="Saudi Arabia")
+    assert v(e, "car_kph") == 5
+    assert v(e, "car_min") == v(e, "walk_min") == v(e, "bike_min")
+    assert v(e, "car_min") == pytest.approx(E.haversine(0, 0, 0.04, 0) * 0.06 / 5)
+
+
+def test_incomplete_ferry_drops_entire_crossing():
+    assert not _crossing({"route": "ferry", "duration": "10"}, refs=[1, 2, 99, 3])
+    assert not _crossing({"route": "ferry"}, refs=[99, 1, 2, 3])
+    road, = _crossing({"highway": "residential"}, refs=[1, 2, 99, 3])
+    assert road.ends == (1, 2)
+
+
+def test_tiny_ferry_part_at_shared_node_stays_positive():
+    ways = [(1, {"route": "ferry", "duration": "00:00:01"}, [1, 2, 3]), (2, {"highway": "residential"}, [4, 2])]
+    parts = [e for e in E.build_edges(ways, np.arange(1, 5), np.array([0, 0.0000001, 1, 0]), np.zeros(4))
+             if v(e, "osm_id") == 1]
+    assert [e.ends for e in parts] == [(1, 2), (2, 3)]
+    assert 0 < v(parts[0], "car_min") < 1e-6
+    assert sum(v(e, "car_min") for e in parts) == pytest.approx(1 / 60)

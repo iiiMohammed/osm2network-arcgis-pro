@@ -1113,9 +1113,9 @@ def _edge_fcid(roads):
 
 
 def _fill_traffic_join(nd, roads):
-    """(Re)write the join table rows: one per roads edge and allowed driving direction.
+    """(Re)write the join table rows: one per allowed direction on non-ferry roads.
 
-    Every driving edge gets the profile for each weekday
+    Ferries keep their crossing times. Other driving edges get the profile for each weekday
     (traffic.week_ids) and, as base speed, the km/h that gives its free-flow
     DriveTime over its length (a base travel time field is ignored by Pro 3.8:
     the evaluator then uses the fallback everywhere). Rows are deleted with a cursor, since a table that participates in a
@@ -1127,7 +1127,7 @@ def _fill_traffic_join(nd, roads):
     fcid = _edge_fcid(roads)
     week = list(TR.week_ids())
     fields = ["EdgeFCID", "EdgeFID", "EdgeFrmPos", "EdgeToPos", T.TRAFFIC_BASE_FIELD] + list(T.TRAFFIC_PROFILE_FIELDS)
-    _progress("Assigning the traffic profiles to every driving edge")
+    _progress("Assigning the traffic profiles to drivable roads")
     editor = arcpy.da.Editor(gdb)
     editor.startEditing(False, False)
     editor.startOperation()
@@ -1136,10 +1136,11 @@ def _fill_traffic_join(nd, roads):
         with arcpy.da.UpdateCursor(join, ["OID@"]) as cur:
             for _ in cur:
                 cur.deleteRow()
-        with arcpy.da.SearchCursor(roads, ["OID@", "car_ok", "oneway", "car_min", "SHAPE@LENGTH"]) as src, \
+        source_fields = ["OID@", "car_ok", "oneway", "car_min", "SHAPE@LENGTH", "highway"]
+        with arcpy.da.SearchCursor(roads, source_fields) as src, \
                 arcpy.da.InsertCursor(join, fields) as cur:
-            for oid, ok, ow, minutes, meters in src:
-                if ok != 1 or not minutes or not meters:
+            for oid, ok, ow, minutes, meters, highway in src:
+                if ok != 1 or not minutes or not meters or highway == "ferry":
                     continue
                 # the evaluator divides the Length attribute (shape length, meters) by this speed,
                 # so use the same length: free flow then equals DriveTime exactly
