@@ -6,66 +6,12 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
-### Changed
-- Update OSM Network Dataset in an enterprise geodatabase rebuilds the network by default, as in
-  a file geodatabase: it unregisters versioning, recreates the network from its own template,
-  builds it in full and registers it again (Riyadh on PostgreSQL: 16 minutes, routes identical).
-  The old in-place reload (row-by-row delete in an edit session; over 45 minutes for the delete
-  alone on Riyadh) stays available as the In place method for services that cannot stop.
-- Results are exact by default: no speed setting may change them. The Driving, Driving Distance
-  and Driving Avoiding Highways travel modes no longer use the hierarchy, and the service
-  definition from Publish OSM Routing Services makes standard service area polygons again.
-  The faster settings stay available: **Driving With Hierarchy** (which replaces Driving
-  Without Hierarchy) and generalized polygons on request.
-- Create and Update write the roads straight into the projected feature class: the insert cursor
-  projects the WGS 84 geometry, so the scratch feature class, the Project tool and (in Update on
-  a file geodatabase) the Append tool are gone. Schema fields are added with one Add Fields call
-  per feature class. Riyadh (Pro 3.8): Create 118 s -> 100 s, Update 142 s -> 120 s.
+## [0.2.0] - 2026-12-21
 
-### Fixed
-- Turn restrictions on long road segments now link to the network. A turn's first and last
-  vertex were the middle of the segment next to the junction; on a segment a few hundred meters
-  long that point, interpolated in longitude/latitude, lies more than the XY tolerance off the
-  projected edge, so Build Network reported "could not be snapped to a network edge" (4 of
-  1,620 restrictions in Saudi Arabia). The vertices are now 1 m from the junction.
-- Check OSM Data Quality no longer fails on a turn restriction whose only member is a via node
-  off the roads (found on the whole of Saudi Arabia).
-
-### Changed
-- **Saudi Arabia** now uses measured OpenStreetMapSpeeds values for rural, suburban and
-  urban roads, including links, service roads and roundabouts. A tagged speed limit remains
-  available in `maxspeed_kph`. It does not override the measured speed.
-- **Generic** uses OSRM road class defaults or 80% of the tagged speed. For `maxspeed=none`,
-  the result is 112 km/h (80% of 140). The default for an unknown country's motorway zone
-  is 130 km/h before reduction. See [Speeds](docs/data-model.md#speeds).
-- The regression benchmark now uses these profiles for the same 1,500 trips. Median modelled
-  speeds changed from 59.7 to 44.1 km/h in Riyadh and from 53.7 to 43.9 km/h in Al Khobar.
-- Update OSM Network Dataset is much faster on file geodatabases. It saves the network's own
-  template, deletes the network dataset, empties the roads, barriers and turns with Truncate
-  Table and recreates the network from the template with the same name before one full build.
-  Before, it deleted every road row by row in an edit session and then rebuilt the whole
-  extent incrementally (Riyadh, 329k edges: 71 minutes).
-- Create and Update build the network once when there are no turn restrictions; the second,
-  full build only runs to link turns.
-- Create removes its temporary template folder when it finishes.
-- Measurements and the reasoning for each default: [Performance](docs/performance.md).
-
-### Fixed
-- Publish OSM Routing Services no longer fails with ERROR 000647 when the output folder is a
-  relative path.
-
-### Changed
-- Create and Update read OSM files and prune islands faster, with identical output: node lookup
-  by binary search instead of `np.isin`, and strongly connected components with
-  `scipy.sparse.csgraph` (shipped with ArcGIS Pro; the pure-Python search is the fallback).
-  Python stages for the Riyadh benchmark extract: 24.7 s -> 13.4 s.
-- The barrier field for the OSM `access` tag is now `osm_access` (`ACCESS` is reserved in Oracle).
-  Update OSM Network Dataset still fills networks made by 0.1.x, which call it `access`.
-- An intermediate dataset that cannot be deleted (locked by another process) now gives a warning
-  instead of failing the tool.
-- User guide: new ArcGIS Pro 3.8 screenshots of the current tools on Al Khobar (Time Zone, Car
-  Speed Profile and Check OSM Data Quality are now visible), updated run numbers and route
-  results, the Time Zone and Car Speed Profile parameters, and the Driving Distance travel mode.
+Choose a [car speed profile](docs/data-model.md#speeds) when creating or updating a network.
+Update refreshes the road speeds and keeps the existing network template. To use the new turn
+delays and travel modes, [create a new network](docs/user-guide.md#step-8-update-the-network-with-newer-data)
+in a separate geodatabase and check your routes before switching over.
 
 ### Added
 - Check OSM Data Quality (and `tools/od_benchmark.py quality`) checks more: the share of driving
@@ -99,11 +45,6 @@ All notable changes are listed here. The format follows
   Matrix with documented `arcpy.nax` settings, percentiles over interleaved rounds, hierarchy
   cost vs the exact solution), `perf_variants.py` (Dissolve Network, Compact) and
   `perf_write.py` (feature write and delete methods).
-
-### Removed
-- Spec Kit scaffolding (`.specify/`, `.claude/`): local tooling, not part of the project.
-
-### Added
 - **Traffic signals, stop and give-way signs and pedestrian crossings** become points in
   `Roads_Barriers` with a car delay per Car Speed Profile: OSRM's values in Generic, signals 20 s
   (HCM level-of-service B/C) in Saudi Arabia. Signal nodes of one divided-road junction share the
@@ -160,13 +101,54 @@ All notable changes are listed here. The format follows
 - **Driving Distance** travel mode (shortest path by car).
 - **Turn delays** on `DriveTime` use the Turn Category evaluator across all road classes.
   For right-hand traffic, right turns add 2 s, left turns 7 s, U-turns 20 s and straight
-  movements 0 s. Update keeps the existing turn evaluator. Use Create in a new geodatabase
-  to adopt the new delays and travel modes.
+  movements 0 s.
 - Pedestrian squares (`highway=pedestrian` + `area=yes`) are walked along their outline.
 - Barriers closed to a mode cut that mode's network in **Keep Only the Largest Connected
   Network**, so the roads behind a locked gate are closed instead of left unreachable.
 
 ### Changed
+- Update OSM Network Dataset in an enterprise geodatabase rebuilds the network by default, as in
+  a file geodatabase: it unregisters versioning, recreates the network from its own template,
+  builds it in full and registers it again (Riyadh on PostgreSQL, about 17 minutes, identical routes).
+  The old in-place reload (row-by-row delete in an edit session; over 45 minutes for the delete
+  alone on Riyadh) stays available as the In place method for services that cannot stop.
+- Results are exact by default: no speed setting may change them. The Driving, Driving Distance
+  and Driving Avoiding Highways travel modes no longer use the hierarchy, and the service
+  definition from Publish OSM Routing Services makes standard service area polygons again.
+  The faster settings stay available: **Driving With Hierarchy** (which replaces Driving
+  Without Hierarchy) and generalized polygons on request.
+- Create and Update write the roads straight into the projected feature class: the insert cursor
+  projects the WGS 84 geometry, so the scratch feature class, the Project tool and (in Update on
+  a file geodatabase) the Append tool are gone. Schema fields are added with one Add Fields call
+  per feature class. Riyadh (Pro 3.8): Create 118 s -> 100 s, Update 142 s -> 120 s.
+- **Saudi Arabia** now uses measured OpenStreetMapSpeeds values for rural, suburban and
+  urban roads, including links, service roads and roundabouts. A tagged speed limit remains
+  available in `maxspeed_kph`. It does not override the measured speed.
+- **Generic** uses OSRM road class defaults or 80% of the tagged speed. For `maxspeed=none`,
+  the result is 112 km/h (80% of 140). The default for an unknown country's motorway zone
+  is 130 km/h before reduction. See [Speeds](docs/data-model.md#speeds).
+- The regression benchmark now uses these profiles for the same 1,500 trips. Median modelled
+  speeds changed from 59.7 to 44.1 km/h in Riyadh and from 53.7 to 43.9 km/h in Al Khobar.
+- Update OSM Network Dataset is much faster on file geodatabases. It saves the network's own
+  template, deletes the network dataset, empties the roads, barriers and turns with Truncate
+  Table and recreates the network from the template with the same name before one full build.
+  Before, it deleted every road row by row in an edit session and then rebuilt the whole
+  extent incrementally (Riyadh, 329k edges: 71 minutes).
+- Create and Update build the network once when there are no turn restrictions; the second,
+  full build only runs to link turns.
+- Create removes its temporary template folder when it finishes.
+- Measurements and the reasoning for each default: [Performance](docs/performance.md).
+- Create and Update read OSM files and prune islands faster, with identical output: node lookup
+  by binary search instead of `np.isin`, and strongly connected components with
+  `scipy.sparse.csgraph` (shipped with ArcGIS Pro; the pure-Python search is the fallback).
+  Python stages for the Riyadh benchmark extract: 24.7 s -> 13.4 s.
+- The barrier field for the OSM `access` tag is now `osm_access` (`ACCESS` is reserved in Oracle).
+  Update OSM Network Dataset still fills networks made by 0.1.x, which call it `access`.
+- An intermediate dataset that cannot be deleted (locked by another process) now gives a warning
+  instead of failing the tool.
+- User guide: new ArcGIS Pro 3.8 screenshots of the current tools on Al Khobar (Time Zone, Car
+  Speed Profile and Check OSM Data Quality are now visible), updated run numbers and route
+  results, the Time Zone and Car Speed Profile parameters, and the Driving Distance travel mode.
 - Private gates (`access=private|destination|...`) are open but avoided, like private roads, so
   addresses inside gated compounds can be reached. Locked gates stay closed.
 - `maxspeed` parsing supports `50km/h`, knots, multiple values, zone codes, `walk`,
@@ -175,6 +157,20 @@ All notable changes are listed here. The format follows
   `bicycle` > `vehicle` > `access`). `psv`, `bus`, `taxi`, `emergency`, `military` close a road to
   cars (bus and taxi only for vehicles); `vehicle=no` now closes it to bicycles; `motorroad=yes`
   closes it to walking and cycling; `oneway=reversible` closes it to cars.
+
+### Fixed
+- Turn restrictions on long road segments now link to the network. A turn's first and last
+  vertex were the middle of the segment next to the junction; on a segment a few hundred meters
+  long that point, interpolated in longitude/latitude, lies more than the XY tolerance off the
+  projected edge, so Build Network reported "could not be snapped to a network edge" (4 of
+  1,620 restrictions in Saudi Arabia). The vertices are now 1 m from the junction.
+- Check OSM Data Quality no longer fails on a turn restriction whose only member is a via node
+  off the roads (found on the whole of Saudi Arabia).
+- Publish OSM Routing Services no longer fails with ERROR 000647 when the output folder is a
+  relative path.
+
+### Removed
+- Spec Kit scaffolding (`.specify/`, `.claude/`): local tooling, not part of the project.
 
 ## [0.1.1] - 2026-12-19
 
@@ -226,6 +222,7 @@ First release.
   template exported by ArcGIS Pro 3.7, ZIP build), an ArcGIS Pro smoke test covering create,
   check and update, and GitHub Actions CI.
 
-[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/releases/tag/v0.1.0

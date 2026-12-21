@@ -7,7 +7,7 @@
 </p>
 
 [![CI](https://github.com/iiiMohammed/osm2network-arcgis-pro/actions/workflows/ci.yml/badge.svg)](https://github.com/iiiMohammed/osm2network-arcgis-pro/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v0.1.1-2ea44f)](https://github.com/iiiMohammed/osm2network-arcgis-pro/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.2.0-2ea44f)](https://github.com/iiiMohammed/osm2network-arcgis-pro/releases/latest)
 [![ArcGIS Pro](https://img.shields.io/badge/ArcGIS%20Pro-3.x%20%28tested%203.7%20%7C%203.8%29-2c7ac9)](#requirements)
 [![Network Analyst](https://img.shields.io/badge/Extension-Network%20Analyst-2c7ac9)](#requirements)
 [![Python](https://img.shields.io/badge/Python-3.9%2B-3776ab?logo=python&logoColor=white)](#requirements)
