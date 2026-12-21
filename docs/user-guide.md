@@ -191,7 +191,7 @@ database connection file (`.sde`). See [Enterprise geodatabases](enterprise-geod
    | Keep Only the Largest Connected Network | Leave ticked. It stops routes from failing on small isolated pieces of road. See [how it works](how-it-works.md#largest-connected-network) |
    | Time Zone | The Windows time zone of the roads, for example `Arab Standard Time` for Saudi Arabia. Times of day in analyses are read in this time zone. Default `UTC` |
    | Car Speed Profile | `Generic` (default) uses 80% of the tagged speed limit or a road class default. `Saudi Arabia` uses [measured speeds by road class and area](data-model.md#speeds), even on roads with `maxspeed` |
-   | Traffic Profiles | Empty (default) for free-flow times. A profile CSV (an hourly speed factor for each weekday, from data you are licensed to use) makes Driving times depend on the hour and the day of the week. See [traffic profiles](traffic-profiles.md) |
+   | Traffic Profiles (CSV) | Leave empty for time-independent speeds. For [historical traffic](traffic-profiles.md), use a file geodatabase, set the roads’ time zone and supply 168 hourly values, one for each hour of the week. |
    | Slow Untagged Roads in Urban Areas | In `Generic`, leave this checked to reduce speeds on untagged urban roads. `Saudi Arabia` always uses [road density](data-model.md#urban-density) |
 
 3. Click **Run**. When the tool finishes, the network dataset is added to the map.
@@ -360,8 +360,8 @@ the URL you give it.
 your own ArcGIS Pro exports at run time, so it follows the schema of the version you run.
 
 **Are turn restrictions or traffic included?** The toolbox imports turn restrictions with a
-single via node. It applies delays at traffic controls and can use a
-[traffic profile CSV](traffic-profiles.md) that you supply.
+single via node. It applies delays at traffic controls. In a file geodatabase, you can add
+[historical traffic](traffic-profiles.md) from a CSV. The toolbox does not include live traffic.
 
 **Can I change the speeds?** Yes. Default speeds per road class are in
 [`osm2network/rules.py`](../osm2network/rules.py). Change them and run **Create** or **Update**

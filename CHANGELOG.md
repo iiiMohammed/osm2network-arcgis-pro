@@ -11,6 +11,8 @@ All notable changes are listed here. The format follows
   and Russia when calculating road speed limits and travel times.
 
 ### Changed
+- Clarified which traffic controls add delays and how to use [historical traffic](docs/traffic-profiles.md)
+  in file geodatabases, including what happens when roads are updated.
 - The release badge in the README now shows the latest GitHub release automatically.
 
 ## [0.2.0] - 2026-12-21
