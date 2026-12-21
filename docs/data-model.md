@@ -5,6 +5,8 @@
 ```
 <your>.gdb
 ├── TimeZones                table, one row: the network's time zone (when set)
+├── OSM_DailyProfiles        hourly speed factors by day (with historical traffic)
+├── OSM_Roads_DailyProfiles  road directions linked to profiles (with historical traffic)
 └── OSM                      feature dataset (projected coordinate system)
     ├── Roads                line feature class, one feature per edge
     ├── Roads_Barriers       point feature class, barrier nodes on the roads (junction source)
@@ -187,7 +189,8 @@ Walking is 5 km/h and cycling 15 km/h (6 km/h when pushing).
 | Attribute | Kind | Units | Source |
 |---|---|---|---|
 | `Length` | Cost | Meters | shape length (from Pro's default template) |
-| `DriveTime` | Cost | Minutes | `car_min`; junctions: `delay_s` of signals, stop signs, crossings and gates; turns: Turn Category evaluator (see below) |
+| `DriveTime` | Cost | Minutes | Edge time from `car_min`, [junction delays](#barriers-and-traffic-control) from `delay_s` and turn delays from the Turn Category evaluator |
+| `TravelTime` | Cost | Minutes | Optional [historical traffic](traffic-profiles.md) adjusts edge times by day and hour. Junction and turn delays stay fixed. Without a solve time, the evaluator uses `DriveTime` for edges. |
 | `WalkTime` | Cost | Minutes | `walk_min` |
 | `BikeTime` | Cost | Minutes | `bike_min` |
 | `Driving: Oneway` | Restriction | | `oneway` |
@@ -206,12 +209,14 @@ Walking is 5 km/h and cycling 15 km/h (6 km/h when pushing).
 | `Hierarchy` | Hierarchy | | `highway`: 1 motorway/trunk, 2 primary/secondary, 3 other (links take their road's level) |
 | `TimeZoneID` | Descriptor | | constant 1, the row of the `TimeZones` table (only when a time zone is set) |
 
-**Turn delays.** The ArcGIS Pro Turn Category evaluator adds fixed delays to `DriveTime`.
+**Turn delays.** The ArcGIS Pro Turn Category evaluator adds fixed delays to `DriveTime`
+and, when present, `TravelTime`.
 For right-hand traffic the toolbox uses 2 s for right turns and 7 s for left turns. These
 approximate [OSRM's car turn model](https://github.com/Project-OSRM/osrm-backend/blob/c694f3e9cf8c389b7fe20fdc3740ca91aca91618/profiles/car.lua#L605-L654)
 at a 90° junction, including the wait for oncoming traffic on a left turn. Straight movements
 add 0 s. For U-turns the toolbox uses the fixed 20 s `u_turn_penalty`. Each category has
-the same delay across all road classes. Walking, cycling and Driving Distance have no turn delays.
+the same delay across all road classes. Walking and cycling have no turn delays.
+Driving Distance minimises length, so turn delays do not affect its distance cost.
 
 With **Driving Side** = Left (the United Kingdom, Japan, Australia, India, ...) the right and left
 turn delays swap, because the turn across oncoming traffic is then the right turn, as in OSRM's
@@ -223,6 +228,10 @@ one-row `TimeZones` table (field `MSTIMEZONE`, a Windows time zone name such as
 `Arab Standard Time`) at the root of the geodatabase; all networks in one geodatabase share it.
 Only **Driving With Hierarchy** uses the hierarchy; every other mode solves exactly, and the
 hierarchy is there for that mode and for clients and services that ask for it.
+
+The table shows the defaults without a [traffic profile CSV](traffic-profiles.md). With a CSV,
+**Driving**, **Driving Avoiding Highways** and **Driving With Hierarchy** minimise `TravelTime`.
+**Driving Distance** still minimises `Length` and uses `TravelTime` as its time attribute.
 
 | Travel mode | Type | Impedance | Restrictions | U-turns | Hierarchy |
 |---|---|---|---|---|---|
@@ -261,7 +270,7 @@ OSM nodes on a road tagged `barrier=*`, or `highway=traffic_signals|stop|give_wa
 become points in `Roads_Barriers`, and the roads are split there so each point sits on an edge
 end. The `Not Allowed` restriction of a mode stops at a point whose `*_ok` field is 0, the
 `Avoid Private Roads` restrictions avoid one whose `*_prv` field is 1, and `delay_s`
-adds to DriveTime when a car passes it.
+adds to `DriveTime` and, when enabled, `TravelTime` when a car passes it.
 
 | Field | Meaning |
 |---|---|
@@ -341,10 +350,10 @@ Left out, and counted in the tool messages: restrictions with a via way, restric
 
 - Turn restrictions with a via way and conditional restrictions. Signal delays do not depend on
   the direction of travel (`traffic_signals:direction`).
-- Historical or live traffic.
+- Live traffic. The toolbox supports [historical traffic](traffic-profiles.md) in file
+  geodatabases only.
 - Elevation (z-levels) and `layer` handling; connectivity comes only from shared OSM nodes.
 - Vehicle dimension or weight limits (`maxheight`, `maxweight`, ...).
-- `access:conditional`, `opening_hours` and other time-dependent access: ArcGIS Pro has no
-  time-dependent restriction evaluator.
+- `access:conditional`, `opening_hours` and other time-dependent access rules.
 
 Ideas and pull requests for these are welcome; see [CONTRIBUTING.md](../CONTRIBUTING.md).

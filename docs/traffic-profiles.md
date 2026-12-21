@@ -1,30 +1,31 @@
 # Traffic profiles (time of day)
 
-Without traffic data, a network built from OpenStreetMap gives free-flow travel times: the
-time with no other cars on the road. A route planned for the evening rush is then too
-optimistic.
+By default, driving times use the [car speed profile](data-model.md#speeds) and fixed
+junction and turn delays. They do not vary with the time of day.
 
-The **Traffic Profiles (CSV)** parameter of **Create OSM Network Dataset** and
-**4. Build OSM Network Dataset** adds historical traffic to the network, in the format that
-ArcGIS Pro documents ([Esri, Historical traffic][esri-hist]). **The toolbox ships no traffic
-data.** You supply a CSV from a source you are licensed to use: your own probe or GPS data, a
-traffic survey, or a licensed vendor product.
+To add [historical traffic][esri-hist] in a **file geodatabase**, set **Traffic Profiles (CSV)**
+in **Create OSM Network Dataset** or **4. Build OSM Network Dataset**. Set **Time Zone** to
+the local time zone of the roads, for example `Arab Standard Time`. A blank time zone is an
+error with a CSV. The default `UTC` triggers a warning.
+
+The toolbox ships no traffic data. Fill in the template with observations you are licensed to use.
+Each hour's speed factor applies to every driving edge in the network, so choose values that
+represent the whole area.
 
 ## The CSV
 
-One row per weekday and hour, 168 rows in all:
+Supply exactly one row for each hour of the week (168 rows including weekends).
 
 | Column | Values |
 |---|---|
 | `day` | `Sunday` .. `Saturday` (or `Sun` .. `Sat`, or `1` .. `7` with Sunday = 1) |
 | `hour` | `0` .. `23`, local time of the roads |
-| `speed_factor` | Greater than 0 and at most 1: observed speed / free-flow speed |
+| `speed_factor` | Observed speed divided by free-flow speed, greater than 0 and at most 1 |
 
-Instead of `speed_factor` you can give `congestion_pct`: the extra travel time over free
-flow, in percent, as the TomTom Traffic Index defines its congestion level
-([TomTom, About][tt-about]). The tool converts it with
-`speed_factor = 1 / (1 + congestion_pct / 100)`, since for a fixed distance speed is inversely
-proportional to time.
+You can replace `speed_factor` with `congestion_pct`, the nonnegative percentage of extra
+travel time over free flow ([TomTom Traffic Index][tt-about]). The conversion is
+`speed_factor = 1 / (1 + congestion_pct / 100)`. For example, 25% extra time gives a speed
+factor of 0.8. If both columns are present, a nonempty `speed_factor` takes precedence.
 
 ```
 day,hour,speed_factor
@@ -35,8 +36,9 @@ Saturday,23,1.0
 ```
 
 [`examples/traffic_profile_template.csv`](../examples/traffic_profile_template.csv) has all 168
-rows at 1.0 (free flow). Copy it and fill in your values. The tool stops with the line number
-if a day or hour is missing, repeated or out of range.
+rows at 1.0 (free flow). Copy it and fill in your values. The tool reports the line number
+for invalid or duplicate entries. For missing hours it reports the count and up to three
+examples.
 
 ArcGIS stores a speed factor between 0 and 1 for each equal time slice of the day
 ([Esri][esri-hist], "Profiles table"). The CSV gives one value per hour, so the profiles have
@@ -44,39 +46,45 @@ ArcGIS stores a speed factor between 0 and 1 for each equal time slice of the da
 
 ## What the network gets
 
-- **`OSM_DailyProfiles`**: seven rows, one per weekday (ObjectID 1 Sunday to 7 Saturday), with the
-  24 hourly speed factors and a `ProfileName` (the CSV file name and the day).
-- **`OSM_Roads_DailyProfiles`**: the Streets-Profiles join table. One row per road edge and
-  driving direction: `EdgeFCID` (the geodatabase ID, DSID, of the roads feature class), `EdgeFID`, `EdgeFrmPos` and
-  `EdgeToPos` (0 to 1 is the digitized direction), the free-flow speed in km/h as
-  `FreeflowKPH` (the `Length` attribute's shape length / `DriveTime`, so free flow equals
-  `DriveTime`), and `PROFILE_1`
-  (Sunday) to `PROFILE_7` (Saturday). The base is a speed, as in Esri's tutorial data: in Pro 3.8
-  tests a base travel time field was silently ignored.
-- **`TravelTime`**: a time-aware cost read by ArcGIS Pro's Edge Traffic evaluator.
-  - With a departure time, a route uses the factor of that hour on that weekday.
-  - Without a time, it equals `DriveTime` (free flow).
-  - The **Driving** travel mode uses it. **Driving Distance** reports it as the time.
-  - Turn delays are added to it as they are to `DriveTime`; traffic does not scale them.
-- `WeekdayFallbackTravelTime` and `WeekendFallbackTravelTime` (equal to `DriveTime`), which the
-  evaluator uses where an edge has no profile.
+The toolbox creates two tables at the root of the file geodatabase.
 
-Every driving edge gets the same profile for a weekday, so the CSV should describe the area of
-the network as a whole, for example a city-wide average. Build the network from an extract of
-that area.
+- `OSM_DailyProfiles` stores seven rows, from Sunday (ObjectID 1) to Saturday (ObjectID 7).
+  Each row holds 24 hourly factors and a `ProfileName` based on the CSV file stem and day.
+- `OSM_Roads_DailyProfiles` links each permitted driving direction to the seven daily
+  profiles (`PROFILE_1` through `PROFILE_7`). `EdgeFCID` is the geodatabase ID (`DSID`) of
+  the roads feature class. `EdgeFID` identifies the road. `EdgeFrmPos` and `EdgeToPos` run
+  from 0 to 1 along the digitised direction and from 1 to 0 against it. The toolbox calculates
+  `FreeflowKPH` from the edge's shape length in metres and its `car_min` in minutes.
 
-Set the **Time Zone** of the roads (for example `Arab Standard Time`): the hours in the CSV are
-local hours. The tool warns when the time zone is left at `UTC`.
+The Edge Traffic evaluator uses these tables for the time-aware cost `TravelTime`. With a
+solve time, it adjusts each edge's travel time using the profile for the local day and time.
+At a constant factor of 0.5, an edge takes twice as long to traverse. Junction and turn
+delays stay fixed. Without a solve time, edges use `DriveTime`. Where a profile is missing,
+`WeekdayFallbackTravelTime` and `WeekendFallbackTravelTime` use the same edge minutes as `DriveTime`.
 
-**Update OSM Network Dataset** rewrites the rows of `OSM_Roads_DailyProfiles` for the new roads
-and keeps the profiles. (The tables cannot be deleted while the network uses them.)
+The [time-based driving modes](data-model.md#network-dataset) minimise `TravelTime`.
+**Driving Distance** still minimises length. Its time attribute is `TravelTime`.
+
+## Updating roads and profiles
+
+**Update OSM Network Dataset** keeps the stored daily factors and rebuilds the links and
+base speeds for the updated roads. It does not reread the CSV. To add or change the factors,
+build the network with the new CSV using Create or Build.
+
+Use a separate file geodatabase for each network with traffic. The table names are fixed,
+and Update rewrites the entire road-to-profile table when it finds `OSM_DailyProfiles`.
 
 ## Solving with a time
 
 In the Route, OD Cost Matrix, Closest Facility or Service Area settings, set the
-**Arrive/Depart Date-Time**. In Python:
+**Arrive/Depart Date-Time**. For a [Route analysis][esri-route] in Python, set `nd` to the
+network dataset path and configure the solver before loading stops.
 
 ```python
+import datetime
+
+import arcpy
+
 route = arcpy.nax.Route(nd)
 route.travelMode = arcpy.nax.GetTravelModes(nd)["Driving"]
 route.timeOfDay = datetime.datetime(2026, 12, 20, 17, 30)   # a Sunday
@@ -85,20 +93,19 @@ route.timeZone = arcpy.nax.TimeZoneUsage.LocalTimeAtLocations
 
 ## Limits
 
-- Traffic profiles work in file geodatabases. Enterprise geodatabases are not supported yet.
-- One profile per weekday describes an area-wide average. A single road can be much worse or
-  better. Live incidents, events and road works are not modelled.
-- The network's free-flow time is `DriveTime`, from OSM speed limits and the speed profile. If
-  your factors are measured against another free-flow speed, the typical times differ too.
+- The toolbox cannot import profiles into an enterprise geodatabase or use live traffic.
+- An area-wide average cannot capture congestion on individual streets or live incidents.
+- The baseline for each edge comes from the selected [car speed profile](data-model.md#speeds).
+  Factors measured against a different baseline can give different travel times.
 - Do not derive profiles from Google Maps times: its terms forbid using its results to build or
   check other map data. Check the licence of any traffic source before you use it.
 
 ## Sources
 
-- Esri, Historical traffic (profiles table, join table fields, speed factors): [esri-hist]
-- Esri, Support traffic (ArcGIS Pro 3.8):
-  https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/support-traffic.html
-- TomTom Traffic Index, definition of the congestion level: [tt-about]
+- Esri, [Historical traffic][esri-hist] and [Support traffic](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/support-traffic.html)
+- Esri, [Route solver properties][esri-route]
+- TomTom Traffic Index, [congestion level][tt-about]
 
-[esri-hist]: https://desktop.arcgis.com/en/arcmap/latest/extensions/network-analyst/traffic-historical-10-1-and-later.htm
+[esri-hist]: https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/historical-traffic.html
+[esri-route]: https://doc.esri.com/en/arcgis-pro/latest/arcpy/network-analyst/route.html
 [tt-about]: https://www.tomtom.com/traffic-index/about/

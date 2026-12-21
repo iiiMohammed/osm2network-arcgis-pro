@@ -235,9 +235,9 @@ How the tools work inside is in [docs/how-it-works.md](docs/how-it-works.md).
   route.travelMode = arcpy.nax.GetTravelModes(nd)["Walking"]
   ```
 
-- **Rush hour:** with **Traffic Profiles** set when the network is created, Driving times depend
-  on the departure hour and weekday, from an hourly profile CSV that you supply. See
-  [traffic profiles](docs/traffic-profiles.md).
+- To model **rush hour** in a file geodatabase, supply a
+  [traffic profile CSV](docs/traffic-profiles.md) when you build the network. Set a departure
+  date and time when solving with **Driving**.
 - **As a service:** run **Publish OSM Routing Services** to publish the network as your ArcGIS
   Enterprise portal's routing services (Map Viewer directions and analysis, Route, Service Area,
   Closest Facility and more), or to write a service definition for any ArcGIS Server site. See
@@ -249,17 +249,22 @@ How the tools work inside is in [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Limitations
 
-- Signal delays are estimates. [Traffic profiles](docs/traffic-profiles.md) use a CSV you
-  supply. The toolbox does not include live traffic or evaluate time-dependent access
-  (`access:conditional`, `opening_hours`).
-- [Car speeds](docs/data-model.md#speeds) estimate travel time. Generic uses 80% of a tagged
-  speed limit or an OSRM road class default. Saudi Arabia uses OpenStreetMapSpeeds measurements
-  by road class and area, even when a speed limit is tagged. Both retain the original limit
-  in `maxspeed_kph` when available.
-- No elevation: connectivity is by shared OSM nodes, so bridges and tunnels connect only where
-  OSM says they do.
-- The built-in readers are pure Python. Large countries take minutes and a lot of memory; clip
-  your extract (for example with `osmium extract`) to the area you need.
+- Cars incur [estimated delays](docs/data-model.md#barriers-and-traffic-control) at traffic
+  signals, stop and give-way signs, signalised pedestrian crossings and gates. Unsignalised
+  crossings add no delay.
+- [Historical traffic](docs/traffic-profiles.md) requires a file geodatabase, a time zone and
+  your own hourly CSV. The same daily profile applies across the network. The toolbox does
+  not use live traffic or evaluate time-dependent access (`access:conditional`, `opening_hours`).
+- [Car speeds](docs/data-model.md#speeds) are estimates. Generic starts from 80% of a parsed
+  speed limit or an OSRM road class default. For `maxspeed=none`, Generic starts at 112 km/h.
+  Saudi Arabia uses measured speeds by road class and area, even on tagged roads. Both
+  profiles apply surface and track type caps and store the parsed limit in `maxspeed_kph`
+  when available.
+- Roads connect at shared OSM nodes. The toolbox does not use elevation or `layer` to connect
+  or separate roads at bridges and tunnels.
+- The built-in OSM readers use Python. [Large extracts](docs/performance.md) can take minutes
+  to process and use several GB of memory. Clip the extract to your area with `osmium extract`
+  if needed.
 
 ## Development and contributing
 
