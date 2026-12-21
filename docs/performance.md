@@ -102,3 +102,50 @@ Findings and the defaults that follow from them:
 - **Dissolve Network** merges edges (Al Khobar -13%, Riyadh -43%) and makes service areas 12-23%
   faster, but does not help routes or closest facility, and its output must live in another
   geodatabase, which Update cannot reload. It is not a default.
+
+## The whole of Saudi Arabia
+
+One OpenStreetMap extract of the whole country (117.7 MB `.osm.pbf`, December 2026):
+2,163,001 edges, 1,620 turn restrictions, 15,260 barriers. Every tool was timed with
+`tests/arcgis/perf_all_tools.py`, before (code of December 20) and after this round of work.
+Peak memory 7.5-9.0 GB.
+
+| Tool | Before (s) | After (s) |
+|---|---|---|
+| Download OSM Extract | 10.1 | (file reused) |
+| Check OSM Data Quality | failed (IndexError) | 271.6 |
+| Import OSM Roads | 367.3 | 367.4 |
+| Add OSM Attribute Indexes | 11.5 | 10.7 |
+| Build OSM Network Dataset | 477.2 | 473.9 |
+| Create OSM Network Dataset | 842.3 | 849.0 |
+| Check OSM Network | 463.7 | 826.5 |
+| Update OSM Network Dataset | 875.0 | 778.1 |
+| Publish OSM Routing Services, Enterprise (no portal) | 3.5 | 3.1 |
+| Publish OSM Routing Services, .sd | 333.3 (320.5 MB) | 349.2 |
+
+Accuracy: before, 4 of the 1,620 turn restrictions never linked to the network (their first or
+last vertex lay off a long projected segment) and were silently ignored; after, all 1,620 link
+and the build reports no errors. Check OSM Network takes longer because it now solves through
+those turns and the network's other restrictions; its routes are random, so compare runs with
+the same seed.
+
+Update stages on the old code (2,163,001 edges): reading the file 77 s, splitting the ways 75 s,
+scratch feature class 173 s, Project 92 s, Append 92 s, two builds 391 s, linking turns 17 s. The
+scratch feature class, Project and Append are gone now (roads are written straight into the
+network's feature class).
+
+Solving on the whole network (Driving, inside ArcGIS Pro, 10 requests per configuration, p50 /
+p90):
+
+| Request | Exact | With hierarchy |
+|---|---|---|
+| Route | 54 / 96 ms | 51 / 82 ms, same cost |
+| Closest facility, 10 facilities | 350 / 383 ms | 326 / 360 ms, same cost |
+| Service area 5/10/15 min | standard 235 / 1,027 ms | generalized 58 / 124 ms |
+| Service area, high detail | 1,806 / 3,943 ms | |
+| OD cost matrix 25 x 25 across the country, no lines | about 296 s per request (3 in 10 minutes) | 1.93 / 2.0 s, cost +3.2% on average (max +3.65%) in every request |
+
+Routes and closest facility are fast and exact on the whole country, so the hierarchy brings
+nothing there. A nationwide OD cost matrix is the one case where the exact solve is too slow
+for a service: ask for **Driving With Hierarchy** when 3% more cost is acceptable, or split the
+matrix into regions.
