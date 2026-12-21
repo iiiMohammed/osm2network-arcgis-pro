@@ -88,7 +88,7 @@ Esri licensing pages above and have not been run separately.
 2. Extract the ZIP to a local folder, for example `C:\GIS`. You get:
 
    ```
-   C:\GIS\osm2network-arcgis-pro-0.4.0
+   C:\GIS\osm2network-arcgis-pro-0.5.0
    ├── OSM2Network.pyt      the toolbox you add to ArcGIS Pro
    ├── osm2network\         the code the toolbox uses: keep it next to the .pyt
    ├── docs\                this guide and the reference pages
@@ -300,6 +300,11 @@ a file geodatabase.
 **Refresh existing network** requires no new parameters in existing scripts. In an enterprise geodatabase,
 **Enterprise Geodatabase Update Method** selects [Rebuild or In place](enterprise-geodatabases.md#updating)
 for this action only. Both methods replace source rows. Keep a tested backup before refreshing.
+Use [Preview Publish](publish-routing-services.md#before-you-start) before deployment.
+For an independent service, use **Reference Registered Data** to keep the server on a
+registered workspace. Choose **Validate existing standalone service** after refresh
+to check four solvers without publishing again.
+
 For published networks, follow the [service maintenance steps](publish-routing-services.md#update-a-published-network)
 before running the tool. Click **Run**, review the messages and run **Check OSM Network**.
 
@@ -333,7 +338,7 @@ and profile to match the network.
 ```python
 import arcpy
 
-arcpy.ImportToolbox(r"C:\GIS\osm2network-arcgis-pro-0.4.0\OSM2Network.pyt")
+arcpy.ImportToolbox(r"C:\GIS\osm2network-arcgis-pro-0.5.0\OSM2Network.pyt")
 plan = arcpy.osm2network.UpdateOSMNetworkDataset(
     r"C:\GIS\AlKhobar\AlKhobar.gdb\OSM\OSM_ND",
     r"C:\GIS\AlKhobar\alkhobar-new.osm.pbf",

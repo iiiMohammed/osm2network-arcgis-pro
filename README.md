@@ -151,7 +151,7 @@ Esri licensing pages above and have not been run separately.
 | **Create OSM Network Dataset** | Builds a ready-to-use network dataset from an OSM file (runs steps 2 to 4) | yes |
 | **Update OSM Network Dataset** | Refreshes roads, upgrades a compatible network at its current path or creates an upgraded copy. Both upgrades support preview | yes |
 | **Check OSM Network** | Solves random routes per travel mode and reports the success rate; can save the routes | yes |
-| **Publish OSM Routing Services** | Checks a network against what ArcGIS Enterprise routing services need, then publishes it as your portal's routing services or writes a service definition (.sd) with the network analysis capability | yes |
+| **Publish OSM Routing Services** | Previews and publishes independent or Portal routing services, stages a .sd or validates an existing NAServer | yes |
 | **Check OSM Data Quality** | Reports name (Arabic and English), speed limit, lane and one-way coverage, islands, dead ends, near misses, crossings without a shared node, broken turn restrictions and suspect one-way roads in an OSM file; can save the problems as points | no |
 | **Step by step** > **1. Download OSM Extract** | Downloads an `.osm.pbf` file from a URL | no |
 | **Step by step** > **2. Import OSM Roads** | Reads the OSM file and writes a routable road feature class | no |
@@ -243,10 +243,12 @@ How the tools work inside is in [docs/how-it-works.md](docs/how-it-works.md).
 - To model **rush hour** in a file geodatabase, supply a
   [traffic profile CSV](docs/traffic-profiles.md) when you build the network. Set a departure
   date and time when solving with **Driving**.
-- **As a service:** run **Publish OSM Routing Services** to publish the network as your ArcGIS
-  Enterprise portal's routing services (Map Viewer directions and analysis, Route, Service Area,
-  Closest Facility and more), or to write a service definition for any ArcGIS Server site. See
-  [Publish routing services](docs/publish-routing-services.md).
+- **As a service:** choose **Standalone routing service** to publish without changing
+  Portal routing defaults. Use **Reference Registered Data** for a network you maintain,
+  or **Copy All Data** for a snapshot. **Preview Publish** checks the plan locally.
+  **Validate existing standalone service** runs four solves without republishing.
+  To configure organization-wide defaults, choose **ArcGIS Enterprise routing services**.
+  See [Publish routing services](docs/publish-routing-services.md).
 - **Calling the services:** results are exact by default; a request can ask for the faster
   hierarchy (travel mode **Driving With Hierarchy**) or generalized service area polygons. Speed
   and accuracy of each option and example requests for every solver:

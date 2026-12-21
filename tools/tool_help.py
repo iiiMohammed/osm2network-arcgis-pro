@@ -348,54 +348,49 @@ TOOLS = {
         )],
     },
     "PublishOSMRoutingServices": {
-        "summary": "Publishes a network dataset made by this toolbox as ArcGIS Enterprise routing "
-                   "services, or writes a service definition (.sd) with network analysis.",
+        "summary": "Preview, publish or validate routing services for a file or enterprise network dataset.",
         "usage": [
-            "The tool first checks that the network dataset meets what ArcGIS Enterprise needs and "
-            "reports any problem.",
-            "ArcGIS Enterprise routing services: publishes the standard routing services of your "
-            "portal (Route, Closest Facility, Service Area, OD Cost Matrix, Location-Allocation, "
-            "Vehicle Routing Problem and the routing utilities) with the portal's Publish Routing "
-            "Services task, and registers them as the portal's Directions and Routing utility "
-            "services. Requires ArcGIS Enterprise 11.0 or later and a folder data store that the "
-            "server can read.",
-            "Without the portal details the tool publishes nothing: it writes the request and the "
-            "steps to do in the portal to the output folder.",
-            "Service definition: writes an .sd of a map service with the network analysis capability "
-            "that you can upload to any ArcGIS Server site with Network Analyst. Nothing signs in to "
-            "a portal.",
-            "The password is used only for this run and is not saved in the report.",
-            "Requires the Network Analyst extension.",
+            "Enterprise routing publishes the standard services and changes Portal routing defaults. The "
+            "service folder must be empty. Incomplete connection settings produce a request report only, "
+            "apart from an explicitly requested geodatabase copy.",
+            "Standalone routing service publishes a MapServer with Network Analysis in an existing folder "
+            "and leaves organization defaults unchanged. Use a registered source to update without publishing "
+            "again. Stop affected services and release locks before a rebuild.",
+            "Service definition writes an offline .sd. Validate existing standalone service runs four checks "
+            "without staging, overwriting or publishing. Preview Publish is local and writes no files.",
+            "Only use trusted HTTPS endpoints. An administrator or publisher needs access to the target "
+            "folder, uploads, service properties and manifest. The server requires Network Analyst.",
         ],
         "tags": ["publish", "routing services", "ArcGIS Enterprise", "NAServer", "service definition"],
         "params": {
-            "in_network": ("The network dataset to publish, made by this toolbox.", None),
-            "publish_mode": ("ArcGIS Enterprise routing services publishes to your portal; Service "
-                             "definition with network analysis (.sd) writes a file to upload "
-                             "yourself.", None),
-            "out_folder": ("The folder for the report, the publishing request and, in Service "
-                           "definition mode, the .sd file.", None),
-            "portal_url": ("The address of your portal, for example https://gis.example.com/portal. "
-                           "Leave the ArcGIS Enterprise settings empty to only write the request and "
-                           "the steps.", None),
-            "server_url": ("The address of the federated server that hosts the services, for example "
-                           "https://gis.example.com/server.", None),
-            "username": ("A portal account with administrator or publisher privileges.", None),
-            "password": ("The password of the account. It is not saved.", None),
-            "datastore_id": ("The item ID of the folder data store registered with the server that "
-                             "holds the network's geodatabase.", None),
-            "datastore_folder": ("The folder of that data store, as seen from this computer. Needed "
-                                 "only to copy the geodatabase there.", None),
-            "copy_data": ("Copy the network's file geodatabase into the data store folder before "
-                          "publishing. Default: unchecked.", None),
-            "network_path": ("The path of the network dataset inside the data store, starting with "
-                             "/, for example /AlKhobar.gdb/OSM/OSM_ND.", None),
-            "service_folder": ("The server folder for the services. Default: Routing.", None),
-            "solvers": ("The routing services to publish. Default: all of them.", None),
-            "service_name": ("The name of the map service in the .sd file. Default: OSM_Routing.",
-                             None),
-            "out_file": ("The report (Enterprise mode) or the .sd file (Service definition mode).",
-                         None),
+            "in_network": ("A file or enterprise network dataset. Omit when validating an existing service.", None),
+            "publish_mode": ("Choose the Enterprise utility suite, an offline definition, independent publication "
+                             "or an existing standalone service check.", None),
+            "out_folder": ("Folder for the report or .sd. Preview writes nothing.", None),
+            "portal_url": ("Trusted HTTPS Portal base URL. For a nonfederated server leave this blank.", None),
+            "server_url": ("Trusted HTTPS server base URL, for example https://gis.example.com/server.", None),
+            "username": ("Portal publisher or server account with the required privileges.", None),
+            "password": ("Used for this sign-in only. Never written to the report.", None),
+            "datastore_id": ("Registered folder item ID for a file geodatabase or database item ID for .sde.", None),
+            "datastore_folder": ("Local folder mapped to the server data store for a file geodatabase.", None),
+            "copy_data": ("Copy the file geodatabase to a new location in the registered folder. Updating the "
+                          "original will not change that copy.", None),
+            "network_path": ("Relative path starting with /. Preserve qualified database and owner names for .sde.", None),
+            "service_folder": ("An empty folder for the utility suite or an existing folder for a standalone service.", None),
+            "solvers": ("Enterprise services to publish. Select all for standard clients.", None),
+            "service_name": ("Exact independent map service name. Default is OSM_Routing.", None),
+            "out_file": ("Publication or validation report, offline .sd, or no file for preview.", None),
+            "data_mode": ("Reference Registered Data uses the registered network. Copy All Data packages a snapshot. "
+                          "Standalone publication defaults to reference and offline definitions to copy.", None),
+            "overwrite_service": ("Replace one existing standalone service with the same name and folder. Requires "
+                                  "ArcGIS Server 11.5 or later. Back up the service and data before overwriting.", None),
+            "preview_publish": ("Describe local checks, destination and changes without signing in or writing data.", None),
+            "validate_services": ("After publishing, solve the selected map analyses and check advertised "
+                                  "Enterprise geoprocessing tasks.", None),
+            "validation_points": ("Two distinct reachable WGS84 longitude,latitude pairs separated by a space.", None),
+            "config_file": ("Use an Esri routingServices properties JSON file for Enterprise. Standalone JSON keys "
+                            "are minInstancesPerNode, maxInstancesPerNode, maxWaitTime, maxUsageTime and maxIdleTime "
+                            "with timeouts in seconds.", None),
         },
         "examples": [(
             "PublishOSMRoutingServices example (stand-alone script)",
