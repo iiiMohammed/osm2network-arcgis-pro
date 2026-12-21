@@ -217,6 +217,9 @@ TOOLS = {
             "another road, roads that cross on the same level without a shared node, turn "
             "restriction relations that routers cannot use, and one-way roads that make a trip take "
             "more than twice as long one way as back.",
+            "Connectivity accounts for closed barriers and shows which edges each mode would "
+            "retain. Turn checks distinguish relation structure from predicted features. Check "
+            "linkage and actual travel separately on the built network.",
             "The checks follow the OpenStreetMap wiki pages Key:oneway, Key:layer and "
             "Relation:restriction. Every point is a candidate to review on the ground or on imagery, "
             "not an automatic fix.",

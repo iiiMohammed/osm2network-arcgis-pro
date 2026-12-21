@@ -364,8 +364,10 @@ so it stays off until the OD benchmark shows that it improves travel times.
 ## Turn restrictions
 
 The toolbox reads [OSM restriction relations](https://wiki.openstreetmap.org/wiki/Relation:restriction)
-with a single `from` way, one `via` node or a chain of `via` ways, and a single
-`to` way. It builds turn features in `Roads_Turns` after splitting the roads.
+with one `via` node or a chain of `via` ways. Normally each relation has one
+`from` and one `to` way. A `no_entry` may have several approaches and a `no_exit`
+may have several exits. The importer checks membership before expanding each legal
+pair into movements. It builds turn features in `Roads_Turns` after splitting the roads.
 
 - A `no_*` rule prohibits the specified movement. At a node, a `no_u_turn` can start and end
   on the same edge. Across a median, the turn includes all connecting edges in travel order.
@@ -381,11 +383,14 @@ with a single `from` way, one `via` node or a chain of `via` ways, and a single
 must form a connected chain. The toolbox orders edges by connectivity and inserts a vertex
 inside each straight two-point connector for geometry matching. Interior edges may be shared but cannot also be exterior edges.
 A reversal onto an interior edge cannot be encoded as another exit. Incomplete, ambiguous
-or conflicting chains are skipped. Check the tool messages for counts. The separate data
-quality report counts via ways without testing their geometry.
+or conflicting chains are skipped. Check the tool messages for counts. The [quality report](quality-and-benchmark.md)
+checks node and way movements before connectivity filtering. A generated feature
+still needs to link to the intended road edges and pass a solve on the built network.
 
 New turn sources use [five edge slots by default](https://doc.esri.com/en/arcgis-pro/latest/tool-reference/network-analyst/create-turn-feature-class.html)
-and expand at creation to fit longer turns, up to 50 edges. After
+and expand at creation to fit longer turns, up to 50 edges. A continuous turn requiring
+more than 50 slots stops import or update of a turn source before road data is
+replaced. Check the relation and split points in the source extract. After
 [Update By Geometry](https://doc.esri.com/en/arcgis-pro/latest/tool-reference/network-analyst/update-by-geometry.html)
 the toolbox checks the edge IDs up to each feature's `edge_count`, then rebuilds the network.
 **Refresh existing network** keeps the existing capacity and stops before replacing data

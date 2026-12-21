@@ -417,6 +417,9 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
     t0 = time.time()
     ways, ids, lons, lats, barriers, restrictions = _read_all(osm_file, speed_profile)
 
+    edge_list = _make_edges(ways, ids, lons, lats, keep_connected, barriers, speed_profile, urban_density)
+    turns = E.build_turns(edge_list, restrictions, log=_msg, strict=True)
+
     if spatial_ref is None or not spatial_ref.name or spatial_ref.name == "Unknown":
         lon_c, lat_c = float(np.median(lons)), float(np.median(lats))
         spatial_ref = arcpy.SpatialReference(E.utm_epsg(lon_c, lat_c))
@@ -436,8 +439,6 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
                                      "Use another geodatabase." % (name, gdb))
     arcpy.management.CreateFeatureDataset(gdb, fds_name, spatial_ref)
 
-    edge_list = _make_edges(ways, ids, lons, lats, keep_connected, barriers, speed_profile, urban_density)
-    turns = E.build_turns(edge_list, restrictions, log=_msg)
     _insert_edges(_new_roads_fc(fds, roads_name, spatial_ref), edge_list)
     _load_extras(roads, barriers, turns, spatial_ref)
     _msg("Roads written to %s in %.1f s" % (roads, time.time() - t0))
@@ -949,7 +950,7 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         edge_list = _make_edges(ways, ids, lons, lats, keep_connected, barriers if has_extras else (),
                                 speed_profile, urban_density)
         if has_extras:
-            turns = E.build_turns(edge_list, restrictions, log=_msg)
+            turns = E.build_turns(edge_list, restrictions, log=_msg, strict=True)
             if action != ACTION_REFRESH:
                 with arcpy.EnvManager(overwriteOutput=False, extent=None):
                     return _upgrade(nd, [roads, b_fc, t_fc], sr, edge_list, barriers, turns,
@@ -1397,13 +1398,13 @@ def quality_report(osm_file, out_issues=None, out_report=None):
     """
     from . import quality as Q
     _progress("Reading OSM ways and nodes")
-    es, tags = Q.build(osm_file, log=_msg)
+    es, tags, barriers = Q.build_inputs(osm_file, log=_msg)
     if not es:
         raise arcpy.ExecuteError("No routable roads found in " + osm_file)
     _progress("Reading turn restrictions")
     relations = Q.read_restrictions(osm_file)
     _progress("Checking the roads")
-    summary, issues = Q.analyze(es, tags, restrictions=relations)
+    summary, issues = Q.analyze(es, tags, restrictions=relations, barriers=barriers)
     c = summary["coverage_pct"]
     _msg("Driving network: %.1f km. Named %.1f%%, Arabic name %.1f%%, English name %.1f%%, maxspeed %.1f%%, "
          "lanes %.1f%%, oneway tagged or implied %.1f%% (major roads %.1f%%)."
@@ -1412,12 +1413,16 @@ def quality_report(osm_file, out_issues=None, out_report=None):
     for mode, r in summary["connectivity"].items():
         _msg("%s: %.1f%% of edges in the main network, %d edges (%.1f km) outside it"
              % (mode.capitalize(), r["main_pct"], r["outside_edges"], r["outside_km"]))
+        _msg("%s: largest-component filter would retain %d of %d edges, accounting for %d closed barrier nodes."
+             % (mode.capitalize(), r["retained_edges"], r["edges"], r["closed_barrier_nodes"]))
     _msg("Driving dead ends: %d. Near misses: %d." % (summary["dead_ends"], summary["near_misses"]))
     x, r, t = summary["crossings"], summary["restrictions"], summary["trips"]
     _msg("Roads crossing on the same level without a shared node: %d between driving roads, %d others."
          % (x["car"], x["other"]))
-    _msg("Turn restrictions: %d (%d via a node, %d via a way): %d valid, %d invalid, %d cut by the extract edge."
+    _msg("Turn restrictions: %d (%d via a node, %d via a way): %d structurally valid, %d invalid, %d outside."
          % (r["total"], r["via_node"], r["via_way"], r["valid"], r["invalid"], r["outside"]))
+    _msg("Predicted turn features before ArcGIS linking: %d. Audit by mode: %s."
+         % (r["generated_turns"], r["status_counts"]))
     _msg("Trips timed both ways: %d; %d take more than %g x longer one way (%d one-way roads to review)."
          % (t["pairs"], t["flagged"], t["ratio"], t["suspect_ways"]))
     _msg("Issues: " + ", ".join("%s %d" % kv for kv in sorted(summary["issue_counts"].items())))

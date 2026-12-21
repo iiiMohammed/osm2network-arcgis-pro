@@ -308,6 +308,48 @@ def _scc_labels(n, src, dst):
     return connected_components(graph, directed=True, connection="strong")[1]
 
 
+def _mode_components(edges, mode, barriers):
+    """Return eligible edges, main-component mask, edge-bearing SCC count and closed nodes.
+
+    Keep the mask empty of matches for a purely acyclic network. The importer's
+    historical behavior is to leave all edges open in that case.
+    """
+    ok_f, dir_f, _ = _MODE_COLUMNS[mode]
+    ok_i = FIELD_NAMES.index(ok_f)
+    dir_i = FIELD_NAMES.index(dir_f) if dir_f else None
+    bidx = {n: k for k, (n, _, _, _) in enumerate(BARRIER_FIELDS)}
+    closed_nodes = {b.node for b in barriers if not b.values[bidx[ok_f]]}
+    used = [e for e in edges if e.values[ok_i] and e.ends is not None]
+    if not used:
+        return used, np.zeros(0, dtype=bool), 0, closed_nodes
+    # graph node keys: the OSM node id, or a key of its own per edge end at
+    # a closed barrier node (the barrier cuts the graph there)
+    keys = {}
+    ea = np.empty(len(used), dtype=np.int64)
+    eb = np.empty(len(used), dtype=np.int64)
+    fwd = np.empty(len(used), dtype=bool)
+    bwd = np.empty(len(used), dtype=bool)
+    for k, e in enumerate(used):
+        a, b = ((n, k) if n in closed_nodes else n for n in e.ends)
+        ea[k] = keys.setdefault(a, len(keys))
+        eb[k] = keys.setdefault(b, len(keys))
+        d = e.values[dir_i] if dir_i is not None else "B"
+        fwd[k] = d in ("FT", "B")
+        bwd[k] = d in ("TF", "B")
+    src = np.concatenate([ea[fwd], eb[bwd]])
+    dst = np.concatenate([eb[fwd], ea[bwd]])
+    label = _scc_labels(len(keys), src, dst)
+    la, lb = label[ea], label[eb]
+    inside = la == lb
+    if not inside.any():
+        return used, inside, 0, closed_nodes
+    sizes = np.bincount(la[inside])
+    best = np.flatnonzero(sizes == sizes.max())
+    # on a tie, the component met first in edge order wins
+    main = la[inside][np.isin(la[inside], best)][0]
+    return used, (la == main) & (lb == main), int(np.count_nonzero(sizes)), closed_nodes
+
+
 def keep_largest_components(edges, log=print, barriers=()):
     """Close each mode on every edge outside that mode's largest component.
 
@@ -322,41 +364,12 @@ def keep_largest_components(edges, log=print, barriers=()):
     node, so a compound behind a locked gate is not counted as reachable.
     """
     edges = list(edges)
-    idx = {n: k for k, n in enumerate(FIELD_NAMES)}
-    bidx = {n: k for k, (n, _, _, _) in enumerate(BARRIER_FIELDS)}
-    for mode, (ok_f, dir_f, time_f) in _MODE_COLUMNS.items():
-        ok_i, time_i = idx[ok_f], idx[time_f]
-        dir_i = idx[dir_f] if dir_f else None
-        closed_nodes = {b.node for b in barriers if not b.values[bidx[ok_f]]}
-        used = [e for e in edges if e.values[ok_i] and e.ends is not None]
-        if not used:
+    for mode, (ok_f, _, time_f) in _MODE_COLUMNS.items():
+        used, main, count, _ = _mode_components(edges, mode, barriers)
+        if count == 0:
             continue
-        # graph node keys: the OSM node id, or a key of its own per edge end at
-        # a closed barrier node (the barrier cuts the graph there)
-        keys = {}
-        ea = np.empty(len(used), dtype=np.int64)
-        eb = np.empty(len(used), dtype=np.int64)
-        fwd = np.empty(len(used), dtype=bool)
-        bwd = np.empty(len(used), dtype=bool)
-        for k, e in enumerate(used):
-            a, b = ((n, k) if n in closed_nodes else n for n in e.ends)
-            ea[k] = keys.setdefault(a, len(keys))
-            eb[k] = keys.setdefault(b, len(keys))
-            d = e.values[dir_i] if dir_i is not None else "B"
-            fwd[k] = d in ("FT", "B")
-            bwd[k] = d in ("TF", "B")
-        src = np.concatenate([ea[fwd], eb[bwd]])
-        dst = np.concatenate([eb[fwd], ea[bwd]])
-        label = _scc_labels(len(keys), src, dst)
-        la, lb = label[ea], label[eb]
-        inside = la == lb
-        if not inside.any():
-            continue
-        sizes = np.bincount(la[inside])
-        best = np.flatnonzero(sizes == sizes.max())
-        # on a tie, the component met first in edge order wins
-        main = la[inside][np.isin(la[inside], best)][0]
-        out = np.flatnonzero((la != main) | (lb != main))
+        ok_i, time_i = FIELD_NAMES.index(ok_f), FIELD_NAMES.index(time_f)
+        out = np.flatnonzero(~main)
         for k in out.tolist():
             e = used[k]
             v = list(e.values)

@@ -52,11 +52,11 @@ Each measure is reported per road class too. It then checks connectivity and roa
 - **Turn restrictions**: every `type=restriction` relation is counted (also per 100 driving km)
   and checked against [Relation:restriction](https://wiki.openstreetmap.org/wiki/Relation:restriction):
   a value from the list on that page, one `from` way (several only for `no_entry`), one `to` way
-  (several only for `no_exit`), one `via` node or one or more `via` ways, and `from` and `to` ways
-  that start or end at the via node ("otherwise split it"). A broken relation is ignored by
-  routers, so the turn it forbids is allowed. Relations whose ways are not in the extract (cut by
-  its edge) are counted as outside and not checked; restrictions via a way are counted, but their
-  geometry is not checked. The issue point is the via node and `osm_id` is the relation id.
+  (several only for `no_exit`), one `via` node or one or more `via` ways. Import and quality
+  use the same checks for membership, direction and continuity. The report distinguishes a
+  malformed relation from one with missing routable ways (which can also reflect road filtering).
+  Conditional rules are reported separately. The report checks the full edge set before the
+  largest-component filter. Mode access, filtering and ArcGIS linkage can affect the final turns.
 - **Suspect one-way roads**: 200 random driving trips of 0.5 to 5 km (straight line) are timed in
   both directions, without turn delays. On a correct network the two times are close; when one
   direction takes more than twice as long, a one-way tag in the wrong direction, or on a road
@@ -71,6 +71,37 @@ The issue points (`major_no_maxspeed`, `major_unnamed`, `car_island_or_trap`, `n
 `crossing_no_node`, `crossing_no_node_other`, `restriction_invalid`, `oneway_suspect`) show
 where to fix the data in OpenStreetMap. Fix them from local knowledge or survey only, never by
 copying from Google Maps or other commercial maps.
+
+### Review movements and entrances
+
+```bash
+python tools/od_benchmark.py quality --osm city.osm.pbf --json audit.json --entrances entries.csv
+```
+
+Read `restrictions.audit` in the JSON for the input SHA-256, relation ID, members, mode,
+status and reason. The source count, expanded movement count and number of distinct
+turn features can differ. One relation may name several approaches, and several modes
+may share a feature. Check `Roads_Turns` after linking and test the movement in both
+directions on the built network.
+
+The optional entrance file uses the exact header `id,mode,way,node`. For example,
+`A,car,11,4` asks whether node 4 is an endpoint of way 11 for driving. Use a unique ID
+per mode (`car`, `foot`, `bike`). The check never substitutes a nearby road. Inspect
+`connectivity.<mode>.entrances` for a missing endpoint, excluded mode, closed barrier,
+no round-trip component, an edge outside the main component or a retained edge.
+Connectivity uses the same split points and barrier rules as import. If no component
+contains a reversible trip, the filter preserves the original access flags. Retention
+alone cannot establish door-to-door access or account for every turn.
+
+### Validate the built network
+
+With ArcGIS Pro and Network Analyst, run `propy tests/arcgis/phase_a.py work` from
+the repository using a new work folder. Review `work/phase_a_result.json`. The test
+checks traversed roads and costs after creation, a refresh with a missing restriction,
+a reversed one-way and a changed speed, and restoration of the original input. It also
+checks permitted alternatives, a bicycle exception and a gate beside a parallel road.
+Use `tests/arcgis/via_way_test.py` for multi-edge traversals. These tests are separate
+from the edge-only benchmark below.
 
 ## OD benchmark
 
@@ -146,13 +177,10 @@ only works for one country shows up:
 | Singapore | Left-hand traffic |
 | Cairo | Arabic names outside Saudi Arabia |
 
-The extracts are pinned so that results only change when the code changes. For each city, the
-data job cuts the roads in its bounding box out of a Geofabrik extract and stores them as an
-asset of the `bench-data-<date>` pre-release. Later runs download that asset. To add a city, add
-a row to `benchmarks/cities.csv` (name, Geofabrik URL, bounding box, speed profile, trips, bands).
-The next run cuts its extract; then generate its CSV with `generate` and commit it. To move to
-newer data, change `DATA_TAG` in `.github/workflows/benchmark.yml`, let the run build it, then
-rebaseline the CSVs.
+CI checks the pinned v1 extract and OD digests with read-only access. See
+[Benchmark data](benchmark-data.md) for the separate buffered series, source inventory,
+negative controls and steps for preparing a new snapshot. Keep the original OD pairs
+when comparing snapshots.
 
 The quality report and benchmark summary appear on the workflow run page. The issue list and the
 per-trip results are attached as artifacts.
