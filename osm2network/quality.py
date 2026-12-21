@@ -111,7 +111,7 @@ def analyze(edges, tags, near_miss_m=5.0, boundary_m=200.0, max_issues_per_type=
             continue
         wid = int(_v(e, "osm_id"))
         t = tags.get(wid, {})
-        hw = t.get("highway", "")
+        hw = _v(e, "highway") or ""
         km = (_v(e, "length_m") or 0.0) / 1000.0
         name = t.get("name")
         has = {
@@ -263,7 +263,7 @@ def _dead_ends(edges, tags, near_miss_m, boundary_m, issue):
                         best = (dm, pw)
         if best:
             near += 1
-            issue("near_miss", wid, t.get("highway", ""), x, y,
+            issue("near_miss", wid, "ferry" if rules.is_ferry(t) else t.get("highway", ""), x, y,
                   "road ends %.1f m from way %d without a shared node" % (best[0], best[1]))
     return dead, near
 
@@ -294,7 +294,7 @@ def _crossings(edges, tags, issue, cell_m=50.0):
     different levels carry a different layer=* or bridge/tunnel/covered
     (https://wiki.openstreetmap.org/wiki/Key:layer). Pairs on different layers,
     or where only one is a bridge, tunnel or covered, are left out; so are
-    highway areas (area=yes), whose outline is not a road. Returns
+    highway areas and ferry crossings, which do not imply road junctions. Returns
     {"car": n, "other": n}: crossing way pairs that cars may both use, and the rest.
     """
     x1, y1, x2, y2, owner = [], [], [], [], []
@@ -302,7 +302,7 @@ def _crossings(edges, tags, issue, cell_m=50.0):
     for e in edges:
         wid = int(_v(e, "osm_id"))
         t = tags.get(wid, {})
-        if t.get("area") == "yes" or len(e.coords) < 2:
+        if t.get("area") == "yes" or rules.is_ferry(t) or len(e.coords) < 2:
             continue
         k = len(info)
         info.append((wid, t.get("highway", ""), bool(_v(e, "car_ok"))) + _level(t))

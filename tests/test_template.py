@@ -137,7 +137,7 @@ def _run_prelogic(prelogic, func, *values):
 
 @pytest.mark.parametrize("highway,road_class,level", [
     ("motorway", 2, 1), ("trunk_link", 3, 1), ("primary", 6, 2), ("secondary_link", 3, 2),
-    ("residential", 1, 3), ("footway", 1, 3), (None, 1, 3)])
+    ("residential", 1, 3), ("footway", 1, 3), ("ferry", 4, 3), (None, 1, 3)])
 def test_road_class_and_level_expressions(highway, road_class, level):
     assert _run_prelogic(T.ROAD_CLASS_PRELOGIC, "road_class", highway, 0) == road_class
     assert _run_prelogic(T.ROAD_CLASS_PRELOGIC, "road_class", highway, 1) == 5  # roundabout

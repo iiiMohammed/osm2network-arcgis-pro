@@ -125,3 +125,15 @@ def test_restriction_with_only_an_unknown_via_node():
                           lambda *a: found.append(a))
     assert out["invalid"] == 1 and out["total"] == 1
     assert found == []
+
+
+def test_ferry_class_and_no_false_crossing():
+    es, tags = Q.build(os.path.join(HERE, "data", "amsterdam-car-ferry.osm"))
+    summary, _ = Q.analyze(es, tags, trip_pairs=0)
+    assert {r["highway"]: r["ways"] for r in summary["by_class"]} == {"ferry": 1, "secondary": 2}
+    assert summary["connectivity"]["car"]["components"] == 1
+    # A road crossing the waterway does not imply a missing road junction.
+    crossing = next(edge for edge in es if edge.values[0] == 690687300)
+    road = next(edge for edge in es if edge.values[0] == 799426461)
+    road.coords = [(4.826, 52.42), (4.828, 52.42)]
+    assert Q._crossings([crossing, road], tags, pytest.fail) == {"car": 0, "other": 0}

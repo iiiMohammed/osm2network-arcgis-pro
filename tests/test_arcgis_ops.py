@@ -38,3 +38,16 @@ def test_link_checks_the_entire_turn_but_ignores_unused_slots(ops):
     ops._link_turns("turns")
     api.da.SearchCursor.assert_called_once_with("turns", fields + ["edge_count"])
     assert "2 of 4" in api.AddWarning.call_args.args[0]
+
+
+def test_traffic_join_keeps_ferry_times_fixed(ops, monkeypatch):
+    api = ops.arcpy
+    monkeypatch.setattr(ops, "_edge_fcid", lambda _: 9)
+    api.da.SearchCursor.return_value.__enter__.return_value = [
+        (11, 1, "B", 7, 300, "ferry"),
+        (12, 1, "B", 2, 500, "secondary"),
+    ]
+    assert ops._fill_traffic_join("nd", "roads") == 2
+    cursor = api.da.InsertCursor.return_value.__enter__.return_value
+    assert [row.args[0][:5] for row in cursor.insertRow.call_args_list] == [
+        [9, 12, 0, 1, 15], [9, 12, 1, 0, 15]]

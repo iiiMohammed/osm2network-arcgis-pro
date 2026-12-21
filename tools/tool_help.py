@@ -45,7 +45,7 @@ _TRAFFIC = ("Typical time-of-day traffic for the Driving travel mode, from a CSV
             "(0..23, local time) and speed_factor (0 to 1, observed speed / free-flow speed), or congestion_pct "
             "(extra travel time in percent) instead of speed_factor; every day and hour must be present. The "
             "network gets a time-aware TravelTime cost, so a route with a departure time uses the factor of "
-            "that hour on that weekday. Every driving edge uses the same profile. Set the Time Zone too, "
+            "that hour on that weekday. Ferry crossings keep their own times. Set the Time Zone too, "
             "because the hours are local. Use only traffic data that you are licensed to use; the toolbox "
             "ships none. A template is in examples/traffic_profile_template.csv.",
             "File. Path of a .csv profile file, or empty.")

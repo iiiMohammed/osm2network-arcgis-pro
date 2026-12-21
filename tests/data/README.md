@@ -7,6 +7,7 @@
 | `base_template_pro37.xml` | A network dataset template exported by ArcGIS Pro 3.7, for the template tests |
 | `amsterdam-centre-roads.osm.pbf` | The `highway` ways of central Amsterdam and their nodes, for the reader, edge and real-data tests and the ArcGIS Pro smoke test |
 | `amsterdam-two-via-ways.osm` | [Restriction 11067270](https://www.openstreetmap.org/relation/11067270) with two via ways and a legal detour for the ArcGIS Pro test |
+| `amsterdam-car-ferry.osm` | [Ferry 690687300](https://www.openstreetmap.org/way/690687300), a seven-minute tolled crossing and both road approaches |
 
 The small Amsterdam XML fixtures are filtered from the
 [BBBike regional extract](https://download.bbbike.org/osm/bbbike/Amsterdam/Amsterdam.osm.pbf)
