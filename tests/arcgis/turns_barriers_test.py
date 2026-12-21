@@ -6,8 +6,9 @@ Run with ArcGIS Pro's Python (propy.bat) on a machine with Network Analyst:
 
 Builds a network with the toolbox, checks that the barriers and turns are
 network sources, that the turns are linked to their edges, and that
-driving routes never pass a "no_*" turn that an unrestricted route takes, then runs Update OSM Network Dataset
-on it. Writes <work_folder>/turns_result.json. Exit code 0 means pass.
+driving routes avoid sampled two-edge "no_*" turns. Checks links again
+after Update. See via_way_test.py for multi-edge route checks.
+Writes <work_folder>/turns_result.json. Exit code 0 means pass.
 """
 import glob
 import json
@@ -65,6 +66,30 @@ def stop_away_from(line, via, sr):
     return line.positionAlongLine(0.8 if at_start else 0.2, True)
 
 
+def check_links(turns, roads):
+    """Validate every required FID. Only two-edge turns can be checked by passes()."""
+    slots = arcpy.ListFields(turns, "Edge*FID")
+    fields = ["OID@", "SHAPE@", "restriction", "car_r", "edge_count"]
+    fields += ["Edge%dFID" % i for i in range(1, len(slots) + 1)]
+    with arcpy.da.SearchCursor(roads, ["OID@"]) as cur:
+        road_ids = {oid for (oid,) in cur}
+    linked = u_turns = 0
+    samples = []
+    with arcpy.da.SearchCursor(turns, fields) as cur:
+        for oid, shape, kind, car, count, *fids in cur:
+            assert count is not None and 2 <= count <= len(fids), (oid, count)
+            if not all(fid in road_ids for fid in fids[:count]):
+                continue
+            linked += 1
+            if count != 2:
+                continue
+            e1, e2 = fids[:2]
+            u_turns += e1 == e2
+            if car and kind and kind.startswith("no_") and e1 != e2 and len(samples) < 30:
+                samples.append((oid, shape, e1, e2))
+    return linked, u_turns, samples
+
+
 def main(osm_file, work):
     os.makedirs(work, exist_ok=True)
     arcpy.env.overwriteOutput = True
@@ -82,6 +107,7 @@ def main(osm_file, work):
     nd = os.path.join(gdb, "OSM", "OSM_ND")
     barriers = os.path.join(gdb, "OSM", "Roads_Barriers")
     turns = os.path.join(gdb, "OSM", "Roads_Turns")
+    roads = os.path.join(gdb, "OSM", "Roads")
     d = arcpy.Describe(nd)
     result["sources"] = sorted(s.name for s in d.sources)
     assert "Roads_Barriers" in result["sources"] and "Roads_Turns" in result["sources"], result["sources"]
@@ -91,18 +117,8 @@ def main(osm_file, work):
                                              [sum(1 for r in rows if not r) for rows in zip(*cur)] or [0, 0, 0]))
     result["turns"] = int(arcpy.management.GetCount(turns)[0])
 
-    linked = u_turns = 0
-    samples = []
+    linked, u_turns, samples = check_links(turns, roads)
     sr = arcpy.Describe(turns).spatialReference
-    fields = ["OID@", "SHAPE@", "Edge1FID", "Edge2FID", "restriction", "car_r"]
-    with arcpy.da.SearchCursor(turns, fields) as cur:
-        for oid, shape, e1, e2, kind, car in cur:
-            if e1 in (None, -1) or e2 in (None, -1):
-                continue
-            linked += 1
-            u_turns += e1 == e2
-            if car and kind and kind.startswith("no_") and e1 != e2 and len(samples) < 30:
-                samples.append((oid, shape, e1, e2))
     result["turns_linked"] = linked
     result["u_turns_linked"] = u_turns
     errors = turn_build_errors(t)
@@ -111,9 +127,8 @@ def main(osm_file, work):
     if result["turns"]:
         assert linked >= 0.95 * result["turns"], (linked, result["turns"])
 
-    # each sampled no_* turn: stops on its two edges, away from the junction. If driving
+    # each sampled two-edge no_* turn: stops on its two edges, away from the junction. If driving
     # without the Not Allowed restriction passes the turn, driving with it must not.
-    roads = os.path.join(gdb, "OSM", "Roads")
     geo = {}
     ids = {e for s_ in samples for e in s_[2:]}
     with arcpy.da.SearchCursor(roads, ["OID@", "SHAPE@"]) as cur:
@@ -152,6 +167,9 @@ def main(osm_file, work):
     result["update_s"] = round(time.time() - t, 2)
     assert int(arcpy.management.GetCount(turns)[0]) == result["turns"]
     assert int(arcpy.management.GetCount(barriers)[0]) == result["barriers"]
+
+    result["update_turns_linked"] = check_links(turns, roads)[0]
+    assert result["update_turns_linked"] == linked, result
 
     result["passed"] = True
     with open(os.path.join(work, "turns_result.json"), "w") as f:
