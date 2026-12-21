@@ -17,6 +17,8 @@ import math
 
 import numpy as np
 
+from . import rules
+
 __all__ = ["relative_density", "is_density_road", "URBAN_DENSITY", "RADIUS_KM"]
 
 RADIUS_KM = 2.0                     # kDensityRadius
@@ -37,7 +39,7 @@ NOT_COUNTED_SERVICE = {"driveway", "parking_aisle", "drive-through", "drive_thro
 
 def is_density_road(tags):
     hw = tags.get("highway")
-    if hw not in DENSITY_HIGHWAYS or tags.get("area") == "yes":
+    if hw not in DENSITY_HIGHWAYS or tags.get("area") == "yes" or rules.is_ferry(tags):
         return False
     return not (hw == "service" and tags.get("service") in NOT_COUNTED_SERVICE)
 
