@@ -215,6 +215,24 @@ UPDATE_REBUILD = "Rebuild"
 UPDATE_IN_PLACE = "In place"
 
 
+def _check_rebuild_locks(sources, gdb):
+    """Detect busy sources before unregistering or deleting the network.
+
+    Testing the network alone can miss a reader on Roads. TestSchemaLock does
+    not reserve a lock, so the actual schema operations can still fail.
+    """
+    targets = list(sources)
+    if has_traffic(gdb):
+        targets.append(os.path.join(gdb, T.TRAFFIC_JOIN_TABLE))
+    arcpy.management.ClearWorkspaceCache()
+    for target in targets:
+        if not arcpy.TestSchemaLock(target):
+            raise arcpy.ExecuteError(
+                "Rebuild needs an exclusive schema lock on %s. Stop services and close maps or "
+                "other connections using the network, then retry. Keep the data store registered."
+                % target)
+
+
 def _unregister_versioned(fds):
     """Unregister an enterprise feature dataset (traditional versioned) before a rebuild.
 
@@ -645,6 +663,8 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
 
     Returns the network dataset path.
     """
+    if method not in (UPDATE_REBUILD, UPDATE_IN_PLACE):
+        raise arcpy.ExecuteError("Unknown network update method: %s" % method)
     _check_na()
     try:
         t0 = time.time()
@@ -678,12 +698,13 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         gdb = os.path.dirname(fds)
         sources = [roads] + ([b_fc, t_fc] if has_extras else [])
         template = None
-        if enterprise and not versioned:
-            _unregister_versioned(fds)
         if versioned:
             _register_as_versioned(fds)
             _replace_in_network(gdb, sources, _projected_scratch(edge_list, sr), roads, versioned)
         else:
+            _check_rebuild_locks(sources, gdb)
+            if enterprise:
+                _unregister_versioned(fds)
             template = os.path.join(tempfile.mkdtemp(prefix="osm2network_"), "network.xml")
             _progress("Saving the network's template")
             _export_template(nd, template)
