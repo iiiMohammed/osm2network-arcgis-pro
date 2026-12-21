@@ -13,20 +13,20 @@
     <arcToolboxHelpPath>c:\program files\arcgis\pro\Resources\Help\gp</arcToolboxHelpPath>
     <parameters>
       <param name="in_network" displayname="Network Dataset to Update" type="Required" direction="Input" datatype="Network Dataset" expression="in_network">
-        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;A network dataset created by Create OSM Network Dataset or Build OSM Network Dataset.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
-        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;A network dataset created by Create OSM Network Dataset or Build OSM Network Dataset.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The network dataset created by Create OSM Network Dataset or Build OSM Network Dataset. The tool reads its definition for all three actions.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The network dataset created by Create OSM Network Dataset or Build OSM Network Dataset. The tool reads its definition for all three actions.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="in_osm_file" displayname="New OSM File" type="Required" direction="Input" datatype="File" expression="in_osm_file">
-        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The newer OpenStreetMap file (.osm.pbf or .osm) to load the roads from.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
-        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The newer OpenStreetMap file (.osm.pbf or .osm) to load the roads from.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The OpenStreetMap file (.osm.pbf or .osm) to use for the update or preview.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The OpenStreetMap file (.osm.pbf or .osm) to use for the update or preview.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="keep_connected" displayname="Keep Only the Largest Connected Network" type="Optional" direction="Input" datatype="Boolean" expression="{keep_connected}">
         <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Keep only the largest connected network for each travel mode. When checked (the default), roads that a travel mode cannot reach from the main network (islands and one-way traps) are closed to that mode, so any two points open to it can reach each other and routes do not fail. Uncheck it to keep every road open as tagged in OpenStreetMap.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Boolean. True (default) closes, per travel mode, the roads outside its largest strongly connected network. False keeps every road as tagged.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="out_network" displayname="Updated Network Dataset" type="Derived" direction="Output" datatype="Network Dataset" expression="{out_network}">
-        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The updated network dataset.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
-        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The updated network dataset.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The updated network or upgraded copy. A preview produces messages only.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The updated network or upgraded copy. A preview produces messages only.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="speed_profile" displayname="Car Speed Profile" type="Optional" direction="Input" datatype="String" expression="{speed_profile}">
         <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Generic uses 80% of the tagged speed limit or a default speed per road class from OSRM. Saudi Arabia estimates speed from OpenStreetMapSpeeds measurements by road class and area, even where a speed limit is tagged. Both profiles keep the limit in maxspeed_kph.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
@@ -37,21 +37,49 @@
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Boolean. True (default) reduces speeds on untagged urban roads in Generic. False disables this adjustment. Saudi Arabia ignores this setting.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="update_method" displayname="Enterprise Geodatabase Update Method" type="Optional" direction="Input" datatype="String" expression="{update_method}">
-        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;How to update a network in an enterprise geodatabase: Rebuild (fast, needs an exclusive lock: stop services first) or In place (no exclusive lock, much slower). Ignored for file geodatabases.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
-        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;How to update a network in an enterprise geodatabase: Rebuild (fast, needs an exclusive lock: stop services first) or In place (no exclusive lock, much slower). Ignored for file geodatabases.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Applies only to Refresh existing network in an enterprise geodatabase. Rebuild (default) recreates the network from its current definition. In place edits the current version and keeps other versions.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Applies only to Refresh existing network in an enterprise geodatabase. Rebuild (default) recreates the network from its current definition. In place edits the current version and keeps other versions.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="update_action" displayname="Update Action" type="Optional" direction="Input" datatype="String" expression="{update_action}">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Refresh existing network (default) reloads data with the current definition. Upgrade current network applies the new definition at the same path after a backup. Create upgraded copy writes to a separate geodatabase.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Refresh existing network (default) reloads data with the current definition. Upgrade current network applies the new definition at the same path after a backup. Create upgraded copy writes to a separate geodatabase.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="preview_upgrade" displayname="Preview Upgrade" type="Optional" direction="Input" datatype="Boolean" expression="{preview_upgrade}">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Check to report changes and blockers for either upgrade without writing data. A preview needs no backup folder. You can preview a copy before choosing its target geodatabase. Unchecked by default.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Check to report changes and blockers for either upgrade without writing data. A preview needs no backup folder. You can preview a copy before choosing its target geodatabase. Unchecked by default.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="target_gdb" displayname="Target Geodatabase" type="Optional" direction="Input" datatype="Workspace" expression="{target_gdb}">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;For Create upgraded copy, choose an empty file geodatabase (.gdb) or a dedicated enterprise geodatabase connection (.sde). Optional for a preview.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;For Create upgraded copy, choose an empty file geodatabase (.gdb) or a dedicated enterprise geodatabase connection (.sde). Optional for a preview.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="backup_folder" displayname="Backup Folder" type="Optional" direction="Input" datatype="Folder" expression="{backup_folder}">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;An existing folder for the recovery backup. Required only when applying Upgrade current network.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;An existing folder for the recovery backup. Required only when applying Upgrade current network.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
     </parameters>
-    <summary>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Reloads the roads of a network dataset made by this toolbox from a newer OpenStreetMap file and rebuilds it.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</summary>
-    <usage>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;UL&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;The network dataset keeps its name, attributes, travel modes and feature class names, so maps, layers and services that use it keep working.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Stop any service that uses the network before you run the tool: the roads are replaced and the network is rebuilt in place.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Use an OSM file that covers the same area as the original one.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;In an enterprise geodatabase the Rebuild method (default) unregisters the feature dataset as versioned (edits of the Default version are compressed to the base tables), recreates the network from its own template, builds it in full and registers it as versioned again. It needs an exclusive lock and stops if the geodatabase has versions other than Default. On Riyadh it took 16 minutes, with routes identical to a new network.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;The In place method replaces the roads in an edit session on the version of the connection and builds incrementally, without an exclusive lock, but deletes the old roads row by row: on Riyadh the delete alone took over 45 minutes. Reconcile, post and compress as usual afterwards.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Requires the Network Analyst extension.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;/UL&gt;&lt;/DIV&gt;&lt;/DIV&gt;</usage>
+    <summary>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Refreshes roads from OpenStreetMap, upgrades the current network or creates an upgraded copy. Preview an upgrade to review changes before writing any data.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</summary>
+    <usage>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;UL&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Use an OSM extract covering the same area as the current network. All actions use the selected car speed profile to calculate travel times.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Refresh existing network keeps the current network definition and travel modes. Choose an upgrade to adopt newer network settings such as ferry directions or support for longer turn restrictions.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;For either upgrade, check Preview Upgrade and run the tool first. Review the proposed changes and blockers in the messages. Clear Preview Upgrade to apply the changes.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Upgrade current network requires a backup folder. The tool checks the backup before changing the network. Create upgraded copy leaves the original network unchanged.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Before replacing the current network, stop only services that use it and close maps and other connections to its sources. If a schema lock remains, check the dataset named in the message. Keep the data store registered with ArcGIS Server. The tool does not stop, start or republish services.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;For a refresh in an enterprise geodatabase, Rebuild needs an exclusive lock and stops if there are versions other than Default. It unregisters versioning, recreates the network from its own template and registers the feature dataset as versioned again.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;In place refreshes the connection's version in an edit session. Deleting the rows individually can be slow. Reconcile, post and compress as usual afterwards.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Requires the Network Analyst extension.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;/UL&gt;&lt;/DIV&gt;&lt;/DIV&gt;</usage>
     <scriptExamples>
       <scriptExample>
-        <title>UpdateOSMNetworkDataset example (stand-alone script)</title>
-        <para>Reloads the roads from a newer extract and rebuilds the network.</para>
+        <title>Refresh an existing network</title>
+        <para>Reloads the roads from a newer extract and keeps the network definition.</para>
         <code>import arcpy
 arcpy.ImportToolbox(r"C:\GIS\osm2network-arcgis-pro\OSM2Network.pyt")
 arcpy.CheckOutExtension("Network")
 arcpy.osm2network.UpdateOSMNetworkDataset(
     r"C:\GIS\AlKhobar\AlKhobar.gdb\OSM\OSM_ND", r"C:\GIS\AlKhobar\alkhobar-new.osm.pbf")
+</code>
+      </scriptExample>
+      <scriptExample>
+        <title>Preview an upgrade</title>
+        <para>Reports the proposed changes without modifying the current network.</para>
+        <code>import arcpy
+arcpy.ImportToolbox(r"C:\GIS\osm2network-arcgis-pro\OSM2Network.pyt")
+arcpy.CheckOutExtension("Network")
+result = arcpy.osm2network.UpdateOSMNetworkDataset(
+    r"C:\GIS\AlKhobar\AlKhobar.gdb\OSM\OSM_ND", r"C:\GIS\AlKhobar\alkhobar-new.osm.pbf",
+    update_action="Upgrade current network", preview_upgrade=True)
+print(result.getMessages())
 </code>
       </scriptExample>
     </scriptExamples>
@@ -60,11 +88,12 @@ arcpy.osm2network.UpdateOSMNetworkDataset(
     <idCitation>
       <resTitle>Update OSM Network Dataset</resTitle>
     </idCitation>
-    <idPurp>Reloads the roads of a network dataset made by this toolbox from a newer OpenStreetMap file and rebuilds it.</idPurp>
+    <idPurp>Refreshes roads from OpenStreetMap, upgrades the current network or creates an upgraded copy. Preview an upgrade to review changes before writing any data.</idPurp>
     <idCredit>OSM2Network contributors. Data (c) OpenStreetMap contributors, ODbL.</idCredit>
     <searchKeys>
       <keyword>update</keyword>
       <keyword>refresh</keyword>
+      <keyword>upgrade</keyword>
       <keyword>network dataset</keyword>
       <keyword>OpenStreetMap</keyword>
     </searchKeys>

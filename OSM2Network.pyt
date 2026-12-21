@@ -239,10 +239,9 @@ class CreateOSMNetworkDataset(object):
 class UpdateOSMNetworkDataset(object):
     def __init__(self):
         self.label = "Update OSM Network Dataset"
-        self.description = ("Reloads the roads of a network dataset made by this toolbox from a "
-                            "newer OpenStreetMap file and rebuilds it. The network dataset, its "
-                            "travel modes and names stay the same, so maps and services that use "
-                            "it keep working. Stop services that use the network before you run it.")
+        self.description = ("Refreshes roads from OpenStreetMap, upgrades the current network or "
+                            "creates an upgraded copy. Preview an upgrade to review changes and "
+                            "blockers in the messages without writing data.")
         self.canRunInBackground = True
 
     def getParameterInfo(self):
@@ -256,16 +255,55 @@ class UpdateOSMNetworkDataset(object):
         um.filter.type = "ValueList"
         um.filter.list = [arcgis_ops.UPDATE_REBUILD, arcgis_ops.UPDATE_IN_PLACE]
         um.value = arcgis_ops.UPDATE_REBUILD
-        return [nd, osm, kc, out, sp, ud, um]
+        action = _param("update_action", "Update Action", "GPString", required=False)
+        action.filter.type = "ValueList"
+        action.filter.list = [arcgis_ops.ACTION_REFRESH, arcgis_ops.ACTION_UPGRADE, arcgis_ops.ACTION_COPY]
+        action.value = arcgis_ops.ACTION_REFRESH
+        preview = _param("preview_upgrade", "Preview Upgrade", "GPBoolean", required=False)
+        preview.value = False
+        target = _param("target_gdb", "Target Geodatabase", "DEWorkspace", required=False)
+        target.filter.list = ["Local Database", "Remote Database"]
+        backup = _param("backup_folder", "Backup Folder", "DEFolder", required=False)
+        preview.enabled = target.enabled = backup.enabled = False
+        return [nd, osm, kc, out, sp, ud, um, action, preview, target, backup]
 
     def isLicensed(self):
         return arcpy.CheckExtension("Network") == "Available"
 
+    def updateParameters(self, parameters):
+        method, action, preview, target, backup = parameters[6:]
+        choice = action.valueAsText or arcgis_ops.ACTION_REFRESH
+        method.enabled = choice == arcgis_ops.ACTION_REFRESH
+        # Keep a checked preview visible when switching back to Refresh. Never silently enable writes.
+        preview.enabled = choice != arcgis_ops.ACTION_REFRESH or bool(preview.value)
+        target.enabled = choice == arcgis_ops.ACTION_COPY
+        backup.enabled = choice == arcgis_ops.ACTION_UPGRADE and not preview.value
+
+    def updateMessages(self, parameters):
+        action, preview, target, backup = parameters[7:]
+        choice = action.valueAsText or arcgis_ops.ACTION_REFRESH
+        if preview.value:
+            if choice == arcgis_ops.ACTION_REFRESH:
+                preview.setErrorMessage("Choose an upgrade action to preview, or clear Preview Upgrade to refresh the network.")
+        elif choice == arcgis_ops.ACTION_COPY and not target.valueAsText:
+            target.setErrorMessage("Select an empty file geodatabase or a dedicated enterprise geodatabase for the copy.")
+        elif choice == arcgis_ops.ACTION_UPGRADE and not backup.valueAsText:
+            backup.setErrorMessage("Select an existing folder for the backup before upgrading the current network.")
+
     def execute(self, parameters, messages):
         p = parameters
-        p[3].value = arcgis_ops.update_network(p[0].valueAsText, p[1].valueAsText, bool(p[2].value),
-                                               p[4].valueAsText or rules.DEFAULT_PROFILE, bool(p[5].value),
-                                               p[6].valueAsText or arcgis_ops.UPDATE_REBUILD)
+        action = p[7].valueAsText or arcgis_ops.ACTION_REFRESH
+        preview = bool(p[8].value)
+        method = p[6].valueAsText if action == arcgis_ops.ACTION_REFRESH else None
+        target = p[9].valueAsText if action == arcgis_ops.ACTION_COPY else None
+        backup = p[10].valueAsText if action == arcgis_ops.ACTION_UPGRADE and not preview else None
+        result = arcgis_ops.update_network(
+            p[0].valueAsText, p[1].valueAsText, bool(p[2].value),
+            p[4].valueAsText or rules.DEFAULT_PROFILE, bool(p[5].value),
+            method=method or arcgis_ops.UPDATE_REBUILD, action=action, preview_upgrade=preview,
+            target_gdb=target or None, backup_folder=backup or None)
+        if result is not None:
+            p[3].value = result
 
 
 class CheckOSMNetwork(object):
