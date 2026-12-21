@@ -218,9 +218,14 @@ add 0 s. For U-turns the toolbox uses the fixed 20 s `u_turn_penalty`. Each cate
 the same delay across all road classes. Walking and cycling have no turn delays.
 Driving Distance minimises length, so turn delays do not affect its distance cost.
 
-With **Driving Side** = Left (the United Kingdom, Japan, Australia, India, ...) the right and left
-turn delays swap, because the turn across oncoming traffic is then the right turn, as in OSRM's
-car profile, which mirrors its turn bias and oncoming-turn penalty for left-hand driving.
+Set **Driving Side** in Create or Build for the whole network. The default is **Right**.
+For **Left**, the toolbox swaps left and right delay values because a right turn crosses
+oncoming traffic. Straight movements and U-turns keep their delays. The
+[ArcGIS Pro Turn Category evaluator](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/turn-category-evaluator.html)
+classifies movements by angle and road category. The toolbox supplies the delays in those
+categories when it builds the template. It does not infer the side from individual
+[OSM driving_side tags](https://wiki.openstreetmap.org/wiki/Key:driving_side).
+Update preserves the template. To change sides, build the network again.
 
 Directions read street names from `name_ar` (Arabic), then `name_en` (English), then `ref`;
 each name carries its language, so directions in Arabic or English pick the matching name. The **Time Zone** parameter writes a
