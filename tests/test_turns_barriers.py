@@ -110,30 +110,48 @@ def test_turns(built):
     (left,) = by_rel[300]
     assert left.values[1:] == ("no_left_turn", 1, 1)
     assert left.coords[1] == N1
-    assert left.coords[0] == pytest.approx(_mid(N1, N4))  # on South Street, next to the junction
-    assert left.coords[2] == pytest.approx(_mid(N1, N5))  # on West Street
+    assert left.coords[0] == pytest.approx(E.turn_point(N1, N4))  # on South Street, next to the junction
+    assert left.coords[2] == pytest.approx(E.turn_point(N1, N5))  # on West Street
     # only_straight_on from West Street: North, South and the U-turn back onto West are restricted, cars only
     only = by_rel[301]
     ends = [c for p in sorted(t.coords[2] for t in only) for c in p]
-    expected = [c for p in sorted([_mid(N1, N2), _mid(N1, N4), _mid(N1, N5)]) for c in p]
+    expected = [c for p in sorted([E.turn_point(N1, N2), E.turn_point(N1, N4), E.turn_point(N1, N5)]) for c in p]
     assert ends == pytest.approx(expected)
     assert all(t.values[2:] == (1, 0) for t in only)
     # no_u_turn with the same from and to way: a U-turn on North Street
     (u,) = by_rel[304]
     assert u.values[1] == "no_u_turn"
-    assert u.coords[0] == u.coords[2] == pytest.approx(_mid(N1, N2))
+    assert u.coords[0] == u.coords[2] == pytest.approx(E.turn_point(N1, N2))
 
 
 def test_turn_points_are_on_the_segments_next_to_the_junction(built):
     edges, _, _, turns = built
     mids = set()
     for e in edges:
-        mids.add(_mid(e.coords[0], e.coords[1]))
-        mids.add(_mid(e.coords[-1], e.coords[-2]))
+        mids.add(E.turn_point(e.coords[0], e.coords[1]))
+        mids.add(E.turn_point(e.coords[-1], e.coords[-2]))
     for t in turns:
         assert t.coords[1] == N1
         for c in (t.coords[0], t.coords[2]):
             assert any(abs(c[0] - m[0]) < 1e-12 and abs(c[1] - m[1]) < 1e-12 for m in mids)
+
+
+def test_turn_points_stay_on_long_projected_segments():
+    # a 350 m segment (Saudi Arabia, relation 15426848): its lon/lat midpoint is off the
+    # projected straight edge; the point 1 m from the junction is on it within 0.001 m
+    pyproj = pytest.importorskip("pyproj")
+    a, b = (46.7500986, 24.6631989), (46.7528381, 24.6652555)
+    to_utm = pyproj.Transformer.from_crs(4326, 32638, always_xy=True).transform
+    (ax, ay), (bx, by) = to_utm(*a), to_utm(*b)
+
+    def off_line(p):
+        px, py = to_utm(*p)
+        return abs((bx - ax) * (ay - py) - (ax - px) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2) ** 0.5
+
+    p = E.turn_point(a, b)
+    assert off_line(p) < 1e-4
+    assert E.haversine(a[0], a[1], p[0], p[1]) == pytest.approx(E.TURN_POINT_M, rel=1e-3)
+    assert E.turn_point(a, a) == a  # zero-length segment: no division by zero
 
 
 def test_closed_barrier_cuts_the_mode(built):

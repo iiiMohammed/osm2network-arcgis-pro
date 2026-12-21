@@ -516,6 +516,16 @@ def read_extras(path, ways, log=print, profile=rules.DEFAULT_PROFILE, nodes=None
     return barriers, restrictions
 
 
+TURN_POINT_M = 1.0  # distance of a turn's first and last vertex from its junction
+
+
+def turn_point(a, b):
+    """The point TURN_POINT_M from a towards b (at most halfway), in lon/lat."""
+    length = haversine(a[0], a[1], b[0], b[1])
+    f = 0.5 if length <= 2 * TURN_POINT_M else TURN_POINT_M / length
+    return (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
+
+
 def build_turns(edges, restrictions, log=print):
     """Turn restriction relations -> two-edge Turn objects on the built edges.
 
@@ -536,9 +546,16 @@ def build_turns(edges, restrictions, log=print):
             at.setdefault(n, []).append(e)
 
     def near(e, via):
-        """Middle of the segment of e that touches the via node (never another junction)."""
+        """A point on the segment of e that touches the via node, TURN_POINT_M from the node.
+
+        Never another junction (at most half the segment). Not the middle of a long segment:
+        a point interpolated in longitude/latitude leaves the projected straight segment by
+        more than the XY tolerance once the segment is a few hundred meters long, and the
+        network then cannot snap the turn ("The first/last vertex could not be snapped to a
+        network edge", seen on 4 of 1,620 Saudi Arabia restrictions).
+        """
         a, b = (e.coords[-1], e.coords[-2]) if e.ends[1] == via else (e.coords[0], e.coords[1])
-        return ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
+        return turn_point(a, b)
 
     def via_xy(e, via):
         return e.coords[-1] if e.ends[1] == via else e.coords[0]

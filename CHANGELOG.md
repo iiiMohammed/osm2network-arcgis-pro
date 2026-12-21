@@ -18,6 +18,11 @@ All notable changes are listed here. The format follows
   per feature class. Riyadh (Pro 3.8): Create 118 s -> 100 s, Update 142 s -> 120 s.
 
 ### Fixed
+- Turn restrictions on long road segments now link to the network. A turn's first and last
+  vertex were the middle of the segment next to the junction; on a segment a few hundred meters
+  long that point, interpolated in longitude/latitude, lies more than the XY tolerance off the
+  projected edge, so Build Network reported "could not be snapped to a network edge" (4 of
+  1,620 restrictions in Saudi Arabia). The vertices are now 1 m from the junction.
 - Check OSM Data Quality no longer fails on a turn restriction whose only member is a via node
   off the roads (found on the whole of Saudi Arabia).
 
