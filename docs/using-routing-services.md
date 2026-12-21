@@ -56,7 +56,7 @@ layer (as a service solves), Driving, p50 in milliseconds. Full method and p90 v
 | OD cost matrix 25 x 25, Al Khobar | 7,003 | 698 (hierarchy) | 10 x | +0.3% travel time on average |
 | OD cost matrix 25 x 25, Riyadh | 21,776 | 887 (hierarchy) | 25 x | +2.6% travel time on average |
 | Closest facility, Riyadh | 98 | 180 (hierarchy) | slower | do not use the hierarchy |
-| Service area 5/10/15 min, Al Khobar | 600 (standard) | 91 (generalized) | 6.6 x | polygon outline differs |
+| Service area 5/10/15 min, Al Khobar | 600 (standard) | 91 (generalized) | 6.6 x | polygon outline differs; on a live server the 15 min area was 40% larger |
 | Service area 5/10/15 min, Riyadh | 1,188 (standard) | 124 (generalized) | 9.6 x | polygon outline differs |
 
 The exact solve finds the cheapest result, so a fast route or matrix cell costs the same or
@@ -114,21 +114,52 @@ POST .../NAServer/OriginDestinationCostMatrix/solveODCostMatrix
     f=json
 ```
 
-Service area, fast (generalized polygons): on a map service the polygon detail is the
-`outputPolygons` parameter; `esriNAOutputPolygonSimplified` creates "generalized service areas"
-and `esriNAOutputPolygonDetailed` "detailed service areas"
-([Service area: direct request](https://developers.arcgis.com/rest/services-reference/enterprise/service-area-sync/)).
+Service area, fast (generalized polygons). On a map service the polygon detail is the
+`outputPolygons` parameter, with `esriNAOutputPolygonSimplified` and
+`esriNAOutputPolygonDetailed`
+([Service area: direct request](https://developers.arcgis.com/rest/services-reference/enterprise/service-area-sync/));
+there is no `polygonDetail` parameter (a service ignores it). Tested on ArcGIS Server, the
+three ArcGIS Pro polygon details map to these requests:
+
+| ArcGIS Pro polygon detail | NAServer request |
+|---|---|
+| Standard (the published default) | `outputPolygons=esriNAOutputPolygonSimplified` (or nothing) |
+| Generalized (fast) | `outputPolygons=esriNAOutputPolygonSimplified&useHierarchy=true`, or `travelMode` = Driving With Hierarchy |
+| High | `outputPolygons=esriNAOutputPolygonDetailed` |
 
 ```text
 GET .../NAServer/ServiceArea/solveServiceArea
     ?facilities=50.2083,26.2794
     &defaultBreaks=5,10,15
-    &outputPolygons=esriNAOutputPolygonSimplified
+    &useHierarchy=true
     &f=json
 ```
 
-Detailed polygons fail when the hierarchy is on (Esri, same page), so a service area request
-with **Driving With Hierarchy** must not ask for detailed polygons.
+Esri documents that detailed polygons with the hierarchy fail; on ArcGIS Server the request
+succeeded and ignored the hierarchy (same result as detailed polygons without it).
+
+### Tested on ArcGIS Server
+
+The Al Khobar network was published as a service definition (Option B) on a test ArcGIS Server
+site and each request sent 10 times after one warm-up request (p50, server side plus network):
+
+| Request | p50 | Result |
+|---|---|---|
+| Layer defaults | | every layer `useHierarchy=false`; default travel mode Driving; service area `esriNAOutputPolygonSimplified`, breaks 5, 10, 15 |
+| Route ~10 km, no `travelMode` | 95 ms | 13.90 min |
+| Route, `travelMode` = Driving | 97 ms | 13.90 min |
+| Route, `travelMode` = Driving With Hierarchy | 58 ms | 13.90 min |
+| Route, `useHierarchy=true` | 59 ms | 13.90 min |
+| 190 random routes, hierarchy vs exact | | 3 differ; mean +0.024%, max +1.97% |
+| OD cost matrix 25 x 25, Driving | 662 ms | exact |
+| OD cost matrix 25 x 25, Driving With Hierarchy | 334 ms | mean +0.031%, max +7.07% per cell |
+| Service area, Standard | 134 ms | 898 vertices |
+| Service area, Generalized | 74 ms | 416 vertices; outer 15 min area 46.6 km² against 33.4 km² |
+| Service area, High | 1,176 ms | 8,977 vertices |
+
+So a client switches between exact and fast per request, without republishing. Generalized
+service areas can cover noticeably more area than standard ones (here +40% for the 15 minute
+break), because the hierarchy search reaches out along main roads.
 
 ### Option A: ArcGIS Enterprise routing services (GPServer)
 
@@ -141,7 +172,7 @@ The routing services published by *Publish Routing Services* are geoprocessing t
 | FindRoutes | `travel_mode` = Driving With Hierarchy |
 | GenerateOriginDestinationCostMatrix | `travel_mode` = Driving With Hierarchy |
 | FindClosestFacilities | (not recommended, see the table above) |
-| GenerateServiceAreas | `polygon_detail=Generalized` (default `Standard`) |
+| GenerateServiceAreas | `polygon_detail=Generalized` (default `Standard`), or `travel_mode` = Driving With Hierarchy |
 
 `use_hierarchy` applies only when `travel_mode` is `Custom`: "the value is overridden when
 travel_mode is set to any value other than Custom"
