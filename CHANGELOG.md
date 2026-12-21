@@ -32,13 +32,14 @@ All notable changes are listed here. The format follows
   off the roads (found on the whole of Saudi Arabia).
 
 ### Changed
-- Every speed and turn delay value now comes from a published source. **Saudi Arabia** car
-  speeds are OpenStreetMapSpeeds' measured speeds for Saudi Arabia (rural, suburban or urban by
-  road density, with link and roundabout speeds), applied as Valhalla does; **Generic** is the
-  OSRM car profile (0.8 × `maxspeed`, `maxspeed=none` 140 km/h). Removed values without a
-  source: the per-class speed ceilings, the 0.92 factor from 100 km/h, the 25 km/h roundabout
-  limit and the road-class turn delays (turns are now right 2 s, left 7 s, straight 0 s and
-  U-turn 20 s on every road, as in OSRM). The `motorway` zone code default is 130 km/h (OSRM).
+- **Saudi Arabia** now uses measured OpenStreetMapSpeeds values for rural, suburban and
+  urban roads, including links, service roads and roundabouts. A tagged speed limit remains
+  available in `maxspeed_kph`. It does not override the measured speed.
+- **Generic** uses OSRM road class defaults or 80% of the tagged speed. For `maxspeed=none`,
+  the result is 112 km/h (80% of 140). The default for an unknown country's motorway zone
+  is 130 km/h before reduction. See [Speeds](docs/data-model.md#speeds).
+- The regression benchmark now uses these profiles for the same 1,500 trips. Median modelled
+  speeds changed from 59.7 to 44.1 km/h in Riyadh and from 53.7 to 43.9 km/h in Al Khobar.
 - Update OSM Network Dataset is much faster on file geodatabases. It saves the network's own
   template, deletes the network dataset, empties the roads, barriers and turns with Truncate
   Table and recreates the network from the template with the same name before one full build.
@@ -80,13 +81,8 @@ All notable changes are listed here. The format follows
 - More maxspeed zone codes from the OSM wiki "Default speed limits" table: `GB:nsl_single`,
   `GB:nsl_dual`, `GB:nsl_restricted`, `GB:motorway`, `DE:*`, `FR:*`; a zone code in
   `maxspeed:type` or `source:maxspeed` is read when `maxspeed` has no number.
-- **Slow Untagged Roads in Urban Areas** (Create, Update and 2. Import OSM Roads; on by default):
-  Valhalla's road density method. Road density within 2 km decides which areas are urban; there
-  roads without `maxspeed` get Valhalla's urban share of their class default speed (primary 0.76,
-  secondary 0.82, tertiary 0.80, ...). Tagged speed limits are unchanged. Median OD benchmark
-  drive times: Cairo +19%, Al Khobar +11%, Washington +7%, Dubai +5%, Riyadh +5%; London, Berlin,
-  Singapore and Amsterdam, where most roads have `maxspeed`, under +0.1%. The OD CSVs are
-  rebaselined. Adds about 0.5 s to the Python stage for Riyadh. See `docs/data-model.md`.
+- **Slow Untagged Roads in Urban Areas** applies Valhalla's urban speed factors to
+  untagged roads in Generic. Saudi Arabia uses road density regardless of this setting.
 - The Benchmark workflow covers cities in several countries (`benchmarks/cities.csv`): Al Khobar,
   Riyadh, Dubai, London, Berlin, Washington DC, Singapore and Cairo. Each city has its own
   pinned extract, speed profile and OD file.
@@ -106,10 +102,6 @@ All notable changes are listed here. The format follows
 
 ### Removed
 - Spec Kit scaffolding (`.specify/`, `.claude/`): local tooling, not part of the project.
-
-### Fixed
-- The Release badge in the README is static again (v0.1.1): the automatic badge showed
-  "no releases or repo not found" while the repository is private.
 
 ### Added
 - **Traffic signals, stop and give-way signs and pedestrian crossings** become points in
@@ -160,14 +152,16 @@ All notable changes are listed here. The format follows
   `type=restriction` relations with a via node become `Roads_Turns`, restricted turns for
   driving and cycling. Update OSM Network Dataset refills both.
 - **Car Speed Profile** parameter (Generic, Saudi Arabia) on Create OSM Network Dataset, Update
-  OSM Network Dataset and 1. Import OSM Roads.
+  OSM Network Dataset and 2. Import OSM Roads.
 - Private roads (`access=private|destination|delivery|customers|permit|residents`) are now open
   but avoided (`Avoid Private Roads` restrictions, usage avoid high), so addresses inside gated
   compounds can be reached while routes do not cut through them. New fields `car_prv`,
   `foot_prv`, `bike_prv`.
 - **Driving Distance** travel mode (shortest path by car).
-- **Turn delays** on `DriveTime` with ArcGIS Pro's Turn Category evaluator: right 2 s, left 7 s
-  (12 s onto a major road), U-turn 20 s, by road category from the hierarchy.
+- **Turn delays** on `DriveTime` use the Turn Category evaluator across all road classes.
+  For right-hand traffic, right turns add 2 s, left turns 7 s, U-turns 20 s and straight
+  movements 0 s. Update keeps the existing turn evaluator. Use Create in a new geodatabase
+  to adopt the new delays and travel modes.
 - Pedestrian squares (`highway=pedestrian` + `area=yes`) are walked along their outline.
 - Barriers closed to a mode cut that mode's network in **Keep Only the Largest Connected
   Network**, so the roads behind a locked gate are closed instead of left unreachable.
@@ -175,11 +169,8 @@ All notable changes are listed here. The format follows
 ### Changed
 - Private gates (`access=private|destination|...`) are open but avoided, like private roads, so
   addresses inside gated compounds can be reached. Locked gates stay closed.
-- A tagged `maxspeed` now gives 0.8 × maxspeed (0.92 from 100 km/h) up to a ceiling per road class. Before, it could
-  only lower the class default, so a motorway signed 120 km/h was routed at 90.
-- `maxspeed` parsing reads `50km/h`, `knots`, `60;80`, zone codes such as `SA:urban`, `walk`,
-  `none` and `maxspeed:forward/backward`. Parking aisles and driveways are driven at half speed,
-  roundabouts at most 25 km/h.
+- `maxspeed` parsing supports `50km/h`, knots, multiple values, zone codes, `walk`,
+  `none` and directional limits. Generic halves speeds for parking aisles and driveways.
 - Access follows the most specific tag (`motorcar` > `motor_vehicle` > `vehicle` > `access`;
   `bicycle` > `vehicle` > `access`). `psv`, `bus`, `taxi`, `emergency`, `military` close a road to
   cars (bus and taxi only for vehicles); `vehicle=no` now closes it to bicycles; `motorroad=yes`

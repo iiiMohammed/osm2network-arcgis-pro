@@ -127,9 +127,9 @@ DIRECTIONS_TIME = "DriveTime"
 # Pro 3.8 writes). Road categories come from the Hierarchy attribute ("Secondary"
 # = levels 1-2, "Major" cross road = a more important road than the from road).
 # Applies to every turn between two edges ("global turns"). Values are seconds for
-# right-hand traffic from the OSRM car profile (profiles/car.lua): its turn sigmoid
+# right-hand traffic, approximating the OSRM car profile (profiles/car.lua): its turn sigmoid
 # (turn_penalty 7.5, turn_bias 1.075) at 90 degrees gives right 2.1 s and left 5.4 s plus
-# the 1.9 s oncoming_turn_penalty, straight about 0 s, and u_turn_penalty 20 s. OSRM has
+# 1.9 s of the 2 s oncoming penalty. Use 0 s straight and the fixed 20 s U-turn penalty. OSRM has
 # no road-class term, so every road category gets the same values. U-turns are not
 # prohibitive: in Saudi Arabia a median U-turn is often the only legal way to turn left.
 TURN_CATEGORY = "{CE072DE5-8C43-4D4F-945B-5FCEB34A7281}"

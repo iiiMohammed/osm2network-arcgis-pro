@@ -124,9 +124,10 @@ def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rul
     without maxspeed gets the urban speed (rules.URBAN_FACTORS) in urban areas. Measured
     profiles (Saudi Arabia) always use the rural, suburban or urban table.
     """
-    use_density = (urban_density or rules.uses_density(profile)) and len(ids)
+    measured = rules.uses_density(profile)
+    use_density = (urban_density or measured) and len(ids)
     rel = density.relative_density(ways, ids, lons, lats) if use_density else None
-    node_area = [rules.area(profile, int(d)) for d in rel] if rel is not None else None
+    areas = [rules.area(profile, d) for d in range(density.MAX_RELATIVE + 1)]
     # how often each node is used: ends count twice so ways always split there
     all_refs = []
     for _, _, refs in ways:
@@ -152,14 +153,11 @@ def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rul
         (car, foot, bike), prv = rules.access(tags)
         car_kph = rules.car_speed(tags, profile) if car else 0
         ms = rules.maxspeed(tags)
-        speeds = {"rural": car_kph}
-        area_of = None
-        if node_area is not None and car:
-            for a in ("suburban", "urban"):
-                speeds[a] = rules.car_speed(tags, profile, area=a)
-            if len(set(speeds.values())) > 1:
-                area_of = node_area
-
+        speeds = None
+        if rel is not None and car and (measured or (ms is None and tags["highway"] in rules.URBAN_FACTORS)):
+            speeds = {"rural": car_kph, "urban": rules.car_speed(tags, profile, area="urban")}
+            if measured:
+                speeds["suburban"] = rules.car_speed(tags, profile, area="suburban")
         kph = car_kph
         ow = rules.oneway(tags)
         bow = rules.oneway(tags, for_bike=True)
@@ -173,13 +171,13 @@ def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rul
                 seg, seg_ids = [], []
                 continue
             if not seg:
-                kph = speeds[area_of[pos[i]]] if area_of is not None else car_kph
+                kph = speeds[areas[rel[pos[i]]]] if speeds else car_kph
             seg.append((float(lons[pos[i]]), float(lats[pos[i]])))
             seg_ids.append(int(refs[i]))
             if i > 0 and cnt[i] >= 2 and len(seg) >= 2:
                 yield from _emit(seg, seg_ids, wid, tags, car, foot, bike, kph, ms, ow, bow, min_length, prv)
                 seg, seg_ids = [seg[-1]], [seg_ids[-1]]
-                kph = speeds[area_of[pos[i]]] if area_of is not None else car_kph
+                kph = speeds[areas[rel[pos[i]]]] if speeds else car_kph
         if len(seg) >= 2:
             yield from _emit(seg, seg_ids, wid, tags, car, foot, bike, kph, ms, ow, bow, min_length, prv)
 

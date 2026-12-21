@@ -35,7 +35,7 @@ Names in *italics* below are tool defaults; you can change the feature dataset a
 | `length_m` | Double | Geodesic length in metres |
 | `car_min`, `walk_min`, `bike_min` | Double | Travel time in minutes; empty when the mode is not allowed |
 | `roundabout` | Short | 1 on `junction=roundabout` (road class 5 in directions) |
-| `unpaved` | Short | 1 when `surface` is in the unpaved group of the [OSM wiki Key:surface](https://wiki.openstreetmap.org/wiki/Key:surface) or `tracktype` is grade2-grade5. Car speed is capped by surface and tracktype as in the [OSRM car profile](https://github.com/Project-OSRM/osrm-backend/blob/master/profiles/car.lua) (`surface_speeds`, `tracktype_speeds`: gravel 40 km/h, earth 20, sand 20, mud 10, grade3 30, ...) |
+| `unpaved` | Short | 1 when `surface` is in the unpaved group of the [OSM wiki Key:surface](https://wiki.openstreetmap.org/wiki/Key:surface) or `tracktype` is grade2-grade5. Car speed is capped by surface and tracktype as in the [OSRM car profile](https://github.com/Project-OSRM/osrm-backend/blob/c694f3e9cf8c389b7fe20fdc3740ca91aca91618/profiles/car.lua) (`surface_speeds`, `tracktype_speeds`: gravel 40 km/h, earth 20, sand 20, mud 10, grade3 30, ...) |
 | `toll` | Short | 1 on `toll=yes` |
 | `limited` | Short | 1 on a limited access road: `highway=motorway`, `motorway_link`, or `motorroad=yes` ([OSM wiki: Key:motorroad](https://wiki.openstreetmap.org/wiki/Key:motorroad)) |
 | `name_ar`, `name_en` | Text | Street names for directions: `name:ar` / `name:en`, each falling back to `name` |
@@ -70,15 +70,14 @@ The most specific access tag wins: for cars `motorcar`, then `motor_vehicle`, `v
 ## Speeds
 
 Car speeds come from a **Car Speed Profile** (a parameter of Create OSM Network Dataset, Update
-OSM Network Dataset and 1. Import OSM Roads). Every value comes from a published router profile
-or data set; the tables are in [`osm2network/rules.py`](../osm2network/rules.py).
+OSM Network Dataset and 2. Import OSM Roads). The speed tables are in [`osm2network/rules.py`](../osm2network/rules.py).
 
-**Generic** is the OSRM car profile
-([`profiles/car.lua`](https://github.com/Project-OSRM/osrm-backend/blob/master/profiles/car.lua)):
+**Generic** uses speed defaults from the OSRM car profile
+([`profiles/car.lua`](https://github.com/Project-OSRM/osrm-backend/blob/c694f3e9cf8c389b7fe20fdc3740ca91aca91618/profiles/car.lua)):
 a tagged `maxspeed` gives **0.8 × maxspeed** (`speed_reduction`), `maxspeed=none` 140 km/h
 × 0.8, and a way without `maxspeed` the class default below (slower in urban areas, see
 [Urban density](#urban-density)). `service=parking_aisle|driveway|alley|drive-through` is halved
-(`service_penalties`). OSRM has no class ceiling and no roundabout rule, so neither does Generic.
+(the toolbox applies OSRM's `service_penalties` to speed). Generic has no extra road-class or roundabout cap.
 
 | `highway` | Generic default (km/h) |
 |---|---|
@@ -98,9 +97,9 @@ a tagged `maxspeed` gives **0.8 × maxspeed** (`speed_reduction`), `maxspeed=non
 | service | 15 |
 
 **Saudi Arabia** uses measured speeds from
-[OpenStreetMapSpeeds](https://github.com/OpenStreetMapSpeeds/schema) (`default_speeds.json`,
-the `SA` entry; speeds computed from public GPS traces, MIT licence), applied the way Valhalla
-applies that file (`src/mjolnir/speed_assigner.h`, `SpeedAssigner::FromConfig`):
+[OpenStreetMapSpeeds](https://github.com/OpenStreetMapSpeeds/schema/blob/c9c6872d5ec656f5d290944b44eb1a103ed539fa/default_speeds.json) (`default_speeds.json`,
+the `SA` entry, MIT licence). The toolbox uses the density classes from
+[Valhalla's speed assigner](https://github.com/valhalla/valhalla/blob/266e7d5da262cba675e2170904cc20e8c14b9a5e/src/mjolnir/speed_assigner.h).
 
 1. The edge's first node is **rural**, **suburban** (road density above 5) or **urban** (above
    10), with the road density of [Urban density](#urban-density). This profile always uses
@@ -110,7 +109,8 @@ applies that file (`src/mjolnir/speed_assigner.h`, `SpeedAssigner::FromConfig`):
    drive-through value for those `service` roads; for links, the *exiting* value when the link is
    signposted (`destination`, `destination:ref`, `destination:street`, `destination:ref:to`,
    `junction:ref`) and the *turning* value otherwise; the roundabout value on `junction=roundabout`;
-   otherwise the road value. A `null` in the SA table falls back to the world table.
+   otherwise the road value. For a missing Saudi value the toolbox uses the corresponding
+   world value, for example 11 km/h for an urban driveway.
 3. A tagged `maxspeed` does not change the speed, as in Valhalla, where the configured speed
    replaces the speed from `maxspeed`.
 
@@ -126,13 +126,13 @@ applies that file (`src/mjolnir/speed_assigner.h`, `SpeedAssigner::FromConfig`):
 | service | 14 | 14 | 13 |
 
 Links, roundabouts and service roads have their own rows in `rules.MEASURED_SPEEDS`.
-Both profiles then apply the OSRM surface and tracktype caps; the minimum is 5 km/h. Add a
+Both profiles then apply the OSRM surface and tracktype caps. Add a
 country by adding its OpenStreetMapSpeeds entry to `MEASURED_SPEEDS` and a name to
 `SPEED_PROFILES`.
 
 ### Urban density
 
-With **Slow Untagged Roads in Urban Areas** (a parameter of Create OSM Network Dataset, Update
+In **Generic**, with **Slow Untagged Roads in Urban Areas** (a parameter of Create OSM Network Dataset, Update
 OSM Network Dataset and 2. Import OSM Roads, on by default) roads without `maxspeed` are slower in
 built-up areas. This is Valhalla's method ([`docs/docs/concepts/speeds.md`](https://github.com/valhalla/valhalla/blob/master/docs/docs/concepts/speeds.md),
 "Road density adjustment"; code in `src/mjolnir/graphenhancer.cc` and `src/mjolnir/speed_assigner.h`):
@@ -148,8 +148,7 @@ built-up areas. This is Valhalla's method ([`docs/docs/concepts/speeds.md`](http
 4. An edge whose first node is urban and whose way has no `maxspeed` gets its class default ×
    the factor below: Valhalla's urban speed for the road class (`urban_rc_speed`) over its
    default speed (`lua/graph.lua` `default_speed`). Untagged `motorway_link`, `trunk_link` and
-   `primary_link` get 0.8 / 0.85 (`kRampDensityFactor` / `kRampFactor`). Then the slow service,
-   roundabout and surface rules apply as usual.
+   `primary_link` get 0.8 / 0.85 (`kRampDensityFactor` / `kRampFactor`). The surface and tracktype caps still apply.
 
 | `highway` | Factor | Valhalla urban / default (km/h) |
 |---|---|---|
@@ -193,14 +192,12 @@ Walking is 5 km/h and cycling 15 km/h (6 km/h when pushing).
 | `Hierarchy` | Hierarchy | | `highway`: 1 motorway/trunk, 2 primary/secondary, 3 other (links take their road's level) |
 | `TimeZoneID` | Descriptor | | constant 1, the row of the `TimeZones` table (only when a time zone is set) |
 
-**Turn delays.** `DriveTime` adds turn delays (ArcGIS Pro's Turn Category evaluator) at every
-turn between two roads, by turn angle and by road category from the `Hierarchy` attribute,
-with the values of OSRM's car profile for right-hand traffic: right 2 s, left 7 s (its turn
-sigmoid at 90 degrees plus the oncoming-turn penalty), straight 0 s and U-turns 20 s
-(`u_turn_penalty`), the same for every road category, because OSRM has no road-class term. U-turns are not made prohibitive because a median U-turn is often the only legal
-way to turn left on Saudi divided roads.
-This keeps driving routes off zig-zag paths through residential grids and makes times more
-realistic. Walking, cycling and Driving Distance have no turn delays.
+**Turn delays.** The ArcGIS Pro Turn Category evaluator adds fixed delays to `DriveTime`.
+For right-hand traffic the toolbox uses 2 s for right turns and 7 s for left turns. These
+approximate [OSRM's car turn model](https://github.com/Project-OSRM/osrm-backend/blob/c694f3e9cf8c389b7fe20fdc3740ca91aca91618/profiles/car.lua#L605-L654)
+at a 90° junction, including the wait for oncoming traffic on a left turn. Straight movements
+add 0 s. For U-turns the toolbox uses the fixed 20 s `u_turn_penalty`. Each category has
+the same delay across all road classes. Walking, cycling and Driving Distance have no turn delays.
 
 With **Driving Side** = Left (the United Kingdom, Japan, Australia, India, ...) the right and left
 turn delays swap, because the turn across oncoming traffic is then the right turn, as in OSRM's
@@ -292,7 +289,7 @@ Sources:
 - Generic is the OSRM car profile: traffic signals 2 s, stop 2 s, give way 1 s
   ([profiles/lib/obstacles.lua](https://github.com/Project-OSRM/osrm-backend/blob/master/profiles/lib/obstacles.lua)),
   gates 60 s (`barrier_penalties` in
-  [profiles/car.lua](https://github.com/Project-OSRM/osrm-backend/blob/master/profiles/car.lua)),
+  [profiles/car.lua](https://github.com/Project-OSRM/osrm-backend/blob/c694f3e9cf8c389b7fe20fdc3740ca91aca91618/profiles/car.lua)),
   nothing at an unsignalised crossing.
 - A signalised pedestrian crossing is delayed like a traffic signal, as in BRouter's car profile
   ([OSM wiki: Tag:crossing=traffic_signals](https://wiki.openstreetmap.org/wiki/Tag:crossing%3Dtraffic_signals)).

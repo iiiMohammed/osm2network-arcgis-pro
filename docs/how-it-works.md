@@ -4,10 +4,10 @@
  .osm.pbf / .osm
        │  2. Import OSM Roads
        │     • read ways with a highway tag and their nodes (built-in reader)
-       │     • decide car / foot / bicycle access, direction and speed per way
-       │     • split ways at every shared node, compute length and travel times
+       │     • decide car / foot / bicycle access and direction per way
+       │     • split ways at shared nodes and compute speed and time per edge
        │     • optional: close each mode outside its largest connected network
-       │     • write lines in WGS 84, then project to the output coordinate system
+       │     • project lines as they are written to the output coordinate system
        ▼
  OSM\Roads  (feature class)
        │  3. Add OSM Attribute Indexes
@@ -26,11 +26,11 @@
 
 **Create OSM Network Dataset** runs steps 2, 3 and 4 in one go.
 
-**Update OSM Network Dataset** reads a newer OSM file with the same steps as the import, projects
-the new edges to the coordinate system of the existing feature dataset, deletes the rows of the
-network's line source inside an edit session, appends the new rows and rebuilds the network. The
-network dataset itself is not recreated, so its path, attributes and travel modes stay the same.
-It refuses a network whose line source lacks the toolbox's fields.
+**Update OSM Network Dataset** recalculates road speeds and travel times using the selected
+profile. By default it recreates the network from its existing template, preserving its path,
+turn evaluators and travel modes. Enterprise geodatabases also support an
+[In place update](enterprise-geodatabases.md). Use Create in a new geodatabase to adopt new
+turn settings.
 
 ## Why a template round trip?
 
@@ -65,7 +65,8 @@ short.
 
 ## Credits
 
-Default speeds are adapted from the [OSRM](https://github.com/Project-OSRM/osrm-backend) profiles.
+The [speed profiles](data-model.md#speeds) use OSRM defaults, Valhalla density rules and
+OpenStreetMapSpeeds measurements.
 
 OpenStreetMap data is © OpenStreetMap contributors and available under the
 [Open Database License](https://www.openstreetmap.org/copyright). Networks you build from it are

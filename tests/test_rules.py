@@ -10,6 +10,7 @@ def test_maxspeed_parsing():
     assert rules.parse_maxspeed("SA:urban") == 50
     assert rules.parse_maxspeed("SA:rural") == 120
     assert rules.parse_maxspeed("DE:urban") == 50
+    assert rules.parse_maxspeed("ZZ:motorway") == 130
     assert rules.parse_maxspeed("walk") == 6
     assert rules.parse_maxspeed("none") is None
     assert rules.parse_maxspeed("signals") is None
@@ -49,14 +50,17 @@ def test_modes():
 
 
 def test_car_speed():
-    # Generic = OSRM car profile: class defaults, 0.8 x maxspeed (speed_reduction), none 140
+    # Generic uses OSRM class defaults and 0.8 x maxspeed (speed_reduction), none 140
     assert rules.car_speed({"highway": "primary"}) == 65
     assert rules.car_speed({"highway": "primary", "maxspeed": "50"}) == 40
     assert rules.car_speed({"highway": "motorway", "maxspeed": "120"}) == 96
+    assert rules.car_speed({"highway": "trunk", "maxspeed": "100"}) == 80
     assert rules.car_speed({"highway": "primary", "maxspeed": "140"}) == 112
     assert rules.car_speed({"highway": "motorway", "maxspeed": "none"}) == 112
     assert rules.car_speed({"highway": "primary", "maxspeed:forward": "60", "maxspeed:backward": "50"}) == 40
     assert rules.car_speed({"highway": "service", "service": "parking_aisle"}) == 7.5
+    assert rules.car_speed({"highway": "living_street", "maxspeed": "5"}) == 4
+    assert rules.car_speed({"highway": "service", "service": "driveway", "maxspeed": "5"}) == 2
     # OSRM has no roundabout rule
     assert rules.car_speed({"highway": "primary", "junction": "roundabout"}) == 65
     assert rules.car_speed({"highway": "footway"}) == 0
@@ -69,6 +73,8 @@ def test_saudi_profile():
     assert rules.car_speed({"highway": "primary"}, sa, area="suburban") == 44
     assert rules.car_speed({"highway": "primary"}, sa, area="urban") == 30
     assert rules.car_speed({"highway": "primary", "maxspeed": "80"}, sa, area="urban") == 30
+    assert rules.car_speed({"highway": "trunk", "maxspeed": "SA:rural"}, sa) == 85
+    assert rules.car_speed({"highway": "residential", "maxspeed": "90"}, sa) == 17
     assert rules.car_speed({"highway": "motorway"}, sa) == 113
     assert rules.car_speed({"highway": "living_street"}, sa, area="urban") == 16   # a residential road
     assert rules.car_speed({"highway": "primary", "junction": "roundabout"}, sa, area="urban") == 25
@@ -81,6 +87,9 @@ def test_saudi_profile():
     assert rules.car_speed({"highway": "primary"}, "unknown profile") == 65
     assert rules.area(sa, 5) == "rural" and rules.area(sa, 6) == "suburban" and rules.area(sa, 11) == "urban"
     assert rules.area("Generic", 8) == "rural" and rules.area("Generic", 9) == "urban"
+    for profile in rules.SPEED_PROFILES:
+        for area in ("rural", "suburban", "urban"):
+            assert all(rules.car_speed({"highway": h}, profile, area=area) > 0 for h in rules.OSRM_SPEEDS)
     for t in rules.MEASURED_SPEEDS.values():
         for div in ("rural", "suburban", "urban"):
             assert len(t[div]["way"]) == 8 and len(t[div]["roundabout"]) == 8
@@ -113,14 +122,14 @@ def test_limited_access():
 
 def test_urban_factor_only_on_untagged_roads():
     # Valhalla urban speed over default speed per class (speed_assigner.h, graph.lua)
-    assert rules.car_speed({"highway": "primary"}, urban=True) == round(65 * 57 / 75, 2)
-    assert rules.car_speed({"highway": "primary", "maxspeed": "60"}, urban=True) == rules.car_speed(
+    assert rules.car_speed({"highway": "primary"}, area="urban") == round(65 * 57 / 75, 2)
+    assert rules.car_speed({"highway": "primary", "maxspeed": "60"}, area="urban") == rules.car_speed(
         {"highway": "primary", "maxspeed": "60"})
-    assert rules.car_speed({"highway": "motorway_link"}, urban=True) == round(45 * 0.8 / 0.85, 2)
+    assert rules.car_speed({"highway": "motorway_link"}, area="urban") == round(45 * 0.8 / 0.85, 2)
     # links of lower classes, living streets and slow service roads keep their speed
     for t in ({"highway": "secondary_link"}, {"highway": "living_street"},
               {"highway": "service", "service": "parking_aisle"}):
-        assert rules.car_speed(t, urban=True) == rules.car_speed(t)
+        assert rules.car_speed(t, area="urban") == rules.car_speed(t)
 
 
 def test_country_zone_codes():

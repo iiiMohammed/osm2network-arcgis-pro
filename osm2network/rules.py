@@ -11,8 +11,8 @@ import re
 #   table; a tagged maxspeed gives speed_reduction (0.8) x maxspeed, maxspeed=none 140 km/h
 #   (maxspeed_table "none"). Untagged roads in urban areas are slower (URBAN_FACTORS).
 # - "Saudi Arabia": OpenStreetMapSpeeds (github.com/OpenStreetMapSpeeds/schema,
-#   default_speeds.json, MIT), speeds measured from public GPS traces, applied as
-#   Valhalla does (src/mjolnir/speed_assigner.h, SpeedAssigner::FromConfig): the rural,
+#   default_speeds.json, MIT), speeds measured from public GPS traces, using area classes
+#   from Valhalla (src/mjolnir/speed_assigner.h, SpeedAssigner::FromConfig): the rural,
 #   suburban or urban table by the road density of the edge's first node, then by road
 #   class, link type (signposted exit or turning link) and roundabout; the speed replaces
 #   any tagged maxspeed.
@@ -38,7 +38,7 @@ URBAN_SPEEDS_DENSITY = 10
 SIGN_TAGS = ("destination", "destination:ref", "destination:street", "destination:ref:to", "junction:ref")
 # OpenStreetMapSpeeds default_speeds.json: the world entry (no country) and Saudi Arabia (SA).
 # Arrays: way = motorway..service (8), link_* = motorway..tertiary (5), roundabout (8).
-# A null in the SA table falls back to the world table, as for a missing country.
+# The toolbox uses the world value for each missing entry in the SA table.
 MEASURED_SPEEDS = {
     "": {
         "rural": {"way": [99, 62, 51, 44, 33, 23, 16, 8], "link_exiting": [48, 42, 41, 39, 36],
@@ -135,15 +135,14 @@ COUNTRY_ZONE_SPEEDS = {
     "FR": {"urban": 50, "rural": 80, "motorway": 130},
 }
 
-CAR_SPEED = dict(OSRM_SPEEDS)
 WALK_SPEED = 5.0     # km/h
 BIKE_SPEED = 15.0    # km/h
 BIKE_PUSH = 6.0      # km/h, pushing the bike on footways
 
-FOOT_HIGHWAYS = (set(CAR_SPEED) - {"motorway", "motorway_link"}) | {
+FOOT_HIGHWAYS = (set(OSRM_SPEEDS) - {"motorway", "motorway_link"}) | {
     "footway", "pedestrian", "path", "steps", "track", "cycleway", "bridleway",
     "corridor", "platform"}
-BIKE_HIGHWAYS = (set(CAR_SPEED) - {"motorway", "motorway_link"}) | {
+BIKE_HIGHWAYS = (set(OSRM_SPEEDS) - {"motorway", "motorway_link"}) | {
     "cycleway", "path", "track"}
 BIKE_PUSH_HIGHWAYS = {"footway", "pedestrian", "platform", "corridor"}
 
@@ -260,7 +259,7 @@ def access(tags):
     is_area = tags.get("area") == "yes"
     car_v, foot_v, bike_v = _access(tags, CAR_KEYS), _access(tags, FOOT_KEYS), _access(tags, BIKE_KEYS)
 
-    car = hw in CAR_SPEED and not is_area and car_v not in NO
+    car = hw in OSRM_SPEEDS and not is_area and car_v not in NO
     if hw == "service" and tags.get("service") == "emergency_access" and car_v not in YES:
         car = False
     if tags.get("oneway") == "reversible":
@@ -303,7 +302,9 @@ def area(profile, density):
         return "rural"
     if SPEED_PROFILES.get(profile) is None:
         return "urban" if density > URBAN_DENSITY else "rural"
-    return ("rural", "suburban", "urban")[(density > SUBURBAN_DENSITY) + (density > URBAN_SPEEDS_DENSITY)]
+    if density > URBAN_SPEEDS_DENSITY:
+        return "urban"
+    return "suburban" if density > SUBURBAN_DENSITY else "rural"
 
 
 def _measured(country, division, key, idx=None):
@@ -316,16 +317,14 @@ def _measured(country, division, key, idx=None):
     return None
 
 
-def car_speed(tags, profile=DEFAULT_PROFILE, area="rural", urban=False):
+def car_speed(tags, profile=DEFAULT_PROFILE, *, area="rural"):
     """Car speed in km/h for a way in an area class ("rural", "suburban", "urban", see area()).
 
     Generic (OSRM): a tagged maxspeed gives 0.8 x maxspeed; untagged ways get the class
     default, times URBAN_FACTORS in urban areas. Measured profiles: the OpenStreetMapSpeeds
-    table for the area, as Valhalla assigns it. Both: slow service roads (Generic) and the
-    OSRM surface and tracktype caps; at least 5 km/h.
+    table for the area. Generic halves speeds for slow service roads. Both profiles apply
+    OSRM surface and tracktype caps.
     """
-    if urban:
-        area = "urban"
     hw = tags.get("highway")
     if hw not in OSRM_SPEEDS:
         return 0
@@ -361,7 +360,7 @@ def car_speed(tags, profile=DEFAULT_PROFILE, area="rural", urban=False):
             if c]
     if caps:
         speed = min(speed, *caps)
-    return round(max(speed, 5.0), 2)
+    return round(speed, 2) or speed  # keep even very low positive tagged speeds routable
 
 
 def uses_density(profile):

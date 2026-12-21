@@ -7,6 +7,7 @@ Run with ArcGIS Pro's Python (propy.bat) on a machine with Network Analyst:
 It runs the toolbox itself (not only the library), checks the outputs and
 writes <work_folder>/smoke_result.json. Exit code 0 means pass.
 """
+from collections import Counter
 import json
 import os
 import sys
@@ -50,6 +51,12 @@ def write_subset(osm_file, out_osm):
 CHECKED_MODES = ("Cycling", "Driving", "Walking")  # the modes Check OSM Network solves
 
 
+def car_speeds(roads):
+    """Compare speeds by OSM way, including ways split across density classes."""
+    with arcpy.da.SearchCursor(roads, ["osm_id", "car_kph"], "car_ok = 1") as rows:
+        return Counter((way, speed) for way, speed in rows)
+
+
 def main(osm_file, work, profile="Generic"):
     os.makedirs(work, exist_ok=True)
     gdb = os.path.join(work, "smoke.gdb")
@@ -72,6 +79,9 @@ def main(osm_file, work, profile="Generic"):
     roads = os.path.join(gdb, "OSM", "Roads")
     assert arcpy.Exists(nd), "network dataset missing"
     result["edges"] = int(arcpy.management.GetCount(roads)[0])
+    expected = car_speeds(roads)
+    assert expected, "no car edges"
+    result["car_edges"] = sum(expected.values())
     modes = sorted(arcpy.nax.GetTravelModes(nd).keys())
     result["travel_modes"] = modes
     assert modes == sorted(["Driving", "Walking", "Cycling", "Driving Distance", "Driving Avoiding Highways",
@@ -94,8 +104,9 @@ def main(osm_file, work, profile="Generic"):
     if arcpy.Exists(gdb2):
         arcpy.management.Delete(gdb2)
     arcpy.management.CreateFileGDB(work, "smoke_steps.gdb")
-    arcpy.osm2network.ImportOSMRoads(osm_file, gdb2, "OSM", None, True, True)
+    arcpy.osm2network.ImportOSMRoads(osm_file, gdb2, "OSM", None, True, True, speed_profile=profile)
     roads2 = os.path.join(gdb2, "OSM", "Roads")
+    assert car_speeds(roads2) == expected, "Import and Create disagree on car speeds"
     arcpy.osm2network.AddOSMAttributeIndexes(roads2)
     tmpl = os.path.join(work, "osm_network_template.xml")
     arcpy.osm2network.BuildOSMNetworkDataset(roads2, "OSM_ND", tmpl)
@@ -109,17 +120,20 @@ def main(osm_file, work, profile="Generic"):
     arcpy.management.CreateFileGDB(work, "smoke_update.gdb")
     older = os.path.join(work, "older_extract.osm")
     write_subset(osm_file, older)
-    arcpy.osm2network.CreateOSMNetworkDataset(older, gdb3, "OSM", "OSM_ND", None, True, True)
+    arcpy.osm2network.CreateOSMNetworkDataset(older, gdb3, "OSM", "OSM_ND", None, True, True,
+                                              speed_profile=profile)
     nd3 = os.path.join(gdb3, "OSM", "OSM_ND")
     roads3 = os.path.join(gdb3, "OSM", "Roads")
     n_old = int(arcpy.management.GetCount(roads3)[0])
     t = time.time()
-    arcpy.osm2network.UpdateOSMNetworkDataset(nd3, osm_file, True)
+    arcpy.osm2network.UpdateOSMNetworkDataset(nd3, osm_file, True, speed_profile=profile)
     result["update_s"] = round(time.time() - t, 2)
     print(arcpy.GetMessages())
     n_new = int(arcpy.management.GetCount(roads3)[0])
     result["update_edges"] = [n_old, n_new]
     assert n_new == result["edges"] and n_new > n_old, (n_old, n_new)
+    assert car_speeds(roads3) == expected, "Update and Create disagree on car speeds"
+    result["speeds_match"] = True
     assert sorted(arcpy.nax.GetTravelModes(nd3).keys()) == modes
     routes3 = os.path.join(gdb3, "CheckRoutes")
     arcpy.osm2network.CheckOSMNetwork(nd3, 20, 7, routes3)

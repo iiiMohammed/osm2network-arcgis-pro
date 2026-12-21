@@ -190,9 +190,9 @@ database connection file (`.sde`). See [Enterprise geodatabases](enterprise-geod
    | Overwrite Existing Feature Dataset | Tick to replace an earlier run in the same geodatabase |
    | Keep Only the Largest Connected Network | Leave ticked. It stops routes from failing on small isolated pieces of road. See [how it works](how-it-works.md#largest-connected-network) |
    | Time Zone | The Windows time zone of the roads, for example `Arab Standard Time` for Saudi Arabia. Times of day in analyses are read in this time zone. Default `UTC` |
-   | Car Speed Profile | The car speeds used where a road has no usable `maxspeed` tag: `Generic` (default) or `Saudi Arabia`. Tagged speed limits always take precedence |
+   | Car Speed Profile | `Generic` (default) uses 80% of the tagged speed limit or a road class default. `Saudi Arabia` uses [measured speeds by road class and area](data-model.md#speeds), even on roads with `maxspeed` |
    | Traffic Profiles | Empty (default) for free-flow times. A profile CSV (an hourly speed factor for each weekday, from data you are licensed to use) makes Driving times depend on the hour and the day of the week. See [traffic profiles](traffic-profiles.md) |
-   | Slow Untagged Roads in Urban Areas | Checked (default): in built-up areas (road density, as in Valhalla) roads without `maxspeed` get a lower default speed, for example primary roads 76%. See [urban density](data-model.md#urban-density) |
+   | Slow Untagged Roads in Urban Areas | In `Generic`, leave this checked to reduce speeds on untagged urban roads. `Saudi Arabia` always uses [road density](data-model.md#urban-density) |
 
 3. Click **Run**. When the tool finishes, the network dataset is added to the map.
 
@@ -279,8 +279,11 @@ Esri's documentation for your Enterprise version.
 
 ## Step 8. Update the network with newer data
 
-OpenStreetMap changes every day. To refresh a network without rebuilding maps, models and
-services around it:
+**Upgrading an existing network?** Update refreshes road speeds using the selected profile
+and preserves the existing network template. To adopt new turn delays and travel modes, run
+**Create OSM Network Dataset** in a new geodatabase and check routes before switching over.
+
+To refresh the roads while keeping the existing network settings, follow these steps.
 
 1. Download a newer extract of the **same area** (step 3).
 2. Stop any service that uses the network, and close attribute tables or edit sessions on the

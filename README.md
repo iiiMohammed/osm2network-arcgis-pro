@@ -249,12 +249,13 @@ How the tools work inside is in [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Limitations
 
-- Traffic, traffic signal delays and time-dependent access (`access:conditional`,
-  `opening_hours`) are not modelled.
-- Speeds come from a profile: Generic (the OSRM car profile: 0.8 × `maxspeed` where it is
-  tagged, a default per road class elsewhere) or Saudi Arabia (measured OpenStreetMapSpeeds
-  speeds by road class and rural, suburban or urban area, as Valhalla uses them). Add your country in
-  [`osm2network/rules.py`](osm2network/rules.py).
+- Signal delays are estimates. [Traffic profiles](docs/traffic-profiles.md) use a CSV you
+  supply. The toolbox does not include live traffic or evaluate time-dependent access
+  (`access:conditional`, `opening_hours`).
+- [Car speeds](docs/data-model.md#speeds) estimate travel time. Generic uses 80% of a tagged
+  speed limit or an OSRM road class default. Saudi Arabia uses OpenStreetMapSpeeds measurements
+  by road class and area, even when a speed limit is tagged. Both retain the original limit
+  in `maxspeed_kph` when available.
 - No elevation: connectivity is by shared OSM nodes, so bridges and tunnels connect only where
   OSM says they do.
 - The built-in readers are pure Python. Large countries take minutes and a lot of memory; clip

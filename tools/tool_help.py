@@ -31,19 +31,15 @@ _KEEP = ("Keep only the largest connected network for each travel mode. When che
          "fail. Uncheck it to keep every road open as tagged in OpenStreetMap.",
          "Boolean. True (default) closes, per travel mode, the roads outside its largest strongly "
          "connected network. False keeps every road as tagged.")
-_PROFILE = ("The car speed profile. Generic is the OSRM car profile: 0.8 x the tagged maxspeed, or a "
-            "default speed per road class where there is none. Saudi Arabia uses speeds measured from "
-            "public GPS traces in Saudi Arabia (OpenStreetMapSpeeds) per road class and rural, "
-            "suburban or urban area, as Valhalla does; there the maxspeed tag is not used.",
-            "String. One of the profile names in the dialog list, for example \"Generic\" (default) or "
-            "\"Saudi Arabia\".")
-_URBAN = ("Slow down roads without a maxspeed tag in built-up areas, as Valhalla does. The road density "
-          "(km of road per square km within 2 km) decides which areas are urban; there the class "
-          "default speed is lowered, for example primary roads to 76%. Tagged speed limits are never "
-          "changed. Applies to the Generic profile; Saudi Arabia always uses its rural, suburban and urban "
-          "speeds. Checked by default. Uncheck it to use the same default speed everywhere.",
-          "Boolean. True (default) lowers the default speed of untagged roads in urban areas "
-          "(Valhalla's road density method). False uses the class default everywhere.")
+_PROFILE = ("Generic uses 80% of the tagged speed limit or a default speed per road class from OSRM. "
+            "Saudi Arabia estimates speed from OpenStreetMapSpeeds measurements by road class and "
+            "area, even where a speed limit is tagged. Both profiles keep the limit in maxspeed_kph.",
+            'String. Choose "Generic" (default) or "Saudi Arabia".')
+_URBAN = ("In Generic, lower the default speed of roads without a maxspeed tag in urban areas. "
+          "For example, urban primary roads use 76% of the class default. Uncheck to use the "
+          "class default everywhere. Saudi Arabia always uses rural, suburban and urban speeds.",
+          "Boolean. True (default) reduces speeds on untagged urban roads in Generic. "
+          "False disables this adjustment. Saudi Arabia ignores this setting.")
 _TRAFFIC = ("Typical time-of-day traffic for the Driving travel mode, from a CSV that you supply. Leave it "
             "empty (the default) for free-flow times. The CSV has the columns day (Sunday..Saturday), hour "
             "(0..23, local time) and speed_factor (0 to 1, observed speed / free-flow speed), or congestion_pct "

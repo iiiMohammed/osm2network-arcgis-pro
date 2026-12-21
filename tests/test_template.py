@@ -189,16 +189,15 @@ def test_turn_delays_on_drive_time(built):
     assert tc.findtext("NetworkEvaluatorCLSID") == T.TURN_CATEGORY
     cats = list(tc.iter("NetworkGlobalTurnDelayCategory"))
     assert len(cats) == 20
-    left = [c for c in cats if c.findtext("AngleCategory") == "esriNTACLeft"
-            and c.findtext("FromRoadCategory") == "esriNRCLocal" and c.findtext("ToRoadCategory") == "esriNRCSecondary"]
-    assert left[0].findtext("Seconds") == "7"
-    seconds = {(c.findtext("AngleCategory"), c.findtext("FromRoadCategory"), c.findtext("ToRoadCategory")):
-               float(c.findtext("Seconds")) for c in cats}
-    for (angle, frm, to), sec in seconds.items():
-        if angle == "esriNTACLeft":
-            assert sec > seconds[("esriNTACRight", frm, to)]
-        if angle == "esriNTACReverse":
-            assert sec == 20
+    expected = {"esriNTACRight": 2, "esriNTACLeft": 7, "esriNTACReverse": 20, "esriNTACStraight": 0}
+    assert {c.findtext("AngleCategory") for c in cats} == set(expected)
+    for angle in expected:
+        pairs = {(cat.findtext("FromRoadCategory"), cat.findtext("ToRoadCategory"))
+                 for cat in cats if cat.findtext("AngleCategory") == angle}
+        classes = ("esriNRCLocal", "esriNRCSecondary")
+        assert pairs == {(a, b) for a in classes for b in classes}
+    for cat in cats:
+        assert float(cat.findtext("Seconds")) == expected[cat.findtext("AngleCategory")]
     # walking, cycling and distance keep free turns
     for name in ("WalkTime", "BikeTime"):
         assert by_attr[name].findtext("NetworkEvaluatorCLSID") == T.CONST
