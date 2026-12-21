@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="OSM2Network fixture">
+  <!-- Map data (c) OpenStreetMap contributors, https://www.openstreetmap.org/copyright | ODbL 1.0 | Filtered BBBike Amsterdam, 2026-12-19T00:00:00Z -->
+  <node id="46117101" lat="52.3081595" lon="4.9399734" />
+  <node id="46117371" lat="52.308222" lon="4.9403343" />
+  <node id="46118150" lat="52.308389" lon="4.9401872" />
+  <node id="46121060" lat="52.3090793" lon="4.9427474" />
+  <node id="46121157" lat="52.3091342" lon="4.9429123" />
+  <node id="46121684" lat="52.3092573" lon="4.9425955" />
+  <node id="46121993" lat="52.3093096" lon="4.942752" />
+  <node id="583013922" lat="52.3092096" lon="4.9428458" />
+  <node id="603973398" lat="52.3083253" lon="4.940245" />
+  <node id="603973399" lat="52.3083277" lon="4.9400552" />
+  <node id="1379239843" lat="52.3082449" lon="4.9398903" />
+  <node id="1379239953" lat="52.3084612" lon="4.9403819" />
+  <node id="1379239979" lat="52.3082887" lon="4.9405379" />
+  <node id="2118640189" lat="52.3089977" lon="4.941861" />
+  <node id="2118648567" lat="52.3087108" lon="4.9417292" />
+  <node id="5440374693" lat="52.3084852" lon="4.9404466" />
+  <node id="5440426724" lat="52.3089944" lon="4.9425293" />
+  <node id="7047296924" lat="52.3091975" lon="4.9424263" />
+  <node id="7047296926" lat="52.3090187" lon="4.9425915" />
+  <node id="12836696175" lat="52.3088921" lon="4.9415697" />
+  <way id="7051302">
+    <nd ref="46117371" />
+    <nd ref="1379239979" />
+    <nd ref="2118648567" />
+    <tag k="bicycle" v="no" />
+    <tag k="highway" v="tertiary" />
+    <tag k="maxspeed" v="50" />
+    <tag k="oneway" v="yes" />
+  </way>
+  <way id="7051304">
+    <nd ref="46121684" />
+    <nd ref="7047296924" />
+    <nd ref="2118640189" />
+    <tag k="bicycle" v="no" />
+    <tag k="highway" v="tertiary" />
+    <tag k="maxspeed" v="50" />
+    <tag k="oneway" v="yes" />
+  </way>
+  <way id="7051507">
+    <nd ref="46121993" />
+    <nd ref="46121684" />
+    <tag k="bicycle" v="no" />
+    <tag k="highway" v="tertiary" />
+    <tag k="maxspeed" v="50" />
+    <tag k="oneway" v="yes" />
+  </way>
+  <way id="7051509">
+    <nd ref="46121157" />
+    <nd ref="583013922" />
+    <tag k="bicycle" v="no" />
+    <tag k="highway" v="tertiary" />
+    <tag k="maxspeed" v="50" />
+    <tag k="oneway" v="yes" />
+  </way>
+  <way id="7051512">
+    <nd ref="46121060" />
+    <nd ref="46121157" />
+    <tag k="bicycle" v="no" />
+    <tag k="highway" v="tertiary" />
+    <tag k="maxspeed" v="50" />
+    <tag k="oneway" v="yes" />
+  </way>
+  <way id="8895167">
+    <nd ref="46117371" />
+    <nd ref="603973398" />
+    <tag k="bicycle" v="use_sidepath" />
+    <tag k="highway" v="secondary" />
+    <tag k="maxspeed" v="50" />
+    <tag k="oneway" v="yes" />
+  </way>
+  <way id="25028728">
+    <nd ref="46117101" />
+    <nd ref="46117371" />
+    <tag k="bicycle" v="no" />
+    <tag k="highway" v="tertiary" />
+    <tag k="maxspeed" v="50" />
+    <tag k="oneway" v="yes" />
+  </way>
+  <way id="45785050">
+    <nd ref="583013922" />
+    <nd ref="46121993" />
+    <tag k="bicycle" v="no" />
+    <tag k="highway" v="tertiary" />
+    <tag k="maxspeed" v="50" />
+    <tag k="oneway" v="yes" />
+  </way>
+  <way id="123774686">
+    <nd ref="1379239843" />
+    <nd ref="46117101" />
+    <tag k="bicycle" v="no" />
+    <tag k="highway" v="secondary" />
+    <tag k="maxspeed" v="50" />
+    <tag k="oneway" v="yes" />
+  </way>
+  <way id="201847114">
+    <nd ref="2118640189" />
+    <nd ref="12836696175" />
+    <nd ref="5440374693" />
+    <nd ref="1379239953" />
+    <nd ref="46118150" />
+    <tag k="bicycle" v="no" />
+    <tag k="highway" v="tertiary" />
+    <tag k="maxspeed" v="50" />
+    <tag k="oneway" v="yes" />
+  </way>
+  <way id="201847149">
+    <nd ref="2118648567" />
+    <nd ref="5440426724" />
+    <nd ref="7047296926" />
+    <nd ref="46121060" />
+    <tag k="bicycle" v="no" />
+    <tag k="highway" v="tertiary" />
+    <tag k="maxspeed" v="50" />
+    <tag k="oneway" v="yes" />
+  </way>
+  <way id="546831253">
+    <nd ref="46118150" />
+    <nd ref="603973399" />
+    <tag k="bicycle" v="no" />
+    <tag k="highway" v="tertiary" />
+    <tag k="maxspeed" v="50" />
+    <tag k="oneway" v="yes" />
+  </way>
+  <way id="799778705">
+    <nd ref="603973399" />
+    <nd ref="1379239843" />
+    <tag k="bicycle" v="no" />
+    <tag k="highway" v="tertiary" />
+    <tag k="maxspeed" v="50" />
+    <tag k="oneway" v="yes" />
+  </way>
+  <way id="799778706">
+    <nd ref="603973398" />
+    <nd ref="46118150" />
+    <tag k="bicycle" v="use_sidepath" />
+    <tag k="highway" v="secondary" />
+    <tag k="maxspeed" v="50" />
+    <tag k="oneway" v="yes" />
+  </way>
+  <relation id="11067270">
+    <member type="way" ref="25028728" role="from" />
+    <member type="way" ref="8895167" role="via" />
+    <member type="way" ref="799778706" role="via" />
+    <member type="way" ref="546831253" role="to" />
+    <tag k="restriction" v="no_u_turn" />
+    <tag k="type" v="restriction" />
+  </relation>
+</osm>

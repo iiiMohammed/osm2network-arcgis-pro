@@ -91,7 +91,10 @@ def test_edges_end_at_barriers(built):
 
 def test_restrictions_read(built):
     restrictions = built[2]
-    assert sorted(r[0] for r in restrictions) == [300, 301, 304]  # 302 has a via way, 303 an unknown way
+    assert sorted(r[0] for r in restrictions) == [300, 301, 302, 304]  # 303 has an unknown way
+    assert next(r[3] for r in restrictions if r[0] == 302) == (201,)
+    # 302 starts and ends on the same end of 201: no traversal of the via way.
+    assert all(t.values[0] != 302 for t in built[3])
 
 
 def _mid(a, b):

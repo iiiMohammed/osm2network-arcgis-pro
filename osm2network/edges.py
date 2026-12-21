@@ -5,6 +5,7 @@ wherever it meets another street. This module reads the ways, splits them at
 every shared node, and computes per-mode travel times, without any ArcGIS
 dependency (numpy only), so it can be tested anywhere.
 """
+import itertools
 import math
 import os
 
@@ -13,7 +14,7 @@ import numpy as np
 from . import density, osmxml, pbf, rules
 
 __all__ = ["Edge", "Barrier", "Turn", "read_osm", "read_extras", "build_edges", "build_turns",
-           "keep_largest_components", "FIELDS", "BARRIER_FIELDS", "TURN_FIELDS"]
+           "keep_largest_components", "FIELDS", "BARRIER_FIELDS", "TURN_FIELDS", "MAX_TURN_EDGES"]
 
 # (name, arcpy field type, length, alias)
 FIELDS = [
@@ -466,11 +467,12 @@ def infer_signals(ways, nodes, barriers, profile=rules.DEFAULT_PROFILE):
 
 
 class Turn(object):
-    """A two-edge turn: coords run from a vertex on the first edge, through the junction, to the second."""
-    __slots__ = ("coords", "values")
+    """One restricted movement, including all vertices of its interior edges."""
+    __slots__ = ("coords", "values", "edge_count")
 
-    def __init__(self, coords, values):
+    def __init__(self, coords, values, edge_count=2):
         self.coords, self.values = coords, values
+        self.edge_count = edge_count
 
 
 def read_extras(path, ways, log=print, profile=rules.DEFAULT_PROFILE, nodes=None):
@@ -479,9 +481,9 @@ def read_extras(path, ways, log=print, profile=rules.DEFAULT_PROFILE, nodes=None
     Returns (barriers, restrictions): a list of Barrier (barriers, signals,
     stop and give-way signs, crossings, and with the profile's infer_signals
     the inferred signals where major roads cross; ``nodes`` = (ids, lons, lats)
-    is needed for those) and a list of (relation_id, tags, from_way, via_node,
-    to_way) for restrictions with a via node whose ways are routable.
-    Restrictions with a via way are counted and left out.
+    is needed for those) and a list of (relation_id, tags, from_way, via,
+    to_way) for restrictions on routable ways. The via member is a node ID
+    or a tuple of way IDs. Resolve the latter after splitting roads into edges.
     """
     rd = _reader(path)
     on_ways = {r for _, _, refs in ways for r in refs}
@@ -507,19 +509,24 @@ def read_extras(path, ways, log=print, profile=rules.DEFAULT_PROFILE, nodes=None
         frm = [m[1] for m in members if m[0] == "way" and m[2] == "from"]
         to = [m[1] for m in members if m[0] == "way" and m[2] == "to"]
         via = [m for m in members if m[2] == "via"]
-        if len(via) == 1 and via[0][0] == "way":
-            via_way += 1
-            continue
-        if not (len(frm) == 1 and len(to) == 1 and len(via) == 1 and via[0][0] == "node"):
+        if len(frm) != 1 or len(to) != 1 or frm[0] not in way_ids or to[0] not in way_ids:
             other += 1
             continue
-        if frm[0] in way_ids and to[0] in way_ids:
-            restrictions.append((rid, tags, frm[0], via[0][1], to[0]))
-    log("turn restrictions: %d via a node; %d via a way and %d incomplete left out"
-        % (len(restrictions), via_way, other))
+        if len(via) == 1 and via[0][0] == "node":
+            member = via[0][1]
+        elif via and all(m[0] == "way" and m[1] in way_ids for m in via):
+            member = tuple(m[1] for m in via)
+            via_way += 1
+        else:
+            other += 1
+            continue
+        restrictions.append((rid, tags, frm[0], member, to[0]))
+    log("turn restrictions: %d via a node; %d via a way; %d incomplete or unsupported left out"
+        % (len(restrictions) - via_way, via_way, other))
     return barriers, restrictions
 
 
+MAX_TURN_EDGES = 50  # ArcGIS Pro Create Turn Feature Class limit
 TURN_POINT_M = 1.0  # distance of a turn's first and last vertex from its junction
 
 
@@ -530,22 +537,82 @@ def turn_point(a, b):
     return (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
 
 
-def build_turns(edges, restrictions, log=print):
-    """Turn restriction relations -> two-edge Turn objects on the built edges.
+def _via_chain(frm, via, to, by_way, at):
+    """Return a unique chain of edges and connecting nodes, or None.
 
-    A "no_*" restriction gives one restricted turn (a U-turn when from and to
-    are the same way). An "only_*" restriction gives a restricted turn from the
-    "from" edge to every other edge at the via node, including the U-turn back
-    onto the "from" edge. A restriction is skipped when its from or to way has
-    no single edge at the via node (the way passes through the via node instead
-    of ending there); those are counted separately in the log. Two relations
-    that restrict the same movement give one turn (a network dataset accepts
-    only one turn feature per movement).
+    Order the via ways by connectivity from the approach, even if listed
+    out of order. Each must be one contiguous run of edges, which can be
+    split at crossings or barriers and traversed in either direction.
     """
+    if not via or len(set(via)) != len(via) or frm in via or to in via:
+        return None
+    links = {}
+    for way in via:
+        if not by_way.get(way):
+            return None
+        for edge in by_way[way]:
+            for n in edge.ends:
+                links.setdefault(n, []).append(edge)
+    ends = [n for n in links if len(links[n]) == 1]
+    if len(ends) != 2 or any(len(es) > 2 for es in links.values()):
+        return None
+
+    def incident(way):
+        return [(node, e) for node in ends for e in at[node] if int(e.values[0]) == way]
+
+    starts, stops = incident(frm), incident(to)
+    if len(starts) != 1 or len(stops) != 1:
+        return None
+    node, first = starts[0]
+    end, last = stops[0]
+    if node == end or first.ends[0] == first.ends[1] or last.ends[0] == last.ends[1]:
+        return None
+    path, junctions = [first], [node]
+    while node != end:
+        edge = next(e for e in links[node] if e is not path[-1])
+        node = edge.ends[1] if edge.ends[0] == node else edge.ends[0]
+        path.append(edge)
+        junctions.append(node)
+    if len(junctions) != len(links):  # a disconnected cycle in addition to the chain
+        return None
+    runs = itertools.groupby(path[1:], key=lambda e: int(e.values[0]))
+    if sum(1 for _ in runs) != len(via):  # disjoint pieces of a way joined by another via member
+        return None
+    return path + [last], junctions
+
+
+def _via_movements(path, junctions, kind, at):
+    """Prohibit a full 'no' movement or each deviation from an 'only' path."""
+    if kind == "no":
+        yield path, junctions
+        return
+    for i, node in enumerate(junctions, 1):
+        for e in at[node]:
+            if e is path[i] or e.ends[0] == e.ends[1]:
+                continue
+            # A U-turn on the incoming road is representable. Reversing
+            # on an interior edge would make it both exterior and interior.
+            if i > 1 and e is path[i - 1]:
+                continue
+            yield path[:i] + [e], junctions[:i]
+
+
+def build_turns(edges, restrictions, log=print):
+    """Turn restriction relations -> Turn objects on the built edges.
+
+    Resolve via-node turns first, preserving their behaviour if a via-way
+    turn conflicts. A turn must be a connected chain of at most 50 edges.
+    Interior edges may be shared, but cannot start or end another turn.
+    https://pro.arcgis.com/en/pro-app/latest/help/analysis/networks/turns-in-the-network-dataset.htm
+    """
+    way_rels = [r for r in restrictions if isinstance(r[3], tuple)]
+    by_way = {w: [] for r in way_rels for w in r[3]}
     at = {}  # node -> [edge]
     for e in edges:
         if e.ends is None:
             continue
+        if by_way and int(e.values[0]) in by_way:
+            by_way[int(e.values[0])].append(e)
         for n in set(e.ends):
             at.setdefault(n, []).append(e)
 
@@ -564,9 +631,30 @@ def build_turns(edges, restrictions, log=print):
     def via_xy(e, via):
         return e.coords[-1] if e.ends[1] == via else e.coords[0]
 
+    def add(path, junctions, rid, tags, car, bike):
+        key = (tuple(path), tuple(junctions))
+        if key in seen:  # same movement, merge modes
+            old = seen[key]
+            old.values = old.values[:2] + (max(old.values[2], int(car)), max(old.values[3], int(bike)))
+            return
+        name = next((tags[k] for k in rules.CAR_RESTRICTION_KEYS + rules.BIKE_RESTRICTION_KEYS
+                     if tags.get(k, "").startswith(("no_", "only_"))), "")
+        coords = [near(path[0], junctions[0]), via_xy(path[0], junctions[0])]
+        for edge, node in zip(path[1:-1], junctions[:-1]):
+            # Update By Geometry needs a vertex inside every edge. A straight
+            # two-point connector otherwise contributes only its junctions.
+            if len(edge.coords) == 2:
+                coords.append(near(edge, node))
+            coords.extend(edge.coords[1:] if edge.ends[0] == node else edge.coords[-2::-1])
+        coords.append(near(path[-1], junctions[-1]))
+        seen[key] = Turn(coords, (float(rid), name[:32], int(car), int(bike)), len(path))
+        turns.append(seen[key])
+
     turns, unknown, through, missing = [], 0, 0, 0
-    seen = {}  # (from edge, via, to edge) -> Turn: one turn feature per movement
+    seen = {}
     for rid, tags, frm, via, to in restrictions:
+        if isinstance(via, tuple):
+            continue
         r = rules.restriction(tags)
         if r is None:
             unknown += 1
@@ -582,21 +670,48 @@ def build_turns(edges, restrictions, log=print):
             through += 1
             continue
         f, t = f[0], t[0]
-        if kind == "no":
-            targets = [t]
-        else:
-            targets = [e for e in here if e is not t]  # includes the U-turn back onto f
-        name = next((tags[k] for k in rules.CAR_RESTRICTION_KEYS + rules.BIKE_RESTRICTION_KEYS
-                     if tags.get(k, "").startswith(("no_", "only_"))), "")
+        targets = [t] if kind == "no" else [e for e in here if e is not t]
         for e in targets:
-            key = (id(f), via, id(e))
-            if key in seen:  # two relations restrict the same movement: merge the modes
-                old = seen[key]
-                old.values = old.values[:2] + (max(old.values[2], int(car)), max(old.values[3], int(bike)))
+            add([f, e], [via], rid, tags, car, bike)
+
+    if way_rels:
+        pairs = {(path[0], path[-1]) for path, _ in seen}
+        exterior = {e for pair in pairs for e in pair}
+        interior = set()
+        initial = len(turns)
+        converted = too_long = conflicts = only = 0
+        for rid, tags, frm, via, to in way_rels:
+            r = rules.restriction(tags)
+            chain = _via_chain(frm, via, to, by_way, at)
+            if not r or not chain:
                 continue
-            coords = [near(f, via), via_xy(f, via), near(e, via)]
-            seen[key] = Turn(coords, (float(rid), name[:32], int(car), int(bike)))
-            turns.append(seen[key])
+            path, junctions = chain
+            if len(path) > MAX_TURN_EDGES:
+                too_long += 1
+                continue
+            kind, car, bike = r
+            moves = list(_via_movements(path, junctions, kind, at))
+            # Validate the whole relation before adding any prefix bans.
+            new_pairs = {(p[0], p[-1]) for p, _ in moves}
+            outer = {e for pair in new_pairs for e in pair}
+            inner = {e for p, _ in moves for e in p[1:-1]}
+            if (len(new_pairs) != len(moves) or outer & inner or outer & interior or inner & exterior
+                    or any((p[0], p[-1]) in pairs and (tuple(p), tuple(ns)) not in seen for p, ns in moves)):
+                conflicts += 1
+                continue
+            for p, ns in moves:
+                add(p, ns, rid, tags, car, bike)
+            pairs.update(new_pairs)
+            exterior.update(outer)
+            interior.update(inner)
+            converted += 1
+            only += kind == "only"
+        skipped = len(way_rels) - converted
+        log("via-way restrictions: %d converted, %d skipped (%d over edge limit, %d conflicting, "
+            "%d invalid or unsupported); %d turn features"
+            % (converted, skipped, too_long, conflicts, skipped - too_long - conflicts, len(turns) - initial))
+        if only:
+            log("Via-way only restrictions: reversals onto interior edges cannot be represented and are omitted.")
     log("turns: %d restricted turns from %d restrictions; skipped %d whose from/to way passes through "
         "the via node, %d not found at the via node, %d with an unsupported value"
         % (len(turns), len(restrictions), through, missing, unknown))
