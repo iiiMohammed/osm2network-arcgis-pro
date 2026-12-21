@@ -359,8 +359,9 @@ the URL you give it.
 **Which ArcGIS Pro versions are supported?** 3.x. The network is created from a template that
 your own ArcGIS Pro exports at run time, so it follows the schema of the version you run.
 
-**Are turn restrictions or traffic included?** Not yet. See the limitations in the
-[README](../README.md#limitations).
+**Are turn restrictions or traffic included?** The toolbox imports turn restrictions with a
+single via node. It applies delays at traffic controls and can use a
+[traffic profile CSV](traffic-profiles.md) that you supply.
 
 **Can I change the speeds?** Yes. Default speeds per road class are in
 [`osm2network/rules.py`](../osm2network/rules.py). Change them and run **Create** or **Update**

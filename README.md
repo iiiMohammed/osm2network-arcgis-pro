@@ -24,12 +24,12 @@ routing service.
 - **Create and update.** *Create OSM Network Dataset* builds a network in one run;
   *Update OSM Network Dataset* reloads it from a newer extract and keeps its name and travel modes,
   so maps and services that use it keep working.
-- **Routable out of the box.** Car, foot and bicycle access, one-way streets, speeds from OSM
-  tags, and travel modes with sensible defaults.
+- **Routing rules.** The network uses access tags, one-way streets, turn restrictions and
+  [speed profiles](docs/data-model.md#speeds) to estimate travel times.
 - **Built for the Pro version you run.** The network is created from a template that your own
   ArcGIS Pro exports, so it follows that version's schema.
-- **Checked.** *Check OSM Network* solves random routes for every travel mode and reports how many
-  succeed.
+- **Checked.** *Check OSM Network* solves random driving, walking and cycling routes and
+  reports how many succeed.
 
 ![Driving route across Al Khobar on the generated network](docs/images/map-route-driving.png)
 
@@ -293,8 +293,10 @@ Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the
 
 ## Credits and data licence
 
-OSM2Network is an independent implementation for ArcGIS Pro. Default speeds are adapted from the
-[OSRM](https://github.com/Project-OSRM/osrm-backend) profiles.
+OSM2Network is an independent implementation for ArcGIS Pro. Generic uses defaults from
+[OSRM](https://github.com/Project-OSRM/osrm-backend). Saudi Arabia uses
+[OpenStreetMapSpeeds](https://github.com/OpenStreetMapSpeeds/schema) measurements and
+[Valhalla](https://github.com/valhalla/valhalla) road density classes. See [NOTICE](NOTICE).
 
 Map data in the screenshots and in the test extract is © OpenStreetMap contributors, available
 under the [Open Database License](https://www.openstreetmap.org/copyright). Networks you build
