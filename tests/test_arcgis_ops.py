@@ -1,5 +1,6 @@
 """Turn schema validation without a Network Analyst license."""
 import importlib.util
+import os
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -51,3 +52,41 @@ def test_traffic_join_keeps_ferry_times_fixed(ops, monkeypatch):
     cursor = api.da.InsertCursor.return_value.__enter__.return_value
     assert [row.args[0][:5] for row in cursor.insertRow.call_args_list] == [
         [9, 12, 0, 1, 15], [9, 12, 1, 0, 15]]
+
+
+def test_unknown_update_method_does_not_fall_back_to_rebuild(ops):
+    with pytest.raises(RuntimeError, match="Unknown network update method"):
+        ops.update_network("network", "new.osm", method="typo")
+    assert not ops.arcpy.mock_calls
+
+
+@pytest.mark.parametrize("busy", ["roads", "barriers", "turns", "traffic"])
+@pytest.mark.parametrize("enterprise", [True, False])
+def test_rebuild_checks_sources_before_schema_changes(ops, monkeypatch, busy, enterprise):
+    api = ops.arcpy
+    api.CheckExtension.return_value = "Available"
+    gdb = "city.sde" if enterprise else "city.gdb"
+    nd = os.path.join(gdb, "OSM", "OSM_ND")
+    sources = ["roads", "barriers", "turns"]
+    traffic = os.path.join(gdb, ops.T.TRAFFIC_JOIN_TABLE)
+    target = traffic if busy == "traffic" else busy
+    api.TestSchemaLock.side_effect = lambda path: path != target
+    monkeypatch.setattr(ops, "_line_source", lambda _: sources[0])
+    monkeypatch.setattr(ops, "extra_names", lambda _: sources[1:])
+    monkeypatch.setattr(ops, "_is_enterprise", lambda _: enterprise)
+    monkeypatch.setattr(ops, "_read_all", lambda *_: ([],) * 6)
+    monkeypatch.setattr(ops, "_make_edges", lambda *_: [])
+    monkeypatch.setattr(ops.E, "build_turns", lambda *args, **kwargs: [])
+    monkeypatch.setattr(ops, "_check_turn_capacity", lambda *_: None)
+    with pytest.raises(RuntimeError, match="exclusive schema lock") as exc:
+        ops.update_network(nd, "new.osm")
+    assert target in str(exc.value)
+    api.management.UnregisterAsVersioned.assert_not_called()
+    api.management.Delete.assert_not_called()
+    api.management.TruncateTable.assert_not_called()
+
+
+def test_rebuild_skips_traffic_table_without_profiles(ops):
+    ops.arcpy.Exists.return_value = False
+    ops._check_rebuild_locks(["roads"], "city.gdb")
+    ops.arcpy.TestSchemaLock.assert_called_once_with("roads")

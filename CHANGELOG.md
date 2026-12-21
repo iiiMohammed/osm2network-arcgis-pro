@@ -22,6 +22,8 @@ more edge slots than the existing source provides.
   and Russia when calculating road speed limits and travel times.
 
 ### Changed
+- Check source schema locks before Rebuild unregisters or deletes a network.
+  Reject unknown update methods before making changes.
 - Documented Driving Side for Create and Build and verified turn delays in the generated
   network template with and without traffic profiles.
 - Clarified which traffic controls add delays and how to use [historical traffic](docs/traffic-profiles.md)
