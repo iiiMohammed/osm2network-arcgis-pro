@@ -123,7 +123,10 @@ UNPAVED_TRACKTYPES = {"grade2", "grade3", "grade4", "grade5"}
 # maxspeed zone codes ("SA:urban", "DE:rural") -> km/h when the country is not listed
 # (urban, rural, trunk, motorway: OSRM car.lua maxspeed_table_default)
 ZONE_SPEEDS = {"urban": 50, "rural": 90, "trunk": 110, "motorway": 130, "living_street": 20, "walk": 6}
-# country zone codes from the OSM wiki "Default speed limits" table (cars); km/h.
+# Car zone limits in km/h, from https://wiki.openstreetmap.org/wiki/Default_speed_limits
+# https://wiki.openstreetmap.org/wiki/Key:maxspeed#Implicit_maxspeed_values
+# https://wiki.openstreetmap.org/wiki/Key:maxspeed:type#Germany
+# DE:living_street uses the same walking-speed estimate as maxspeed=walk.
 # GB uses miles per hour: restricted road 30 mph, single carriageway (national speed limit)
 # 60 mph, dual carriageway and motorway 70 mph. DE motorway: the 130 km/h advisory speed.
 MPH = 1.609344
@@ -131,8 +134,10 @@ COUNTRY_ZONE_SPEEDS = {
     "SA": {"urban": 50, "rural": 120, "motorway": 120},
     "GB": {"nsl_restricted": 30 * MPH, "urban": 30 * MPH, "nsl_single": 60 * MPH, "rural": 60 * MPH,
            "nsl_dual": 70 * MPH, "motorway": 70 * MPH},
-    "DE": {"urban": 50, "rural": 100, "motorway": 130},
-    "FR": {"urban": 50, "rural": 80, "motorway": 130},
+    "DE": {"urban": 50, "rural": 100, "motorway": 130, "living_street": ZONE_SPEEDS["walk"],
+           "zone20": 20, "zone30": 30, "bicycle_road": 30},
+    "FR": {"urban": 50, "rural": 80, "motorway": 130, "zone30": 30},
+    "RU": {"urban": 60, "rural": 90, "motorway": 110, "living_street": 20},
 }
 
 WALK_SPEED = 5.0     # km/h
@@ -198,7 +203,7 @@ def parse_maxspeed(value):
             v = float(m.group(1))
             unit = m.group(2)
             if unit == "mph":
-                v *= 1.609344
+                v *= MPH
             elif unit == "knots":
                 v *= 1.852
             if v > 0:

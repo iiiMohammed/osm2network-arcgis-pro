@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Read more [OSM speed codes](docs/data-model.md#country-speed-codes) for Germany, France
+  and Russia when calculating road speed limits and travel times.
+
 ### Changed
 - The release badge in the README now shows the latest GitHub release automatically.
 

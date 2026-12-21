@@ -1,3 +1,5 @@
+import pytest
+
 from osm2network import rules
 
 
@@ -140,3 +142,51 @@ def test_country_zone_codes():
     # maxspeed=national with the zone in maxspeed:type (common in the United Kingdom)
     assert round(R.maxspeed({"maxspeed": "national", "maxspeed:type": "GB:nsl_single"}), 1) == 96.6
     assert R.maxspeed({"source:maxspeed": "DE:urban"}) == 50
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    ("DE:zone20", 20),
+    ("DE:zone30", 30),
+    ("DE:bicycle_road", 30),
+    ("DE:living_street", 6),
+    ("FR:zone30", 30),
+    ("RU:urban", 60),
+    ("RU:rural", 90),
+    ("RU:motorway", 110),
+    ("RU:living_street", 20),
+    ("  gB:NSL_SINGLE  ", 96.56064),
+    ("GB:motorway", 112.65408),
+    ("GB:nsl_dual; GB:nsl_single", 96.56064),
+    ("GB:nsl_dual;60 mph", 96.56064),
+    ("DE:rural;80", 80),
+    ("RU:urban; FR:zone30", 30),
+    ("ZZ:rural", 90),
+])
+def test_country_maxspeed_codes(value, expected):
+    assert rules.parse_maxspeed(value) == pytest.approx(expected)
+
+
+def test_country_speed_precedence():
+    assert rules.parse_maxspeed("DE:living_street") == rules.parse_maxspeed("walk")
+    assert rules.parse_maxspeed("ZZ:zone30") is None
+    assert rules.parse_maxspeed("GB:unknown") is None
+    assert rules.maxspeed({"maxspeed:type": "DE:zone20"}) == 20
+    assert rules.maxspeed({"source:maxspeed": "RU:motorway"}) == 110
+    assert rules.maxspeed({"maxspeed": "130", "maxspeed:type": "RU:motorway"}) == 130
+    assert rules.maxspeed({"maxspeed:forward": "25", "maxspeed:type": "FR:zone30"}) == 25
+
+
+@pytest.mark.parametrize(("highway", "code", "expected"), [
+    ("trunk", "GB:nsl_single", 77.25),
+    ("trunk", "DE:rural", 80),
+    ("primary", "RU:urban", 48),
+    ("residential", "DE:living_street", 4.8),
+])
+def test_country_maxspeed_changes_car_speed(highway, code, expected):
+    assert rules.car_speed({"highway": highway, "maxspeed": code}, "Generic") == pytest.approx(expected)
+
+
+def test_zone_limit_and_access_are_separate():
+    tags = {"highway": "residential", "maxspeed:type": "DE:bicycle_road", "motor_vehicle": "no"}
+    assert rules.maxspeed(tags) == 30
+    assert not rules.modes(tags)[0]

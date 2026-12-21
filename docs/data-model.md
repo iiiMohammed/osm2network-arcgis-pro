@@ -28,7 +28,7 @@ Names in *italics* below are tool defaults; you can change the feature dataset a
 | `ref` | Text | OSM `ref` (road number) |
 | `oneway` | Text | Allowed car direction relative to the line: `FT` (with the line), `TF` (against), `B` (both) |
 | `bike_oneway` | Text | Same for bicycles; honours `oneway:bicycle=no` and contra-flow `cycleway=opposite*` |
-| `maxspeed_kph` | Double | Parsed OSM `maxspeed` in km/h (`mph`/`knots` converted, lowest of a `;` list, zone codes such as `SA:urban` or `GB:nsl_single`, else lower of `maxspeed:forward/backward`, else a zone code in `maxspeed:type` or `source:maxspeed`), empty if not tagged. Country zone speeds (SA, GB, DE, FR) come from the [OSM wiki: Default speed limits](https://wiki.openstreetmap.org/wiki/Default_speed_limits) |
+| `maxspeed_kph` | Double | Parsed OSM `maxspeed` in km/h (`mph`/`knots` converted, lowest of a `;` list, zone codes such as `SA:urban` or `GB:nsl_single`, else lower of `maxspeed:forward/backward`, else a zone code in `maxspeed:type` or `source:maxspeed`), empty if not tagged. See [country speed codes](#country-speed-codes) |
 | `car_kph` | Double | Car speed used (see [Speeds](#speeds)) |
 | `car_ok`, `foot_ok`, `bike_ok` | Short | 1 if the mode may use the edge. With **Keep Only the Largest Connected Network**, 0 also for edges outside that mode's largest connected network |
 | `car_prv`, `foot_prv`, `bike_prv` | Short | 1 if the edge is private for that mode (`private`, `destination`, `delivery`, `customers`, `permit`, `residents`): usable, but avoided |
@@ -129,6 +129,20 @@ Links, roundabouts and service roads have their own rows in `rules.MEASURED_SPEE
 Both profiles then apply the OSRM surface and tracktype caps. Add a
 country by adding its OpenStreetMapSpeeds entry to `MEASURED_SPEEDS` and a name to
 `SPEED_PROFILES`.
+
+### Country speed codes
+
+The toolbox recognises selected [OSM speed codes](https://wiki.openstreetmap.org/wiki/Key:maxspeed#Implicit_maxspeed_values)
+for SA, GB, DE, FR and RU. A numeric `maxspeed` takes priority over a zone in `maxspeed:type` or
+`source:maxspeed`. For example, `maxspeed=130` with `maxspeed:type=RU:motorway` gives
+`maxspeed_kph=130`. With only the zone code, the field holds 110.
+
+- [Germany](https://wiki.openstreetmap.org/wiki/Key:maxspeed:type#Germany) uses `DE:zone20` (20 km/h),
+  `DE:zone30` and `DE:bicycle_road` (30 km/h). For `DE:living_street` the toolbox estimates
+  walking speed at 6 km/h, as for `maxspeed=walk`. The speed code does not grant vehicle access.
+- [France](https://wiki.openstreetmap.org/wiki/Key:maxspeed:type#France) uses `FR:zone30` (30 km/h).
+- [Russia](https://wiki.openstreetmap.org/wiki/RU:Key:maxspeed) uses `RU:urban` (60 km/h),
+  `RU:rural` (90 km/h), `RU:motorway` (110 km/h) and `RU:living_street` (20 km/h).
 
 ### Urban density
 
