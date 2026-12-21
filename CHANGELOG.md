@@ -11,6 +11,8 @@ All notable changes are listed here. The format follows
   and Russia when calculating road speed limits and travel times.
 
 ### Changed
+- Documented Driving Side for Create and Build and verified turn delays in the generated
+  network template with and without traffic profiles.
 - Clarified which traffic controls add delays and how to use [historical traffic](docs/traffic-profiles.md)
   in file geodatabases, including what happens when roads are updated.
 - The release badge in the README now shows the latest GitHub release automatically.

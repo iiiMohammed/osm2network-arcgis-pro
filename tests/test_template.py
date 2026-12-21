@@ -286,8 +286,29 @@ def test_left_hand_traffic_mirrors_turn_delays():
     # the turn across oncoming traffic costs more: left where traffic keeps right, right where it keeps left
     assert right[("Left", "Local", "Local", "Any")] > right[("Right", "Local", "Local", "Any")]
     assert left[("Right", "Local", "Local", "Any")] > left[("Left", "Local", "Local", "Any")]
-    with open(BASE, encoding="utf-8-sig") as f:
-        base = f.read()
-    assert T.build(base, "Roads", driving_side="Left") != T.build(base, "Roads")
     with pytest.raises(ValueError):
         T.turn_delays_for("Middle")
+
+
+@pytest.mark.parametrize("traffic", [False, True])
+def test_driving_side_in_generated_turn_evaluators(traffic):
+    with open(BASE, encoding="utf-8-sig") as f:
+        base = f.read()
+    options = {"time_zone": True, "traffic": traffic}
+    assert T.build(base, "Roads", **options) == T.build(base, "Roads", driving_side="Right", **options)
+    for side in ("Right", "Left"):
+        root = ET.fromstring(T.build(base, "Roads", driving_side=side, **options))
+        costs = {a.findtext("NetworkAttributeName"): a for a in root.iter("NetworkAssignment")
+                 if a.findtext("NetworkEvaluatorCLSID") == T.TURN_CATEGORY}
+        assert set(costs) == ({"DriveTime", "TravelTime"} if traffic else {"DriveTime"})
+        for cost in costs.values():
+            rows = list(cost.iter("NetworkGlobalTurnDelayCategory"))
+            actual = {(r.findtext("AngleCategory"), r.findtext("FromRoadCategory"),
+                       r.findtext("ToRoadCategory"), r.findtext("CrossRoadCategory")):
+                      float(r.findtext("Seconds")) for r in rows}
+            assert len(actual) == len(rows) == 20
+            for angle, frm, to, cross, seconds in T.TURN_DELAYS:
+                if side == "Left":
+                    angle = {"Left": "Right", "Right": "Left"}.get(angle, angle)
+                key = ("esriNTAC" + angle, "esriNRC" + frm, "esriNRC" + to, "esriNRC" + cross)
+                assert actual[key] == seconds
