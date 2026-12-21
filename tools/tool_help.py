@@ -117,46 +117,66 @@ TOOLS = {
         )],
     },
     "UpdateOSMNetworkDataset": {
-        "summary": "Reloads the roads of a network dataset made by this toolbox from a newer "
-                   "OpenStreetMap file and rebuilds it.",
+        "summary": "Refreshes roads from OpenStreetMap, upgrades the current network or creates "
+                   "an upgraded copy. Preview an upgrade to review changes before writing any data.",
         "usage": [
-            "The network dataset keeps its name, attributes, travel modes and feature class names, "
-            "so maps, layers and services that use it keep working.",
-            "Stop any service that uses the network before you run the tool: the roads are replaced "
-            "and the network is rebuilt in place.",
-            "Use an OSM file that covers the same area as the original one.",
-            "In an enterprise geodatabase the Rebuild method (default) unregisters the feature "
-            "dataset as versioned (edits of the Default version are compressed to the base tables), "
-            "recreates the network from its own template, builds it in full and registers it as "
-            "versioned again. It needs an exclusive lock and stops if the geodatabase has versions "
-            "other than Default. On Riyadh it took 16 minutes, with routes identical to a new network.",
-            "The In place method replaces the roads in an edit session on the version of the "
-            "connection and builds incrementally, without an exclusive lock, but deletes the old "
-            "roads row by row: on Riyadh the delete alone took over 45 minutes. Reconcile, post and "
-            "compress as usual afterwards.",
+            "Use an OSM extract covering the same area as the current network. All actions use "
+            "the selected car speed profile to calculate travel times.",
+            "Refresh existing network keeps the current network definition and travel modes. "
+            "Choose an upgrade to adopt newer network settings such as ferry directions or "
+            "support for longer turn restrictions.",
+            "For either upgrade, check Preview Upgrade and run the tool first. Review the proposed "
+            "changes and blockers in the messages. Clear Preview Upgrade to apply the changes.",
+            "Upgrade current network requires a backup folder. The tool checks the backup before "
+            "changing the network. Create upgraded copy leaves the original network unchanged.",
+            "Before replacing the current network, stop only services that use it and close maps "
+            "and other connections to its sources. If a schema lock remains, check the dataset "
+            "named in the message. Keep the data store registered with ArcGIS Server. The tool "
+            "does not stop, start or republish services.",
+            "For a refresh in an enterprise geodatabase, Rebuild needs an exclusive lock and "
+            "stops if there are versions other than Default. It unregisters versioning, recreates "
+            "the network from its own template and registers the feature dataset as versioned again.",
+            "In place refreshes the connection's version in an edit session. Deleting the rows "
+            "individually can be slow. Reconcile, post and compress as usual afterwards.",
             "Requires the Network Analyst extension.",
         ],
-        "tags": ["update", "refresh", "network dataset", "OpenStreetMap"],
+        "tags": ["update", "refresh", "upgrade", "network dataset", "OpenStreetMap"],
         "params": {
-            "in_network": ("A network dataset created by Create OSM Network Dataset or Build OSM "
-                           "Network Dataset.", None),
-            "in_osm_file": ("The newer OpenStreetMap file (.osm.pbf or .osm) to load the roads from.",
-                            None),
+            "in_network": ("The network dataset created by Create OSM Network Dataset or Build OSM "
+                           "Network Dataset. The tool reads its definition for all three actions.", None),
+            "in_osm_file": ("The OpenStreetMap file (.osm.pbf or .osm) to use for the update or preview.", None),
             "keep_connected": _KEEP,
-            "out_network": ("The updated network dataset.", None),
+            "out_network": ("The updated network or upgraded copy. A preview produces messages only.", None),
             "speed_profile": _PROFILE,
             "urban_density": _URBAN,
-            "update_method": ("How to update a network in an enterprise geodatabase: Rebuild (fast, "
-                              "needs an exclusive lock: stop services first) or In place (no "
-                              "exclusive lock, much slower). Ignored for file geodatabases.",
-                              None),
+            "update_method": ("Applies only to Refresh existing network in an enterprise geodatabase. "
+                              "Rebuild (default) recreates the network from its current definition. "
+                              "In place edits the current version and keeps other versions.", None),
+            "update_action": ("Refresh existing network (default) reloads data with the current definition. "
+                              "Upgrade current network applies the new definition at the same path after "
+                              "a backup. Create upgraded copy writes to a separate geodatabase.", None),
+            "preview_upgrade": ("Check to report changes and blockers for either upgrade without writing "
+                                "data. A preview needs no backup folder. You can preview a copy before "
+                                "choosing its target geodatabase. Unchecked by default.", None),
+            "target_gdb": ("For Create upgraded copy, choose an empty file geodatabase (.gdb) or a "
+                           "dedicated enterprise geodatabase connection (.sde). Optional for a preview.", None),
+            "backup_folder": ("An existing folder for the recovery backup. Required only when applying "
+                              "Upgrade current network.", None),
         },
         "examples": [(
-            "UpdateOSMNetworkDataset example (stand-alone script)",
-            "Reloads the roads from a newer extract and rebuilds the network.",
+            "Refresh an existing network",
+            "Reloads the roads from a newer extract and keeps the network definition.",
             _IMPORT + 'arcpy.CheckOutExtension("Network")\n'
             'arcpy.osm2network.UpdateOSMNetworkDataset(\n'
             '    r"C:\\GIS\\AlKhobar\\AlKhobar.gdb\\OSM\\OSM_ND", r"C:\\GIS\\AlKhobar\\alkhobar-new.osm.pbf")\n',
+        ), (
+            "Preview an upgrade",
+            "Reports the proposed changes without modifying the current network.",
+            _IMPORT + 'arcpy.CheckOutExtension("Network")\n'
+            'result = arcpy.osm2network.UpdateOSMNetworkDataset(\n'
+            '    r"C:\\GIS\\AlKhobar\\AlKhobar.gdb\\OSM\\OSM_ND", r"C:\\GIS\\AlKhobar\\alkhobar-new.osm.pbf",\n'
+            '    update_action="Upgrade current network", preview_upgrade=True)\n'
+            'print(result.getMessages())\n',
         )],
     },
     "CheckOSMNetwork": {

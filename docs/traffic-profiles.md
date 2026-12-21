@@ -68,9 +68,12 @@ The [time-based driving modes](data-model.md#network-dataset) minimise `TravelTi
 
 ## Updating roads and profiles
 
-**Update OSM Network Dataset** keeps the stored daily factors and rebuilds the links and
-base speeds for the updated roads. It does not reread the CSV. To add or change the factors,
-build the network with the new CSV using Create or Build.
+**Update OSM Network Dataset** reuses the stored daily factors and rebuilds the links and
+base speeds for the replacement roads. The same rule applies to both
+[upgrade actions](user-guide.md#choose-an-update-action). For a network with historical traffic,
+choose an empty file geodatabase for an upgraded copy. An enterprise geodatabase cannot host
+the profiles. Preview writes no rows. To add or change the factors, supply a new CSV to Create
+or Build. Update does not reread the original CSV.
 
 Use a separate file geodatabase for each network with traffic. The table names are fixed,
 and Update rewrites the entire road-to-profile table when it finds `OSM_DailyProfiles`.

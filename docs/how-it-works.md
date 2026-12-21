@@ -26,11 +26,19 @@
 
 **Create OSM Network Dataset** runs steps 2, 3 and 4 in one go.
 
-**Update OSM Network Dataset** recalculates road speeds and travel times using the selected
-profile. By default it recreates the network from its existing template, preserving its path,
-turn evaluators and travel modes. Enterprise geodatabases also support an
-[In place update](enterprise-geodatabases.md). Use Create in a new geodatabase to adopt new
-turn settings.
+**Update OSM Network Dataset** recalculates road speeds and travel times from the extract.
+The [update action](user-guide.md#choose-an-update-action) determines which definition to use.
+
+- **Refresh existing network** preserves the current definition. By default the tool recreates
+  the network from its own exported template. Enterprise geodatabases also support an
+  [In place refresh](enterprise-geodatabases.md#updating).
+- Both upgrades retain compatible travel modes, update the standard legacy `RoadClass`
+  assignments for ferries and expand the turn source when needed. They reload OSM data
+  into the current workspace after a recovery backup or into a separate empty workspace.
+
+Esri's [Force Full Build](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/build-network.htm)
+recomputes connectivity and attribute values using the current definition. Changing an evaluator
+or adding turn fields requires a schema change. A full build alone cannot apply those upgrades.
 
 ## Why a template round trip?
 

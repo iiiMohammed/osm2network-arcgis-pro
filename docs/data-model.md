@@ -91,8 +91,10 @@ relation does not add a crossing.
   It excludes waiting, boarding and service schedules.
 - **Directions.** The output `highway` value is `ferry`. The
   [directions descriptor](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/setting-directions.html)
-  uses `RoadClass` 4. The separate hierarchy level is 3. Update preserves the network
-  template, so use Create in a new geodatabase to get ferry directions on older networks.
+  uses `RoadClass` 4. The separate hierarchy level is 3. **Refresh existing network** retains
+  the original evaluator. An [upgrade](user-guide.md#preview-and-apply-an-upgrade) updates
+  both travel directions of the standard legacy evaluator to assign class 4 to ferries.
+  Custom `RoadClass` evaluators require separate review.
 
 ## Speeds
 
@@ -250,7 +252,7 @@ oncoming traffic. Straight movements and U-turns keep their delays. The
 classifies movements by angle and road category. The toolbox supplies the delays in those
 categories when it builds the template. It does not infer the side from individual
 [OSM driving_side tags](https://wiki.openstreetmap.org/wiki/Key:driving_side).
-Update preserves the template. To change sides, build the network again.
+All update actions preserve the driving side. To change sides, use Create or Build.
 
 Directions read street names from `name_ar` (Arabic), then `name_en` (English), then `ref`;
 each name carries its language, so directions in Arabic or English pick the matching name. The **Time Zone** parameter writes a
@@ -386,9 +388,10 @@ New turn sources use [five edge slots by default](https://doc.esri.com/en/arcgis
 and expand at creation to fit longer turns, up to 50 edges. After
 [Update By Geometry](https://doc.esri.com/en/arcgis-pro/latest/tool-reference/network-analyst/update-by-geometry.html)
 the toolbox checks the edge IDs up to each feature's `edge_count`, then rebuilds the network.
-**Update** keeps the existing capacity. If the extract needs more slots, Update stops before
-replacing any data. Use **Create** in a new geodatabase. Older two-edge networks still accept
-two-edge turns.
+**Refresh existing network** keeps the existing capacity and stops before replacing data
+if the extract needs more slots. Older two-edge networks still accept two-edge turns.
+An [upgrade](user-guide.md#preview-and-apply-an-upgrade) adds the `edge_count` field if
+missing and widens the turn source as needed without reducing its existing capacity.
 
 ## Not included (yet)
 

@@ -19,8 +19,9 @@ Two settings change results:
 | Hierarchy | off | on | The solver searches mostly higher-order roads, which "may result in a solution with a slightly higher cost" ([Hierarchy](https://pro.arcgis.com/en/pro-app/latest/help/analysis/networks/hierarchy.htm)) |
 | Service area polygon detail | standard | generalized | "Generalized polygons will be created using the hierarchy present in the network data source to produce results quickly" ([GenerateServiceAreas](https://developers.arcgis.com/rest/services-reference/enterprise/routing/serviceArea-service-job/)) |
 
-Every other speed-up in this toolbox (how the network is built and updated) gives the same
-data and the same results; see [Performance](performance.md).
+See [Performance](performance.md) for solver timings. A newer extract or upgraded network
+can change results. After [updating a published network](publish-routing-services.md#update-a-published-network),
+locate stops again from coordinates before comparing routes.
 
 ## Travel modes
 

@@ -15,6 +15,8 @@ Working on Pro's own export keeps the XML in the exact schema of the running
 Pro version. Standard library only.
 """
 import json
+import re
+import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
 FS = "{68055FC4-37D5-4BD0-81A5-CD177A29759C}"   # Field Script evaluator
@@ -109,6 +111,66 @@ ROAD_CLASS_PRELOGIC = (
     "    if h in ('primary', 'secondary'):\n"
     "        return 6\n"
     "    return 1")
+
+
+def upgrade_sources(xml, names):
+    """Check actual network membership before replacing any similarly named classes."""
+    root = ET.fromstring(xml)
+    for kind, expected in zip(("Edge", "Junction", "Turn"), names):
+        path = f"{kind}FeatureSources/{kind}FeatureSource"
+        actual = [node.findtext("Name", "").lower() for node in root.findall(path)]
+        if actual != [expected.lower()]:
+            raise ValueError(f"Upgrade requires exactly one {kind} source named {expected}.")
+    zone = root.findtext("TimeZoneTableName")
+    profiles = root.findtext(".//ProfilesTableName")
+    join = root.findtext(".//JoinTableName")
+    if zone and zone != TIME_ZONE_TABLE:
+        raise ValueError("Unsupported time zone table: " + zone)
+    if (profiles or join) and (profiles, join) != (TRAFFIC_PROFILES_TABLE, TRAFFIC_JOIN_TABLE):
+        raise ValueError("Upgrade requires the standard historical traffic profile and join tables.")
+    return bool(zone), bool(profiles)
+
+
+def upgrade_road_class(xml, roads):
+    """Patch only the two stock RoadClass evaluators in an exported template.
+
+    Do not reserialize the document: Pro uses namespace prefixes in attribute
+    values, and exports may contain custom modes and other user settings.
+    """
+    legacy = ROAD_CLASS_PRELOGIC.replace("    if h == 'ferry':\n        return 4\n", "")
+    directions = []
+
+    def patch(match):
+        block = match.group()
+        if "<NetworkAttributeName>RoadClass</NetworkAttributeName>" not in block:
+            return block
+        # xsi:type uses the namespace declared on the document root.
+        assignment = ET.fromstring('<root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+                                   + block + '</root>')[0]
+        if assignment.findtext("IsDefault") == "true":
+            return block
+        props = {p.findtext("Key"): p.findtext("Value") for p in assignment.iter("PropertySetProperty")}
+        code = props.get("PreLogic", "").replace("\r", "").strip()
+        if (props.get("Expression") != "road_class(!highway!, !roundabout!)"
+                or code not in (legacy, ROAD_CLASS_PRELOGIC)
+                or assignment.findtext("NetworkSourceName", "").lower() != roads.lower()
+                or assignment.findtext("NetworkEvaluatorCLSID") != FS):
+            raise ValueError("Custom RoadClass evaluator. Use Refresh or create a separate network.")
+        directions.append(assignment.findtext("NetworkEdgeDirection"))
+        if code == ROAD_CLASS_PRELOGIC:
+            return block
+        patched, count = re.subn(r"(<Key>PreLogic</Key>\s*<Value[^>]*>).*?(</Value>)",
+                                 lambda m: m[1] + escape(ROAD_CLASS_PRELOGIC) + m[2], block, flags=re.S)
+        if count != 1:
+            raise ValueError("Unexpected RoadClass PreLogic format.")
+        return patched
+
+    result = re.sub(r"<NetworkAssignment\b[^>]*>.*?</NetworkAssignment>", patch, xml, flags=re.S)
+    if len(directions) != 2 or set(directions) != {"esriNEDAlongDigitized", "esriNEDAgainstDigitized"}:
+        raise ValueError("Both OSM2Network RoadClass directions are required to upgrade.")
+    return result
+
+
 # OSM highway value -> hierarchy level (1 most important)
 HIERARCHY_PRELOGIC = (
     "def level(h):\n"

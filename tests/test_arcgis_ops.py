@@ -90,3 +90,105 @@ def test_rebuild_skips_traffic_table_without_profiles(ops):
     ops.arcpy.Exists.return_value = False
     ops._check_rebuild_locks(["roads"], "city.gdb")
     ops.arcpy.TestSchemaLock.assert_called_once_with("roads")
+
+
+@pytest.mark.parametrize("kwargs,reason", [
+    ({"action": "typo"}, "Unknown network update action"),
+    ({"preview_upgrade": True}, "Preview Upgrade"),
+    ({"action": "Upgrade current network"}, "Backup Folder"),
+    ({"action": "Create upgraded copy"}, "Target Geodatabase"),
+    ({"action": "Upgrade current network", "method": "In place"}, "only available for Refresh"),
+])
+def test_invalid_action_fails_before_access(ops, kwargs, reason):
+    with pytest.raises(RuntimeError, match=reason):
+        ops.update_network("network", "input.osm", **kwargs)
+    assert not ops.arcpy.mock_calls
+
+
+def test_widen_does_not_shrink_or_recreate_existing_fields(ops, monkeypatch):
+    monkeypatch.setattr(ops, "_turn_fids", lambda _: list(range(7)))
+    ops._widen_turns("turns", 5)
+    ops.arcpy.na.IncreaseMaximumEdges.assert_not_called()
+    ops.arcpy.management.AddFields.assert_not_called()
+
+
+def test_new_edges_are_added_before_inserting_turns(ops, monkeypatch):
+    counts = iter([2, 8])
+    monkeypatch.setattr(ops, "_turn_fids", lambda _: list(range(next(counts))))
+    ops.arcpy.ListFields.side_effect = [[], ["edge_count"]]
+    ops._widen_turns("turns", 8)
+    ops.arcpy.na.IncreaseMaximumEdges.assert_called_once_with("turns", 8)
+    ops.arcpy.management.AddFields.assert_called_once_with(
+        "turns", [["edge_count", "SHORT", "Expected edge count", "", "", ""]])
+
+
+def test_non_default_version_is_reported_and_prevents_unregister(ops):
+    api = ops.arcpy
+    api.da.ListVersions.return_value = [SimpleNamespace(name="sde.DEFAULT"), SimpleNamespace(name="owner.Edits")]
+    ops._check_versions("roads.sde/OSM", preview=True)
+    assert "owner.Edits" in api.AddWarning.call_args.args[0]
+    with pytest.raises(RuntimeError, match="other than Default"):
+        ops._unregister_versioned("roads.sde/OSM")
+    api.management.UnregisterAsVersioned.assert_not_called()
+
+
+def test_copy_never_overwrites_an_existing_owner(ops):
+    api = ops.arcpy
+    with pytest.raises(RuntimeError, match="different target"):
+        ops._check_copy_target("source.gdb", "./source.gdb")
+    api.Describe.return_value = SimpleNamespace(workspaceType="RemoteDatabase",
+                                               connectionProperties=SimpleNamespace(user="Owner"))
+    api.ListDatasets.return_value = ["gis.other.OSM"]
+    api.ListFeatureClasses.return_value = []
+    api.ListTables.return_value = ["gis.OWNER.TimeZones"]
+    with pytest.raises(RuntimeError, match="must be empty"):
+        ops._check_copy_target("one.sde", "two.sde")
+    api.ListTables.return_value = []
+    ops._check_copy_target("one.sde", "two.sde")
+    api.management.Delete.assert_not_called()
+
+
+def test_backup_validation_stops_before_source_changes(ops, tmp_path):
+    original = tmp_path / "network.xml"
+    original.write_text("<test/>", encoding="utf-8")
+    api = ops.arcpy
+    api.management.GetCount.side_effect = [[10], [11]]
+    with pytest.raises(RuntimeError, match="Recovery copy verification failed"):
+        ops._backup_network(str(tmp_path), "a.gdb/OSM/ND", ["a.gdb/OSM/Roads"], original, [], None, [])
+    api.management.Delete.assert_not_called()
+    api.management.UnregisterAsVersioned.assert_not_called()
+    api.management.TruncateTable.assert_not_called()
+
+
+def test_preview_reports_all_locks_including_join(ops):
+    api = ops.arcpy
+    api.TestSchemaLock.return_value = False
+    ops._check_rebuild_locks(["roads", "turns"], "traffic.gdb", preview=True)
+    messages = [call.args[0] for call in api.AddWarning.call_args_list]
+    assert len(messages) == 3
+    for name, message in zip(["roads", "turns", ops.T.TRAFFIC_JOIN_TABLE], messages):
+        assert name in message and "Stop services" in message and "registered" in message
+    api.management.Delete.assert_not_called()
+
+
+def test_recovery_and_final_build_reject_network_build_errors(ops):
+    result = MagicMock(messageCount=1)
+    result.getSeverity.return_value = 1
+    result.getMessage.return_value = "WARNING 030116: Build errors"
+    with pytest.raises(RuntimeError, match="030116"):
+        ops._check_build(result, "current")
+    result.getMessage.return_value = "Unrelated warning"
+    ops._check_build(result, "current")
+
+
+def test_enterprise_upgrade_requires_owner_and_default(ops, monkeypatch):
+    props = SimpleNamespace(user="owner", version="sde.DEFAULT")
+    ops.arcpy.Describe.return_value = SimpleNamespace(connectionProperties=props)
+    monkeypatch.setattr(ops, "_dataset_name", lambda _: "gis.OWNER.Roads")
+    ops._check_upgrade_owner("gis.sde", "roads")
+    props.user = "reader"
+    with pytest.raises(RuntimeError, match="owner"):
+        ops._check_upgrade_owner("gis.sde", "roads")
+    props.user, props.version = "owner", "owner.Edits"
+    with pytest.raises(RuntimeError, match="Default"):
+        ops._check_upgrade_owner("gis.sde", "roads")

@@ -1,8 +1,8 @@
 # User guide
 
 This guide takes you from a fresh ArcGIS Pro project to a routable network dataset, then shows
-how to check it, use it and keep it up to date. Every screenshot was taken in ArcGIS Pro 3.8 with
-an extract of Al Khobar, Saudi Arabia, following these steps exactly.
+how to check it, use it and keep it up to date. The screenshots show ArcGIS Pro 3.8 and an
+extract of Al Khobar, Saudi Arabia. Earlier dialogs may show fewer options.
 
 - [Before you start](#before-you-start)
 - [Step 1. Download the toolbox](#step-1-download-the-toolbox)
@@ -33,7 +33,7 @@ The toolbox needs no extra Python packages and no other software. Apart from the
 
 ### Tested geodatabases
 
-| Geodatabase | DBMS and version | Geodatabase release | ArcGIS Pro | Create | Check | Update |
+| Geodatabase | DBMS and version | Geodatabase release | ArcGIS Pro | Create | Check | Refresh |
 |---|---|---|---|---|---|---|
 | File geodatabase | (none) | (file) | 3.8 | Passed | Passed | Passed |
 | File geodatabase | (none) | (file) | 3.7 | Passed (Monaco) | Passed (Monaco) | Not tested |
@@ -41,8 +41,8 @@ The toolbox needs no extra Python packages and no other software. Apart from the
 | Enterprise | Microsoft SQL Server 2022 (16.0, CU27) | 12.2 | 3.8 | Passed | Passed | Passed |
 | Enterprise | Oracle AI Database 26ai Free (23.26.3) | 12.2 | 3.8 | Passed | Passed | Passed |
 
-Create, Check and Update were run with the Al Khobar extract; every check solved all of its
-routes. For enterprise geodatabases see [Enterprise geodatabases](enterprise-geodatabases.md).
+The Refresh column covers the original Update workflow. The two upgrade actions are
+separate workflows. See [Enterprise geodatabases](enterprise-geodatabases.md).
 
 ### Licensing
 
@@ -88,7 +88,7 @@ Esri licensing pages above and have not been run separately.
 2. Extract the ZIP to a local folder, for example `C:\GIS`. You get:
 
    ```
-   C:\GIS\osm2network-arcgis-pro-0.1.0
+   C:\GIS\osm2network-arcgis-pro-0.4.0
    ├── OSM2Network.pyt      the toolbox you add to ArcGIS Pro
    ├── osm2network\         the code the toolbox uses: keep it next to the .pyt
    ├── docs\                this guide and the reference pages
@@ -124,7 +124,7 @@ breaks the toolbox.
 | Tool | Use it to |
 |---|---|
 | **Create OSM Network Dataset** | Build a new network dataset from an OSM file. This is the tool most people need |
-| **Update OSM Network Dataset** | Reload an existing network from a newer OSM file, keeping its name and travel modes |
+| **Update OSM Network Dataset** | Refresh roads, upgrade the current network or create an upgraded copy |
 | **Check OSM Network** | Solve random test routes and report how many succeed |
 | **Step by step** > 1 to 4 | Run the same process one stage at a time |
 
@@ -280,39 +280,87 @@ Esri's documentation for your Enterprise version.
 
 ## Step 8. Update the network with newer data
 
-**Upgrading an existing network?** Update refreshes road speeds using the selected profile
-and preserves the existing network template. To adopt new turn delays and travel modes, run
-**Create OSM Network Dataset** in a new geodatabase and check routes before switching over.
+Open **Update OSM Network Dataset**. Select **Network Dataset to Update** and a **New OSM File**
+covering the same area. Use the original speed profile, urban speed setting and connected
+network option unless you intend to change how the tool calculates speeds or access.
 
-To refresh the roads while keeping the existing network settings, follow these steps.
+### Choose an update action
 
-1. Download a newer extract of the **same area** (step 3).
-2. Stop any service that uses the network, and close attribute tables or edit sessions on the
-   `Roads` feature class.
-3. Double-click **Update OSM Network Dataset**.
+| Update Action | When to use it | What changes |
+|---|---|---|
+| **Refresh existing network** (default) | The roads changed and the network definition still fits | Replaces OSM data at the same path and keeps the existing definition and travel modes |
+| **Upgrade current network** | You need ferry directions or more turn slots at the existing path | Checks a recovery backup, upgrades the definition and reloads the OSM data |
+| **Create upgraded copy** | You want to compare results before switching over | Writes the upgraded network in a separate geodatabase and leaves the original in place |
 
-   ![Update OSM Network Dataset dialog](images/tool-update-osm-network-dataset.png)
+All three actions load roads, barriers and turn restrictions from the extract into the
+destination. Local edits to those rows will be lost there. Save any edits you need separately.
+For [historical traffic](traffic-profiles.md#updating-roads-and-profiles), keep the destination in
+a file geodatabase.
 
-   | Parameter | What to enter |
-   |---|---|
-   | Network Dataset to Update | A network dataset made by this toolbox |
-   | New OSM File | The newer `.osm.pbf` or `.osm` file |
-   | Keep Only the Largest Connected Network | Leave ticked |
-   | Car Speed Profile | The same profile you used when you created the network |
-   | Slow Untagged Roads in Urban Areas | The same setting you used when you created the network |
+**Refresh existing network** requires no new parameters in existing scripts. In an enterprise geodatabase,
+**Enterprise Geodatabase Update Method** selects [Rebuild or In place](enterprise-geodatabases.md#updating)
+for this action only. Both methods replace source rows. Keep a tested backup before refreshing.
+For published networks, follow the [service maintenance steps](publish-routing-services.md#update-a-published-network)
+before running the tool. Click **Run**, review the messages and run **Check OSM Network**.
 
-4. Click **Run**. The tool replaces the rows of `Roads` with the roads from the new file, in the
-   same coordinate system, and rebuilds the network. The network dataset, its attributes, travel
-   modes and path stay the same.
+### Preview and apply an upgrade
 
-   ![Messages of Update OSM Network Dataset](images/run-update-messages.png)
+1. Select either upgrade action. Check **Preview Upgrade** and click **Run**. Read
+   **View Details > Messages** for the proposed changes and blockers. Preview reads the network
+   and extract without writing data or producing an output network. Both destination fields
+   can be left blank during preview.
+2. Check compatibility. An upgrade requires a compatible network created by OSM2Network 0.2.0
+   or later with the road, barrier and turn sources and the standard `RoadClass` evaluators.
+   The tool preserves compatible travel modes, including custom modes. If the source is
+   incomplete or `RoadClass` is customized, use **Create OSM Network Dataset** in a new
+   geodatabase and review the customizations separately.
+3. Clear **Preview Upgrade** and prepare the destination.
+   - **Create upgraded copy** requires **Target Geodatabase**. Select an empty `.gdb` or an
+     `.sde` connection to a dedicated empty owner schema in a separate workspace. Another
+     connection to the same workspace does not qualify. The tool can read the source without
+     an exclusive lock.
+   - **Upgrade current network** requires **Backup Folder**. Select an existing writable
+     folder outside the geodatabase. Close maps, tables and other readers and stop only
+     services using this network. Follow the [enterprise requirements](enterprise-geodatabases.md#upgrading)
+     for ownership, versions and database backups.
+4. Click **Run**. Review warnings, run **Check OSM Network** on the result and compare known
+   routes and service areas. Check a ferry or restricted turn where applicable. For an upgraded
+   copy, point clients to it only after validation. The tool does not switch services or maps.
 
-   The messages report the edge count before and after. In this example the same file was used,
-   so both are 18,419; the run took about a minute. The automated test creates a network from
-   an older, smaller extract (about half the roads), updates it with the full extract, and checks
-   that the edge count grows and every test route still solves.
+The following example previews a copy without selecting a destination. Adjust the paths
+and profile to match the network.
 
-5. Run **Check OSM Network** again, then restart the services you stopped.
+```python
+import arcpy
+
+arcpy.ImportToolbox(r"C:\GIS\osm2network-arcgis-pro-0.4.0\OSM2Network.pyt")
+plan = arcpy.osm2network.UpdateOSMNetworkDataset(
+    r"C:\GIS\AlKhobar\AlKhobar.gdb\OSM\OSM_ND",
+    r"C:\GIS\AlKhobar\alkhobar-new.osm.pbf",
+    speed_profile="Saudi Arabia",
+    update_action="Create upgraded copy",
+    preview_upgrade=True,
+)
+print(plan.getMessages())
+```
+
+For a copy, set `preview_upgrade=False` and supply `target_gdb`. To upgrade at the current
+path, use `update_action="Upgrade current network"` with `backup_folder` after previewing
+that action. Keep the original positional arguments and pass the new options by keyword.
+
+### Recover a previous network
+
+**Upgrade current network** creates a unique subfolder under **Backup Folder** with the
+original network definition (`network.xml`) and a built, verified file geodatabase
+(`recovery.gdb`) before changing the source. XML alone contains no source rows.
+Keep the entire folder. For enterprise data, the database administrator also needs a
+tested native database backup.
+
+There is no automatic rollback. If an upgrade fails after changes begin, keep affected
+services stopped. Preserve the messages and the recovery folder. Restore a copy in a
+separate scratch workspace or have the database administrator restore the database to
+an isolated instance first. Check source counts, travel modes and known routes before
+the owner restores the working network and reopens access.
 
 ## Optional: run the stages one by one
 
@@ -345,7 +393,7 @@ can review it, or reuse it with Esri's **Create Network Dataset From Template** 
 | `already exists` when creating | The geodatabase already has a network from an earlier run. Tick **Overwrite Existing Feature Dataset** or use a new geodatabase |
 | ERROR 000732: the geodatabase does not exist | Create the file geodatabase first (step 4) |
 | `was not created by OSM2Network (missing fields: ...)` | **Update** only works on networks made by this toolbox. Use **Create** for other networks |
-| Update fails because data is locked | Stop services that use the network, close attribute tables and edit sessions on `Roads`, then run it again |
+| Update fails because data is locked | Check the named source. Close maps, tables and edit sessions and stop only services that use it. Keep the data store registered. Retry once the lock is released |
 | Many routes fail in **Check OSM Network** | Keep *Keep Only the Largest Connected Network* ticked, and use an extract that covers your whole area of interest |
 | The run is slow or runs out of memory | The extract is too large. Clip it to the area you need |
 
@@ -362,14 +410,14 @@ your own ArcGIS Pro exports at run time, so it follows the schema of the version
 
 **Are turn restrictions or traffic included?** The toolbox imports [turn restrictions](data-model.md#turn-restrictions)
 through a node or a sequence of ways. If **Update** reports that the existing turn source
-has too few edge slots, run **Create** in a new geodatabase. The toolbox applies delays
+has too few edge slots, [preview an upgrade](#preview-and-apply-an-upgrade). The toolbox applies delays
 at traffic controls. In a file geodatabase, you can add
 [historical traffic](traffic-profiles.md) from a CSV. The toolbox does not include live traffic.
 
 **Can routes use ferries?** Yes, when the extract contains [ferry ways](data-model.md#ferries)
 connected to the roads on both shores. Include `route=ferry` if you filter the input.
-The crossing time excludes waiting. Use **Create** for ferry directions when upgrading
-a network built before 0.3.0.
+The crossing time excludes waiting. For ferry directions on a compatible 0.2.0 network,
+[preview an upgrade](#preview-and-apply-an-upgrade).
 
 **Can I change the speeds?** Yes. Default speeds per road class are in
 [`osm2network/rules.py`](../osm2network/rules.py). Change them and run **Create** or **Update**
