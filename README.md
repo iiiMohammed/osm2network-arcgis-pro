@@ -24,8 +24,9 @@ routing service.
 - **Create and update.** *Create OSM Network Dataset* builds a network in one run;
   *Update OSM Network Dataset* reloads it from a newer extract and keeps its name and travel modes,
   so maps and services that use it keep working.
-- **Routing rules.** The network uses access tags, one-way streets, turn restrictions and
-  [speed profiles](docs/data-model.md#speeds) to estimate travel times.
+- **Routing rules.** The network uses access tags, one-way streets,
+  [turn restrictions](docs/data-model.md#turn-restrictions), [ferry crossings](docs/data-model.md#ferries)
+  and [speed profiles](docs/data-model.md#speeds) to estimate travel times.
 - **Built for the Pro version you run.** The network is created from a template that your own
   ArcGIS Pro exports, so it follows that version's schema.
 - **Checked.** *Check OSM Network* solves random driving, walking and cycling routes and

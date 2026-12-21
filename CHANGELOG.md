@@ -7,6 +7,8 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Route over [ferry ways](docs/data-model.md#ferries) with mode access, crossing times and
+  ferry directions. Road traffic profiles leave ferry times unchanged.
 - Import [turn restrictions through one or more ways](docs/data-model.md#turn-restrictions).
   Update checks turn capacity before replacing existing roads.
 - Read more [OSM speed codes](docs/data-model.md#country-speed-codes) for Germany, France

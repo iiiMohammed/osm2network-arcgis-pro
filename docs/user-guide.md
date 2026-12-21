@@ -366,6 +366,11 @@ has too few edge slots, run **Create** in a new geodatabase. The toolbox applies
 at traffic controls. In a file geodatabase, you can add
 [historical traffic](traffic-profiles.md) from a CSV. The toolbox does not include live traffic.
 
+**Can routes use ferries?** Yes, when the extract contains [ferry ways](data-model.md#ferries)
+connected to the roads on both shores. Include `route=ferry` if you filter the input.
+The crossing time excludes waiting. Use **Create** for ferry directions when upgrading
+a network built before 0.3.0.
+
 **Can I change the speeds?** Yes. Default speeds per road class are in
 [`osm2network/rules.py`](../osm2network/rules.py). Change them and run **Create** or **Update**
 again.

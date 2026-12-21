@@ -25,7 +25,7 @@ Names in *italics* below are tool defaults; you can change the feature dataset a
 | Field | Type | Meaning |
 |---|---|---|
 | `osm_id` | Double | OSM way id the edge comes from |
-| `highway` | Text | OSM `highway` class (`primary`, `residential`, `footway`, ...) |
+| `highway` | Text | OSM `highway` class or `ferry` for a [ferry crossing](#ferries) |
 | `name` | Text | OSM `name` |
 | `ref` | Text | OSM `ref` (road number) |
 | `oneway` | Text | Allowed car direction relative to the line: `FT` (with the line), `TF` (against), `B` (both) |
@@ -49,7 +49,7 @@ connect to roads they cross, because they share no node with them in OSM.
 
 ## Which ways are kept
 
-A way is kept when it has a `highway` tag and at least one mode may use it. Areas (`area=yes`) are
+A way needs a `highway` tag or `route=ferry` and at least one allowed mode. Areas (`area=yes`) are
 left out, except pedestrian squares (`highway=pedestrian|footway|platform` + `area=yes`), which are
 walked (and cycled, pushing) along their outline.
 
@@ -68,6 +68,31 @@ The most specific access tag wins: for cars `motorcar`, then `motor_vehicle`, `v
 | Driving | `motorway` to `service` classes, incl. `_link` roads and `living_street` | `service=emergency_access`, `oneway=reversible` |
 | Walking | all car classes except motorways, plus `footway`, `pedestrian`, `path`, `steps`, `track`, `cycleway`, `bridleway`, `corridor`, `platform`; any way with `foot=yes` | `motorroad=yes` (expressways) unless `foot=yes` |
 | Cycling | all car classes except motorways, plus `cycleway`, `path`, `track`; any way with `bicycle=yes`. Pushing (6 km/h) on `footway`, `pedestrian`, `platform`, `corridor`, pedestrian squares and `bicycle=dismount` | `motorroad=yes` unless `bicycle=yes` |
+
+## Ferries
+
+A [`route=ferry` way](https://wiki.openstreetmap.org/wiki/Tag:route%3Dferry) connects to
+the road network at shared OSM nodes. The toolbox keeps its name, direction and toll
+tags. It skips areas and incomplete crossings with missing nodes. A route tagged only on a
+relation does not add a crossing.
+
+- **Access.** A bare ferry permits all three modes. The access keys above apply, including
+  private access. Without specific vehicle permission, a ferry tagged for pedestrians
+  or bicycles does not imply car access. This includes `ferry=footway`, `pedestrian`,
+  `path`, `cycleway`, `steps` and `bridleway`. A [road class](https://wiki.openstreetmap.org/wiki/Key:ferry)
+  such as `ferry=secondary` retains car access unless denied. Check the operator's rules
+  when mode tags are missing.
+- **Crossing time.** A positive [`duration`](https://wiki.openstreetmap.org/wiki/Key:duration)
+  gives the time for the entire way, in minutes or hours and minutes with optional seconds
+  (`7`, `00:07`, `1:15:30`, `48:00`). Each split edge gets a share proportional to its
+  length. All allowed modes use the same time. Missing, zero or invalid values use
+  **5 km/h**, the [OSRM ferry default](https://github.com/Project-OSRM/osrm-backend/blob/c694f3e9cf8c389b7fe20fdc3740ca91aca91618/profiles/car.lua).
+  Neither car speed profile, urban density nor road congestion changes this time.
+  It excludes waiting, boarding and service schedules.
+- **Directions.** The output `highway` value is `ferry`. The
+  [directions descriptor](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/setting-directions.html)
+  uses `RoadClass` 4. The separate hierarchy level is 3. Update preserves the network
+  template, so use Create in a new geodatabase to get ferry directions on older networks.
 
 ## Speeds
 
@@ -205,7 +230,7 @@ Walking is 5 km/h and cycling 15 km/h (6 km/h when pushing).
 | `Driving: Avoid Toll Roads` | Restriction (avoid medium, ×2) | | `toll`; in no travel mode by default, add it to a custom one |
 | `Driving: Avoid Limited Access Roads` | Restriction (avoid medium, ×2, Esri's default) | | `limited`; used by Driving Avoiding Highways |
 | `Walking: Avoid Stairways` | Restriction (avoid high, ×5) | | `highway=steps` |
-| `RoadClass` | Descriptor | | `highway`: 5 roundabout, 2 motorway/trunk, 3 links, 6 primary/secondary, 1 other (used by directions) |
+| `RoadClass` | Descriptor | | `highway`: 4 ferry, 5 roundabout, 2 motorway/trunk, 3 links, 6 primary/secondary, 1 other (used by directions) |
 | `Hierarchy` | Hierarchy | | `highway`: 1 motorway/trunk, 2 primary/secondary, 3 other (links take their road's level) |
 | `TimeZoneID` | Descriptor | | constant 1, the row of the `TimeZones` table (only when a time zone is set) |
 

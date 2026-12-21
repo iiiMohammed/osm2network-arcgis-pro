@@ -16,6 +16,10 @@ is also a tool in the toolbox: **Check OSM Data Quality**.
 python tools/od_benchmark.py quality --osm khobar.osm.pbf --md report.md --csv issues.csv
 ```
 
+The report includes car ferries under their own `ferry` class. They contribute to network
+connectivity and total driving length. A ferry crossing another line on the water does
+not count as a missing road junction.
+
 It reports, for the roads cars may use and weighted by length:
 
 | Measure | Why it matters |

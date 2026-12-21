@@ -9,8 +9,9 @@ the local time zone of the roads, for example `Arab Standard Time`. A blank time
 error with a CSV. The default `UTC` triggers a warning.
 
 The toolbox ships no traffic data. Fill in the template with observations you are licensed to use.
-Each hour's speed factor applies to every driving edge in the network, so choose values that
-represent the whole area.
+Each hour's speed factor applies to all drivable roads. Choose values that represent the
+whole area. [Ferry crossings](data-model.md#ferries) have no profile rows. Their crossing
+time stays fixed, even when congestion slows the approach roads.
 
 ## The CSV
 
@@ -50,15 +51,15 @@ The toolbox creates two tables at the root of the file geodatabase.
 
 - `OSM_DailyProfiles` stores seven rows, from Sunday (ObjectID 1) to Saturday (ObjectID 7).
   Each row holds 24 hourly factors and a `ProfileName` based on the CSV file stem and day.
-- `OSM_Roads_DailyProfiles` links each permitted driving direction to the seven daily
+- `OSM_Roads_DailyProfiles` links each permitted non-ferry driving direction to the seven daily
   profiles (`PROFILE_1` through `PROFILE_7`). `EdgeFCID` is the geodatabase ID (`DSID`) of
   the roads feature class. `EdgeFID` identifies the road. `EdgeFrmPos` and `EdgeToPos` run
   from 0 to 1 along the digitised direction and from 1 to 0 against it. The toolbox calculates
   `FreeflowKPH` from the edge's shape length in metres and its `car_min` in minutes.
 
 The Edge Traffic evaluator uses these tables for the time-aware cost `TravelTime`. With a
-solve time, it adjusts each edge's travel time using the profile for the local day and time.
-At a constant factor of 0.5, an edge takes twice as long to traverse. Junction and turn
+solve time, it adjusts each profiled road's travel time using the profile for the local day and time.
+At a constant factor of 0.5, a profiled road takes twice as long to traverse. Junction and turn
 delays stay fixed. Without a solve time, edges use `DriveTime`. Where a profile is missing,
 `WeekdayFallbackTravelTime` and `WeekendFallbackTravelTime` use the same edge minutes as `DriveTime`.
 
