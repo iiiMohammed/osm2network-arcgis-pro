@@ -6,6 +6,13 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-21
+
+For full [ferry directions](docs/data-model.md#ferries) and
+[multiedge turns](docs/data-model.md#turn-restrictions), use **Create** in a new geodatabase.
+Update preserves the existing template and stops before replacing data if a turn needs
+more edge slots than the existing source provides.
+
 ### Added
 - Route over [ferry ways](docs/data-model.md#ferries) with mode access, crossing times and
   ferry directions. Road traffic profiles leave ferry times unchanged.
@@ -237,7 +244,8 @@ First release.
   template exported by ArcGIS Pro 3.7, ZIP build), an ArcGIS Pro smoke test covering create,
   check and update, and GitHub Actions CI.
 
-[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/releases/tag/v0.1.0
