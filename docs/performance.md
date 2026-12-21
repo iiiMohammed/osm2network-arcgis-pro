@@ -6,6 +6,9 @@ the scripts in `tests/arcgis/` (`perf_build.py`, `perf_solve.py`, `perf_variants
 `perf_write.py`). Times are wall-clock seconds or milliseconds; they depend on the machine, so
 compare rows, not absolute values.
 
+The historical Update timings on this page cover refreshing road data. They do not measure
+the [upgrade actions](user-guide.md#choose-an-update-action) or recovery backup creation.
+
 ## Building and updating the network
 
 | Riyadh, 328,780 edges | Create | Update, before | Update, now |
@@ -43,16 +46,16 @@ speed.
 
 What changed:
 
-- **Update** on a file geodatabase now saves the network's own template
+- **Refresh existing network** on a file geodatabase saves the network's own template
   ([Create Template From Network Dataset](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/create-template-from-network-dataset.htm)),
   deletes the network dataset, empties the roads, barriers and turns with
   [Truncate Table](https://pro.arcgis.com/en/pro-app/latest/tool-reference/data-management/truncatetable.htm)
   ("improves performance over row-by-row deletion"; it does not take network datasets, so the
   network is removed first), loads the new roads and creates the network again from the template
-  with the same name, then builds it once. Before, every road was deleted one by one in an edit
-  session and the build then had to rebuild dirty areas covering the whole network. Enterprise
-  geodatabases keep the in-place reload (Truncate Table does not support versioned data).
-- **Create and Update** build once when the data has no turn restrictions. The second, full build
+  with the same name, then builds it. Before, every road was deleted one by one in an edit
+  session and the build then had to rebuild dirty areas covering the whole network. For
+  enterprise geodatabases see the [Rebuild and In place methods](enterprise-geodatabases.md#updating).
+- **Create and Refresh** build once when the data has no turn restrictions. The second, full build
   is only needed to link turns (Update By Geometry marks no dirty areas).
 - **Reading OSM** is faster in Python: node lookup by binary search and strongly connected
   components with `scipy.sparse.csgraph` (Riyadh: 24.7 s to 13.4 s for these stages).

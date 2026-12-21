@@ -21,9 +21,10 @@ Network Analyst (Route, Service Area, Closest Facility, OD Cost Matrix) and for 
 routing service.
 
 - **Runs inside ArcGIS Pro.** Built-in OSM readers, no Docker, no extra Python packages.
-- **Create and update.** *Create OSM Network Dataset* builds a network in one run;
-  *Update OSM Network Dataset* reloads it from a newer extract and keeps its name and travel modes,
-  so maps and services that use it keep working.
+- **Create and update.** Build a network or refresh roads from a newer extract.
+  [Preview an upgrade](docs/user-guide.md#preview-and-apply-an-upgrade) to add ferry directions
+  or support longer turn restrictions. Upgrade at the same path with a recovery backup or
+  build a separate copy.
 - **Routing rules.** The network uses access tags, one-way streets,
   [turn restrictions](docs/data-model.md#turn-restrictions), [ferry crossings](docs/data-model.md#ferries)
   and [speed profiles](docs/data-model.md#speeds) to estimate travel times.
@@ -47,7 +48,8 @@ routing service.
 ![OSM2Network toolbox in the Catalog pane](docs/images/install-toolbox-in-catalog.png)
 
 **New to it? Follow the [user guide](docs/user-guide.md).** It walks through every step with
-screenshots: install, get OSM data, create, check, route and update.
+screenshots for installation, import, network creation and routing. See
+[Step 8](docs/user-guide.md#step-8-update-the-network-with-newer-data) for updates.
 
 ## Contents
 
@@ -77,9 +79,9 @@ screenshots: install, get OSM data, create, check, route and update.
 The toolbox writes to a file geodatabase or to an enterprise geodatabase through a database
 connection (`.sde`). These combinations were tested with the Al Khobar extract: Create OSM Network
 Dataset, Check OSM Network (30 random routes per travel mode, all solved) and Update OSM Network
-Dataset followed by another check.
+Dataset followed by another check. The historical Update results cover the default refresh only.
 
-| Geodatabase | DBMS and version | Geodatabase release | ArcGIS Pro | Create | Check | Update |
+| Geodatabase | DBMS and version | Geodatabase release | ArcGIS Pro | Create | Check | Refresh |
 |---|---|---|---|---|---|---|
 | File geodatabase | (none) | (file) | 3.8 | Passed | Passed | Passed |
 | File geodatabase | (none) | (file) | 3.7 | Passed (Monaco) | Passed (Monaco) | Not tested |
@@ -138,14 +140,16 @@ Esri licensing pages above and have not been run separately.
 
 4. The network dataset is added to the map. Run **Check OSM Network** on it to confirm that routes
    solve, then use it with any Network Analyst tool.
-5. When OpenStreetMap changes, run **Update OSM Network Dataset** with a newer extract.
+5. When OpenStreetMap changes, choose **Refresh existing network** in **Update OSM Network
+   Dataset** and supply a newer extract. For a published network, first check
+   [which services use the data](docs/publish-routing-services.md#update-a-published-network).
 
 ## Tools
 
 | Tool | What it does | Network Analyst |
 |---|---|---|
 | **Create OSM Network Dataset** | Builds a ready-to-use network dataset from an OSM file (runs steps 2 to 4) | yes |
-| **Update OSM Network Dataset** | Reloads the roads of an existing network from a newer OSM file and rebuilds it; names, attributes and travel modes stay the same | yes |
+| **Update OSM Network Dataset** | Refreshes roads, upgrades a compatible network at its current path or creates an upgraded copy. Both upgrades support preview | yes |
 | **Check OSM Network** | Solves random routes per travel mode and reports the success rate; can save the routes | yes |
 | **Publish OSM Routing Services** | Checks a network against what ArcGIS Enterprise routing services need, then publishes it as your portal's routing services or writes a service definition (.sd) with the network analysis capability | yes |
 | **Check OSM Data Quality** | Reports name (Arabic and English), speed limit, lane and one-way coverage, islands, dead ends, near misses, crossings without a shared node, broken turn restrictions and suspect one-way roads in an OSM file; can save the problems as points | no |
@@ -283,7 +287,9 @@ Every pull request also routes a fixed set of trips and fails if travel times le
 expected range. A **Benchmark** workflow does the same on Al Khobar and Riyadh. See
 [docs/quality-and-benchmark.md](docs/quality-and-benchmark.md).
 
-The end-to-end test runs inside ArcGIS Pro with Network Analyst and must print `PASS`:
+The Update dialog tests in `tests/test_update_tool.py` use a simulated ArcPy interface.
+The smoke test exercises Create, Check and the default refresh in ArcGIS Pro with Network
+Analyst. Run it from a source checkout and look for `PASS`.
 
 ```bat
 "C:\Program Files\ArcGIS\Pro\bin\Python\Scripts\propy.bat" tests\arcgis\smoke_test.py tests\data\amsterdam-centre-roads.osm.pbf %TEMP%\osm2network-smoke

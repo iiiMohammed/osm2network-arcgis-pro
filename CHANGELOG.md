@@ -6,6 +6,24 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
+### Added
+- [Update OSM Network Dataset](docs/user-guide.md#step-8-update-the-network-with-newer-data)
+  can upgrade a compatible network from 0.2.0 or later at its existing path or create an
+  upgraded copy in a separate workspace. **Preview Upgrade** reports changes and blockers
+  without writing data.
+- Upgrades add ferry directions to legacy `RoadClass` evaluators and expand turn capacity
+  as needed while preserving compatible travel modes. Upgrading the current network
+  requires a [recovery backup](docs/user-guide.md#recover-a-previous-network).
+- Added [maintenance steps for published networks](docs/publish-routing-services.md#update-a-published-network)
+  covering registered sources, copied data and service checks.
+
+### Changed
+- The existing Update workflow is now called **Refresh existing network**. It remains the
+  default and keeps the original parameter order and network definition. **Rebuild** and
+  **In place** are enterprise refresh methods.
+
 ## [0.3.0] - 2026-12-21
 
 For full [ferry directions](docs/data-model.md#ferries) and
@@ -246,7 +264,8 @@ First release.
   template exported by ArcGIS Pro 3.7, ZIP build), an ArcGIS Pro smoke test covering create,
   check and update, and GitHub Actions CI.
 
-[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.1.0...v0.1.1

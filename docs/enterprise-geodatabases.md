@@ -26,7 +26,9 @@ file (`.sde`) as **Output Geodatabase**.
 |---|---|---|
 | Names | `Roads`, `Roads_Turns` | qualified by the owner, for example `OWNER.Roads` or `database.owner.Roads` |
 | Versioning | not applicable | the feature dataset is created **nonversioned**, then registered as **traditional versioned** once the network is built |
-| Update OSM Network Dataset | recreates the network from its template, one full build | **Rebuild** (default): the same, between unregistering and registering as versioned; **In place**: edit session on the version of the connection |
+| Refresh existing network | Recreates the network from its own template | **Rebuild** (default) temporarily unregisters versioning. **In place** edits the connection's version |
+| Upgrade current network | Requires a recovery backup and exclusive access | Also requires the data owner connected to Default, with no other versions |
+| Create upgraded copy | Empty target file geodatabase | Dedicated empty owner schema in a separate workspace |
 
 Why versioning: Esri's [Create Network Dataset](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/create-network-dataset.htm)
 requires that the feature dataset and its sources are not versioned, and
@@ -35,14 +37,30 @@ lists traditional versioning as the only editing model for network datasets in a
 geodatabase. Linking turn restrictions (Update By Geometry) and reloading the roads are edits, so
 the tool registers the feature dataset with
 [Register As Versioned](https://pro.arcgis.com/en/pro-app/latest/tool-reference/data-management/register-as-versioned.htm)
-(traditional, edits not moved to base) after the first build. Edits made by Update OSM Network
-Dataset go to the delta tables, so compress the geodatabase regularly as for any traditional
-versioned data.
+(traditional, edits not moved to base) after the first build. Edits to versioned sources go to the
+delta tables, so compress the geodatabase regularly as for any traditional versioned data.
 
 Registering needs an exclusive schema lock: close maps, services and other connections that use
 the feature dataset before you run Create OSM Network Dataset.
 
+## Upgrading
+
+For either upgrade, [preview the changes](user-guide.md#preview-and-apply-an-upgrade) first.
+Use the source owner's connection to **Default** for **Upgrade current network**. Other
+versions block this action because [unregistering versioning](https://pro.arcgis.com/en/pro-app/latest/tool-reference/data-management/unregister-as-versioned.htm)
+could lose edits. Arrange a tested native backup with the database administrator in addition
+to the tool's [recovery backup](user-guide.md#recover-a-previous-network). Close readers and
+follow the [published service procedure](publish-routing-services.md#update-a-published-network).
+
+**Create upgraded copy** reads the connection's version and leaves the source registered as
+versioned. It requires no exclusive lock on the source. Use an empty file geodatabase or a
+separate enterprise workspace with a dedicated empty data owner. The copy uses the new OSM
+extract for its source rows. Historical traffic requires a file geodatabase.
+
 ## Updating
+
+The **Enterprise Geodatabase Update Method** applies only to **Refresh existing network**.
+The historical measurements below cover these refresh methods.
 
 For **Rebuild**, stop all services that reference the network and close other clients
 using its sources. Keep the data store registered. A service may reference a different
@@ -56,9 +74,6 @@ does not reserve a lock. Keep other clients off the network until validation is 
 Even with **In place**, plan a maintenance window. The tool commits the row deletions before
 appending replacement roads, so concurrent requests can see incomplete data. Keep a tested
 backup and verify Route and Service Area before reopening the network to clients.
-
-**Update OSM Network Dataset** has two methods in an enterprise geodatabase (parameter
-*Enterprise Geodatabase Update Method*):
 
 | | Rebuild (default) | In place |
 |---|---|---|

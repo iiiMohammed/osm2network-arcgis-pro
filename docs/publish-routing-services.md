@@ -14,8 +14,8 @@ There are two ways to publish. Pick one:
 | Needs | ArcGIS Enterprise 11.0 or later, a federated ArcGIS Server site | Any ArcGIS Server site |
 
 Both need the **Network Analyst** extension licensed on the ArcGIS Server site, and the network
-must be built with this version of the toolbox (it adds what routing services need: driving
-directions, a hierarchy and a time zone).
+must have driving directions, a hierarchy and a time zone. Run the readiness check below
+on the network you plan to publish.
 
 ## Before you start
 
@@ -28,8 +28,8 @@ directions, a hierarchy and a time zone).
        "OSM", "OSM_ND", None, False, True, "Arab Standard Time")
    ```
 
-   A network made by an older version of the toolbox has no directions or time zone. Build it
-   again; **Update OSM Network Dataset** keeps the schema it has and does not add them.
+   If a network lacks directions or a time zone, use **Create** in a separate geodatabase
+   to configure them. For an existing published network, see [Update a published network](#update-a-published-network).
 
 2. Run **Publish OSM Routing Services** once with only **Input Network Dataset** and **Output
    Folder** set. It checks the network the way ArcGIS Enterprise does and lists any problem as an
@@ -85,9 +85,8 @@ OpenStreetMap has none.
 If the portal's maximum token duration is under 120 minutes, raise it while you publish; the
 task stops otherwise.
 
-To replace the services later (newer OpenStreetMap data), delete them from **Directions and
-Routing** > **Options** > **Delete routing services**, update the network, copy it to the servers
-again and publish again. The service URLs stay the same.
+For a new extract, check [how the service accesses its network](#update-a-published-network)
+before scheduling maintenance.
 
 ## Option B: service definition with network analysis
 
@@ -103,6 +102,42 @@ again and publish again. The service URLs stay the same.
    *Existing routing services (Advanced)* and enter the NAServer layer URLs, for example
    `https://gis.example.com/server/rest/services/OSM_Routing_AlKhobar/NAServer/Route`
    (and `ClosestFacility`, `ServiceArea`, `ODCostMatrix`). Leave the GPServer entries empty.
+
+## Update a published network
+
+**Update OSM Network Dataset** does not disconnect users, stop services, switch data sources
+or republish. Before changing a network, record its service URLs and save representative
+Route and Service Area requests for comparison.
+
+1. **Find the actual source.** Inspect the workspace in ArcGIS Server Manager or the
+   [service manifest](https://developers.arcgis.com/rest/enterprise-administration/server/servicemanifest/).
+   [NAServer is a capability of the map service](https://doc.esri.com/en/arcgis-enterprise/latest/administer/edit-routing-services-properties.html).
+   Check the parent MapServer and any GPServer services using the network. For each workspace
+   inspect `byReference` and the server-side connection. Even a registered data store can
+   point to a different database or folder from the publisher's.
+2. **Choose the deployment path.**
+   - **Referenced data** (`byReference=true`). A compatible network at the same server path
+     can keep its service URLs without republishing. Confirm the service account can read
+     the replacement and the published layers and travel modes still match.
+   - **Copied data** (`byReference=false`). Option B packages a copy. Changing the original
+     and restarting the service leaves that copy unchanged. [Overwrite or republish](https://pro.arcgis.com/en/pro-app/latest/help/sharing/overview/understanding-reference-registered-data-and-copy-all-data.htm)
+     using the updated data. A different path or incompatible service definition also needs
+     a separate deployment plan.
+3. **Prepare and stop affected services.** [Preview any upgrade](user-guide.md#preview-and-apply-an-upgrade)
+   and prepare a tested backup. For changes to the referenced network, schedule downtime,
+   stop only services using the affected sources and close Pro maps, tables and edit sessions.
+   Keep the data store registered. If a lock remains, identify readers on the named
+   dataset, release them and retry. Disabling [schema locking](https://doc.esri.com/en/arcgis-enterprise/latest/administer/disabling-schema-locking-on-a-map-service.html)
+   cannot clear locks held by other clients.
+4. **Update and validate.** Update the registered workspace or deploy a validated replacement
+   at the same path. For local file geodatabases on multiple server machines,
+   [replace the geodatabase on every participating machine](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/gettraveldirections-geoprocessing-service-example.html)
+   before restarting. Run **Check OSM Network** and check the expected changes locally.
+5. **Restart and test.** Start the affected services. Check the original URLs for a
+   compatible referenced deployment and rerun the [saved requests](using-routing-services.md).
+   Use coordinates to locate inputs again because road IDs can change. Verify the route,
+   reachable area and travel modes before reopening access. If checks fail, keep clients
+   off the affected services and follow the [recovery procedure](user-guide.md#recover-a-previous-network).
 
 ## What each portal setting points at
 
