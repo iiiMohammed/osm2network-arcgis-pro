@@ -53,21 +53,23 @@ def main(osm_file, work, time_zone="Arab Standard Time"):
     result["readiness"] = problems
     assert not [p for p in problems if p[0] == "ERROR"], problems
 
-    # a route with directions, between the two ends of the longest named car road
+    # Use interior points in the permitted direction. Endpoints can snap to crossing roads.
     roads = os.path.join(gdb, "OSM", "Roads")
     best = None
-    with arcpy.da.SearchCursor(roads, ["SHAPE@", "name", "length_m"], "car_ok = 1 AND name IS NOT NULL") as cur:
-        for shape, name, length in cur:
+    fields = ["SHAPE@", "name", "length_m", "oneway"]
+    with arcpy.da.SearchCursor(roads, fields, "car_ok = 1 AND name IS NOT NULL") as cur:
+        for shape, name, length, direction in cur:
             if best is None or length > best[2]:
-                best = (shape, name, length)
+                best = (shape, name, length, direction)
     assert best, "no named car road"
     route = arcpy.nax.Route(nd)
     route.travelMode = "Driving"
     route.returnDirections = True
     route.timeOfDay = None
     cur = route.insertCursor(arcpy.nax.RouteInputDataType.Stops, ["Name", "SHAPE@"])
-    cur.insertRow(["A", arcpy.PointGeometry(best[0].firstPoint, best[0].spatialReference)])
-    cur.insertRow(["B", arcpy.PointGeometry(best[0].lastPoint, best[0].spatialReference)])
+    start, finish = (0.75, 0.25) if best[3] == "TF" else (0.25, 0.75)
+    cur.insertRow(["A", best[0].positionAlongLine(start, True)])
+    cur.insertRow(["B", best[0].positionAlongLine(finish, True)])
     del cur
     solved = route.solve()
     assert solved.solveSucceeded, solved.solverMessages(arcpy.nax.MessageSeverity.All)
