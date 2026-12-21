@@ -337,7 +337,7 @@ so it stays off until the OD benchmark shows that it improves travel times.
 ## Turn restrictions
 
 The toolbox reads [OSM restriction relations](https://wiki.openstreetmap.org/wiki/Relation:restriction)
-with a single `from` way, one `via` node or an ordered list of `via` ways, and a single
+with a single `from` way, one `via` node or a chain of `via` ways, and a single
 `to` way. It builds turn features in `Roads_Turns` after splitting the roads.
 
 - A `no_*` rule prohibits the specified movement. At a node, a `no_u_turn` can start and end
@@ -351,7 +351,8 @@ with a single `from` way, one `via` node or an ordered list of `via` ways, and a
 (`car_r` and `bike_r`). Walking ignores these turns.
 
 [ArcGIS Pro multiedge turns](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/turns-in-the-network-dataset.html)
-must form a connected chain. Interior edges may be shared but cannot also be exterior edges.
+must form a connected chain. The toolbox orders edges by connectivity and inserts a vertex
+inside each straight two-point connector for geometry matching. Interior edges may be shared but cannot also be exterior edges.
 A reversal onto an interior edge cannot be encoded as another exit. Incomplete, ambiguous
 or conflicting chains are skipped. Check the tool messages for counts. The separate data
 quality report counts via ways without testing their geometry.

@@ -641,6 +641,10 @@ def build_turns(edges, restrictions, log=print):
                      if tags.get(k, "").startswith(("no_", "only_"))), "")
         coords = [near(path[0], junctions[0]), via_xy(path[0], junctions[0])]
         for edge, node in zip(path[1:-1], junctions[:-1]):
+            # Update By Geometry needs a vertex inside every edge. A straight
+            # two-point connector otherwise contributes only its junctions.
+            if len(edge.coords) == 2:
+                coords.append(near(edge, node))
             coords.extend(edge.coords[1:] if edge.ends[0] == node else edge.coords[-2::-1])
         coords.append(near(path[-1], junctions[-1]))
         seen[key] = Turn(coords, (float(rid), name[:32], int(car), int(bike)), len(path))

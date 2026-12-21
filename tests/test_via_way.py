@@ -25,7 +25,9 @@ def test_via_ways_split_reversed_and_out_of_edge_order(via):
     turn, = turns
     assert turn.edge_count == 5
     assert turn.values == (100, "no_u_turn", 1, 1)
-    assert turn.coords == [E.turn_point(point(1), point(0)), point(1), point(2), bend, point(3), point(4),
+    assert turn.coords == [E.turn_point(point(1), point(0)), point(1),
+                           E.turn_point(point(1), point(2)), point(2), bend, point(3),
+                           E.turn_point(point(3), point(4)), point(4),
                            E.turn_point(point(4), point(5))]
 
 
