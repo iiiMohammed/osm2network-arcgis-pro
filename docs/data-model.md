@@ -70,36 +70,65 @@ The most specific access tag wins: for cars `motorcar`, then `motor_vehicle`, `v
 ## Speeds
 
 Car speeds come from a **Car Speed Profile** (a parameter of Create OSM Network Dataset, Update
-OSM Network Dataset and 1. Import OSM Roads). Each profile has, per road class, a **default**
-used when the way has no `maxspeed`, and a **ceiling**. A tagged `maxspeed` gives
-**0.8 × maxspeed**, or **0.92 × maxspeed** from 100 km/h (traffic keeps close to the limit on
-fast roads, while urban roads also lose time at junctions; OSRM uses 0.8), never above
-the ceiling, which also guards against mistags such as `maxspeed=90` on a residential street.
-`maxspeed=none` gives the ceiling. Then `service=parking_aisle|driveway|alley|drive-through` is
-halved and roundabouts are limited to 25 km/h; the minimum is 5 km/h. The tables are in
-[`osm2network/rules.py`](../osm2network/rules.py) (`SPEED_PROFILES`).
+OSM Network Dataset and 1. Import OSM Roads). Every value comes from a published router profile
+or data set; the tables are in [`osm2network/rules.py`](../osm2network/rules.py).
 
-| `highway` | Generic default | Generic ceiling | Saudi Arabia default | Saudi Arabia ceiling |
-|---|---|---|---|---|
-| motorway | 90 | 120 | 90 | 120 |
-| motorway_link | 45 | 70 | 50 | 60 |
-| trunk | 85 | 110 | 70 | 100 |
-| trunk_link | 40 | 60 | 40 | 50 |
-| primary | 65 | 90 | 55 | 80 |
-| primary_link | 30 | 50 | 30 | 40 |
-| secondary | 55 | 80 | 45 | 65 |
-| secondary_link | 25 | 45 | 30 | 40 |
-| tertiary | 40 | 65 | 35 | 55 |
-| tertiary_link | 20 | 40 | 30 | 40 |
-| unclassified | 25 | 55 | 30 | 50 |
-| residential | 25 | 45 | 25 | 40 |
-| living_street | 10 | 15 | 10 | 10 |
-| service | 15 | 25 | 15 | 15 |
+**Generic** is the OSRM car profile
+([`profiles/car.lua`](https://github.com/Project-OSRM/osrm-backend/blob/master/profiles/car.lua)):
+a tagged `maxspeed` gives **0.8 × maxspeed** (`speed_reduction`), `maxspeed=none` 140 km/h
+× 0.8, and a way without `maxspeed` the class default below (slower in urban areas, see
+[Urban density](#urban-density)). `service=parking_aisle|driveway|alley|drive-through` is halved
+(`service_penalties`). OSRM has no class ceiling and no roundabout rule, so neither does Generic.
 
-*Generic* defaults are those of the OSRM car profile. *Saudi Arabia* follows the legal limits
-(urban 50, rural 120, some highways 140 km/h) and observed city speeds (OpenStreetMapSpeeds,
-SA and Eastern Province), which are well below the limits. Add a profile for your country by
-adding a table to `SPEED_PROFILES`.
+| `highway` | Generic default (km/h) |
+|---|---|
+| motorway | 90 |
+| motorway_link | 45 |
+| trunk | 85 |
+| trunk_link | 40 |
+| primary | 65 |
+| primary_link | 30 |
+| secondary | 55 |
+| secondary_link | 25 |
+| tertiary | 40 |
+| tertiary_link | 20 |
+| unclassified | 25 |
+| residential | 25 |
+| living_street | 10 |
+| service | 15 |
+
+**Saudi Arabia** uses measured speeds from
+[OpenStreetMapSpeeds](https://github.com/OpenStreetMapSpeeds/schema) (`default_speeds.json`,
+the `SA` entry; speeds computed from public GPS traces, MIT licence), applied the way Valhalla
+applies that file (`src/mjolnir/speed_assigner.h`, `SpeedAssigner::FromConfig`):
+
+1. The edge's first node is **rural**, **suburban** (road density above 5) or **urban** (above
+   10), with the road density of [Urban density](#urban-density). This profile always uses
+   density, whatever the Slow Untagged Roads in Urban Areas parameter says.
+2. The speed is the table value for that area and the Valhalla road class (`living_street` is a
+   residential road, `service` and other roads are class 7): a driveway, alley, parking aisle or
+   drive-through value for those `service` roads; for links, the *exiting* value when the link is
+   signposted (`destination`, `destination:ref`, `destination:street`, `destination:ref:to`,
+   `junction:ref`) and the *turning* value otherwise; the roundabout value on `junction=roundabout`;
+   otherwise the road value. A `null` in the SA table falls back to the world table.
+3. A tagged `maxspeed` does not change the speed, as in Valhalla, where the configured speed
+   replaces the speed from `maxspeed`.
+
+| `highway` | rural | suburban | urban |
+|---|---|---|---|
+| motorway | 113 | 85 | 72 |
+| trunk | 85 | 57 | 40 |
+| primary | 66 | 44 | 30 |
+| secondary | 47 | 34 | 28 |
+| tertiary | 34 | 31 | 25 |
+| unclassified | 27 | 22 | 19 |
+| residential, living_street | 17 | 17 | 16 |
+| service | 14 | 14 | 13 |
+
+Links, roundabouts and service roads have their own rows in `rules.MEASURED_SPEEDS`.
+Both profiles then apply the OSRM surface and tracktype caps; the minimum is 5 km/h. Add a
+country by adding its OpenStreetMapSpeeds entry to `MEASURED_SPEEDS` and a name to
+`SPEED_PROFILES`.
 
 ### Urban density
 
@@ -166,9 +195,9 @@ Walking is 5 km/h and cycling 15 km/h (6 km/h when pushing).
 
 **Turn delays.** `DriveTime` adds turn delays (ArcGIS Pro's Turn Category evaluator) at every
 turn between two roads, by turn angle and by road category from the `Hierarchy` attribute,
-asymmetric for right-hand traffic like OSRM's turn model: right 2 s (3 s onto a major road),
-left 7 s (12 s from a local street onto a major road), straight across a major road 5-6 s, and
-U-turns 20 s. U-turns are not made prohibitive because a median U-turn is often the only legal
+with the values of OSRM's car profile for right-hand traffic: right 2 s, left 7 s (its turn
+sigmoid at 90 degrees plus the oncoming-turn penalty), straight 0 s and U-turns 20 s
+(`u_turn_penalty`), the same for every road category, because OSRM has no road-class term. U-turns are not made prohibitive because a median U-turn is often the only legal
 way to turn left on Saudi divided roads.
 This keeps driving routes off zig-zag paths through residential grids and makes times more
 realistic. Walking, cycling and Driving Distance have no turn delays.

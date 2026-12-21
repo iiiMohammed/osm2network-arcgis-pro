@@ -191,7 +191,7 @@ def test_turn_delays_on_drive_time(built):
     assert len(cats) == 20
     left = [c for c in cats if c.findtext("AngleCategory") == "esriNTACLeft"
             and c.findtext("FromRoadCategory") == "esriNRCLocal" and c.findtext("ToRoadCategory") == "esriNRCSecondary"]
-    assert left[0].findtext("Seconds") == "12"
+    assert left[0].findtext("Seconds") == "7"
     seconds = {(c.findtext("AngleCategory"), c.findtext("FromRoadCategory"), c.findtext("ToRoadCategory")):
                float(c.findtext("Seconds")) for c in cats}
     for (angle, frm, to), sec in seconds.items():
