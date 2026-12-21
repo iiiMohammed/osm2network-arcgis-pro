@@ -56,6 +56,19 @@ the feature dataset before you run Create OSM Network Dataset.
 
 Create on the same data took 930 s, so Rebuild costs about as much as creating the network again.
 
+Al Khobar (18,419 roads, 49 turn restrictions), ArcGIS Pro 3.8, seconds; after each Update the 30
+test routes were identical to those after Create, the feature dataset was versioned again and
+every turn was linked:
+
+| Database | Create | Update, Rebuild | Update, In place |
+|---|---|---|---|
+| PostgreSQL | 362 | 361 | 1,192 |
+| SQL Server | 434 | 461 | 1,546 |
+| Oracle | 166 | 157 | 572 |
+
+With a child version of Default in the geodatabase, Rebuild stopped after 11 s with the
+"versions other than Default" error and changed nothing.
+
 
 The barrier `access` tag is stored in a field called `osm_access`, because `ACCESS` is an
 [Oracle SQL reserved word](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/Oracle-SQL-Reserved-Words.html).
