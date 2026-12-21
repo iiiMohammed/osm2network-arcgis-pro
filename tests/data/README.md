@@ -6,6 +6,14 @@
 | `quality-checks.osm` | A hand-written OSM XML file for the crossing, turn restriction and one-way checks of the data-quality report |
 | `base_template_pro37.xml` | A network dataset template exported by ArcGIS Pro 3.7, for the template tests |
 | `amsterdam-centre-roads.osm.pbf` | The `highway` ways of central Amsterdam and their nodes, for the reader, edge and real-data tests and the ArcGIS Pro smoke test |
+| `amsterdam-two-via-ways.osm` | [Restriction 11067270](https://www.openstreetmap.org/relation/11067270) with two via ways and a legal detour for the ArcGIS Pro test |
+
+The small Amsterdam XML fixtures are filtered from the
+[BBBike regional extract](https://download.bbbike.org/osm/bbbike/Amsterdam/Amsterdam.osm.pbf)
+dated 19 December 2026. They retain original IDs, geometry, member order and selected
+routing tags. Unrelated features, metadata and other restrictions are omitted. Use them
+for isolated regression tests only. Map data © OpenStreetMap contributors,
+[ODbL 1.0](https://www.openstreetmap.org/copyright).
 
 ## Why Amsterdam
 

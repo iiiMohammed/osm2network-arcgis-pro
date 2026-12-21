@@ -7,6 +7,8 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Import [turn restrictions through one or more ways](docs/data-model.md#turn-restrictions).
+  Update checks turn capacity before replacing existing roads.
 - Read more [OSM speed codes](docs/data-model.md#country-speed-codes) for Germany, France
   and Russia when calculating road speed limits and travel times.
 

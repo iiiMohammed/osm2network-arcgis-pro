@@ -131,6 +131,26 @@ def _is_enterprise(path):
     return False
 
 
+def _turn_fids(turns):
+    """Ordered edge ID slots in this turn source, including older two-edge schemas."""
+    fields = {f.name.lower() for f in arcpy.ListFields(turns)}
+    slots = []
+    while "edge%dfid" % (len(slots) + 1) in fields:
+        slots.append("Edge%dFID" % (len(slots) + 1))
+    return slots
+
+
+def _check_turn_capacity(source, turns):
+    """Reject a lossy reload before unregistering versioning or replacing any data."""
+    required = max((turn.edge_count for turn in turns), default=2)
+    capacity = len(_turn_fids(source))
+    if required > capacity:
+        raise arcpy.ExecuteError(
+            "This extract needs %d edges per turn, but %s supports %d. "
+            "Use Create OSM Network Dataset in a new geodatabase. No data was replaced."
+            % (required, source, capacity))
+
+
 def _link_turns(turns):
     """Update By Geometry on a turn feature class; warn about turns it could not link to edges."""
     result = arcpy.na.UpdateByGeometry(turns)
@@ -138,10 +158,15 @@ def _link_turns(turns):
         if result.getSeverity(i) == 1:
             arcpy.AddWarning(result.getMessage(i))
     total = unlinked = 0
-    with arcpy.da.SearchCursor(turns, ["Edge1FID", "Edge2FID"]) as cur:
-        for e1, e2 in cur:
+    slots = _turn_fids(turns)
+    # Update By Geometry can leave an unresolved suffix. Empty trailing slots are normal.
+    count_field = ["edge_count"] if arcpy.ListFields(turns, "edge_count") else []
+    with arcpy.da.SearchCursor(turns, slots + count_field) as cur:
+        for row in cur:
             total += 1
-            unlinked += e1 in (None, -1) or e2 in (None, -1)
+            expected = row[-1] if count_field else 2
+            if not expected or expected > len(slots) or any(fid in (None, -1) for fid in row[:expected]):
+                unlinked += 1
     if unlinked:
         arcpy.AddWarning("%d of %d turn restrictions are not linked to road edges and have no effect"
                          % (unlinked, total))
@@ -289,8 +314,10 @@ def _load_extras(roads, barriers, turns, spatial_ref, replace=False, versioned=F
     if not replace:
         arcpy.management.CreateFeatureclass(fds, os.path.basename(b_fc), "POINT", spatial_reference=spatial_ref)
         _add_fields(b_fc, E.BARRIER_FIELDS)
-        arcpy.na.CreateTurnFeatureClass(fds, os.path.basename(t_fc), 2)
-        _add_fields(t_fc, E.TURN_FIELDS)
+        # Use the Esri default of five slots unless the input needs a longer chain.
+        capacity = max(5, max((r.edge_count for r in turns), default=2))
+        arcpy.na.CreateTurnFeatureClass(fds, os.path.basename(t_fc), capacity)
+        _add_fields(t_fc, E.TURN_FIELDS + [("edge_count", "SHORT", None, "Expected edge count")])
     # sources of an existing network dataset can only be edited in an edit session
     editor = arcpy.da.Editor(os.path.dirname(fds)) if replace else None
     if editor:
@@ -304,10 +331,14 @@ def _load_extras(roads, barriers, turns, spatial_ref, replace=False, versioned=F
             for r in barriers:
                 g = arcpy.PointGeometry(arcpy.Point(r.lon, r.lat), wgs84).projectAs(spatial_ref)
                 cur.insertRow([g] + [r.values[k] for k in keep])
-        with arcpy.da.InsertCursor(t_fc, ["SHAPE@"] + [f[0] for f in E.TURN_FIELDS]) as cur:
+        count_field = ["edge_count"] if arcpy.ListFields(t_fc, "edge_count") else []
+        with arcpy.da.InsertCursor(t_fc, ["SHAPE@"] + [f[0] for f in E.TURN_FIELDS] + count_field) as cur:
             for r in turns:
                 line = arcpy.Polyline(arcpy.Array([arcpy.Point(x, y) for x, y in r.coords]), wgs84)
-                cur.insertRow([line.projectAs(spatial_ref)] + list(r.values))
+                values = list(r.values)
+                if count_field:
+                    values.append(r.edge_count)
+                cur.insertRow([line.projectAs(spatial_ref)] + values)
         if editor:
             editor.stopOperation()
             editor.stopEditing(True)
@@ -638,6 +669,7 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
                                 speed_profile, urban_density)
         if has_extras:
             turns = E.build_turns(edge_list, restrictions, log=_msg)
+            _check_turn_capacity(t_fc, turns)
         else:
             _msg("This network has no barrier and turn sources; create it again to add them.")
 

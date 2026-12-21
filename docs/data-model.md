@@ -336,24 +336,37 @@ so it stays off until the OD benchmark shows that it improves travel times.
 
 ## Turn restrictions
 
-Relations tagged `type=restriction` with a `from` way, a `via` node and a `to` way become turn
-features in `Roads_Turns`, linked to the edges with **Update By Geometry**:
+The toolbox reads [OSM restriction relations](https://wiki.openstreetmap.org/wiki/Relation:restriction)
+with a single `from` way, one `via` node or an ordered list of `via` ways, and a single
+`to` way. It builds turn features in `Roads_Turns` after splitting the roads.
 
-- `no_*` (`no_left_turn`, ...): the turn from the `from` edge to the `to` edge. A `no_u_turn`
-  whose `from` and `to` are the same way is a U-turn turn feature on that edge.
-- `only_*` (`only_straight_on`, ...): every other turn from the `from` edge at the via node,
-  including the U-turn back onto the `from` edge.
+- A `no_*` rule prohibits the specified movement. At a node, a `no_u_turn` can start and end
+  on the same edge. Across a median, the turn includes all connecting edges in travel order.
+- An `only_*` rule prohibits other exits from the approach, including a U-turn back onto the
+  approach. For a chain, each later exit is blocked only for traffic that followed the
+  corresponding part of the chain from that approach. The rule does not close the connecting
+  roads to traffic arriving from elsewhere.
 
-`restriction:motorcar`, `restriction:bicycle` (which win over a plain `restriction`) and `except=bicycle` (or `motorcar`, `vehicle`) set
-which modes a restriction applies to (fields `car_r` and `bike_r`); walking is never restricted.
-The `Driving: Not Allowed` and `Cycling: Not Allowed` restrictions are evaluated on the turns.
-Left out, and counted in the tool messages: restrictions with a via way, restrictions whose
-`from` or `to` way passes through the via node instead of ending there, and
-`restriction:conditional`.
+`restriction:motorcar`, `restriction:bicycle` and `except` select the affected modes
+(`car_r` and `bike_r`). Walking ignores these turns.
+
+[ArcGIS Pro multiedge turns](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/turns-in-the-network-dataset.html)
+must form a connected chain. Interior edges may be shared but cannot also be exterior edges.
+A reversal onto an interior edge cannot be encoded as another exit. Incomplete, ambiguous
+or conflicting chains are skipped. Check the tool messages for counts. The separate data
+quality report counts via ways without testing their geometry.
+
+New turn sources use [five edge slots by default](https://doc.esri.com/en/arcgis-pro/latest/tool-reference/network-analyst/create-turn-feature-class.html)
+and expand at creation to fit longer turns, up to 50 edges. After
+[Update By Geometry](https://doc.esri.com/en/arcgis-pro/latest/tool-reference/network-analyst/update-by-geometry.html)
+the toolbox checks the edge IDs up to each feature's `edge_count`, then rebuilds the network.
+**Update** keeps the existing capacity. If the extract needs more slots, Update stops before
+replacing any data. Use **Create** in a new geodatabase. Older two-edge networks still accept
+two-edge turns.
 
 ## Not included (yet)
 
-- Turn restrictions with a via way and conditional restrictions. Signal delays do not depend on
+- Conditional turn restrictions. Signal delays do not depend on
   the direction of travel (`traffic_signals:direction`).
 - Live traffic. The toolbox supports [historical traffic](traffic-profiles.md) in file
   geodatabases only.

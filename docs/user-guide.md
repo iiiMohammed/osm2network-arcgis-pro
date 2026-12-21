@@ -360,8 +360,10 @@ the URL you give it.
 **Which ArcGIS Pro versions are supported?** 3.x. The network is created from a template that
 your own ArcGIS Pro exports at run time, so it follows the schema of the version you run.
 
-**Are turn restrictions or traffic included?** The toolbox imports turn restrictions with a
-single via node. It applies delays at traffic controls. In a file geodatabase, you can add
+**Are turn restrictions or traffic included?** The toolbox imports [turn restrictions](data-model.md#turn-restrictions)
+through a node or a sequence of ways. If **Update** reports that the existing turn source
+has too few edge slots, run **Create** in a new geodatabase. The toolbox applies delays
+at traffic controls. In a file geodatabase, you can add
 [historical traffic](traffic-profiles.md) from a CSV. The toolbox does not include live traffic.
 
 **Can I change the speeds?** Yes. Default speeds per road class are in
