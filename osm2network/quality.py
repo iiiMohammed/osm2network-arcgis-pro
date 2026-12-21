@@ -13,6 +13,7 @@ The checks mirror the issue types that organised OSM editing teams fix in
 Saudi Arabia (missing roads, isolated highways, crossings without a shared
 node). See docs/quality-and-benchmark.md.
 """
+from collections import Counter
 import heapq
 import math
 import random
@@ -20,6 +21,7 @@ import random
 import numpy as np
 
 from . import edges as E
+from . import restrictions as R
 from . import rules
 
 __all__ = ["QUALITY_TAGS", "MAJOR", "RESTRICTION_VALUES", "build", "build_inputs", "read_restrictions", "analyze", "to_markdown",
@@ -28,9 +30,7 @@ __all__ = ["QUALITY_TAGS", "MAJOR", "RESTRICTION_VALUES", "build", "build_inputs
 # extra OSM keys the report needs on top of rules.TAGS
 QUALITY_TAGS = ("name:ar", "name:en", "lanes", "maxspeed:forward", "maxspeed:backward", "noexit",
                 "layer", "bridge", "tunnel", "covered")
-# restriction values listed on https://wiki.openstreetmap.org/wiki/Relation:restriction
-RESTRICTION_VALUES = ("no_right_turn", "no_left_turn", "no_u_turn", "no_straight_on", "only_right_turn",
-                      "only_left_turn", "only_u_turn", "only_straight_on", "no_entry", "no_exit")
+RESTRICTION_VALUES = rules.RESTRICTION_VALUES
 # road classes where a missing speed limit, name or one-way tag matters most
 MAJOR = ("motorway", "trunk", "primary", "secondary")
 ISSUE_FIELDS = ("issue", "osm_id", "highway", "lon", "lat", "detail")
@@ -114,6 +114,8 @@ def analyze(edges, tags, near_miss_m=5.0, boundary_m=200.0, max_issues_per_type=
     edges must come from build_edges (before keep_largest_components), tags maps
     OSM way id -> tags read with QUALITY_TAGS. restrictions is the list from
     read_restrictions(); without it the turn restriction checks are skipped.
+    snapshot can identify the extract (for example, a pinned checksum) in
+    each turn audit record. The audit describes prebuild geometry only.
     trip_pairs random driving trips between trip_km straight-line kilometres
     are timed both ways; trip_pairs=0 skips that check.
     """
@@ -204,7 +206,7 @@ def analyze(edges, tags, near_miss_m=5.0, boundary_m=200.0, max_issues_per_type=
     # ---- dead ends and near misses on the driving network
     dead, near = _dead_ends(edges, tags, near_miss_m, boundary_m, issue)
     crossings = _crossings(edges, tags, issue)
-    restr = _restrictions(edges, restrictions, issue) if restrictions is not None else None
+    restr = _restrictions(edges, restrictions, issue, snapshot) if restrictions is not None else None
     if restr is not None:
         restr["per_100_km"] = round(100.0 * restr["total"] / total["km"], 2) if total["km"] else 0.0
     trips = _asymmetric_trips(edges, trip_pairs, trip_km, trip_ratio, seed, issue) if trip_pairs else None
@@ -408,75 +410,55 @@ def _crossings(edges, tags, issue, cell_m=50.0):
     return out
 
 
-def _restrictions(edges, relations, issue):
-    """Check turn restriction relations against https://wiki.openstreetmap.org/wiki/Relation:restriction.
+def _restrictions(edges, relations, issue, snapshot=None):
+    """Check membership and simulate the import on the given network edges.
 
-    A relation needs a known restriction value, one "from" way (several only for
-    no_entry), one "to" way (several only for no_exit) and a "via" node or one or
-    more "via" ways; the from and to ways must start or end at the via node
-    (otherwise split them). Relations whose from or to way is not a road in the
-    extract (often cut by the extract edge) are counted as outside and not checked.
-    Via-way restrictions are counted; their geometry is not checked.
+    Source counts include a relation once even when it has many movements.
+    A movement can produce several records (modes, deviations) and more
+    than one relation can contribute to one deduplicated turn feature.
     """
-    at, ends_of, mid = {}, {}, {}   # node -> xy; way -> [first node, last node]; way -> xy
-    for e in edges:
-        if e.ends is None:
+    relations = list(relations)
+    referenced = {w for _, _, members in relations for t, w, _ in members if t == "way"}
+    nodes = {n for _, _, members in relations for t, n, role in members if t == "node" and role == "via"}
+    locations, ways = {}, {}
+    if referenced or nodes:
+        for e in edges:
+            if e.ends is None:
+                continue
+            wid = int(_v(e, "osm_id"))
+            if wid in referenced and wid not in ways:
+                ways[wid] = e.coords[len(e.coords) // 2]
+            if e.ends[0] in nodes:
+                locations[e.ends[0]] = e.coords[0]
+            if e.ends[1] in nodes:
+                locations[e.ends[1]] = e.coords[-1]
+
+    audit = []
+    pairs, out = R.normalize(relations, ways, audit)
+    turns = E.build_turns(edges, pairs, log=lambda _: None, audit=audit)
+    out["generated_turns"] = len(turns)
+    out["status_counts"] = dict(Counter(r["status"] for r in audit))
+    out["audit"] = audit
+    invalid = set()
+    reported = set()
+    by_id = {rid: (tags, members) for rid, tags, members in relations}
+    for row in audit:
+        row["snapshot"] = snapshot
+        rid, status = row["relation_id"], row["status"]
+        if status == "invalid":
+            invalid.add(rid)
+        if status in ("generated", "not_applicable", "redundant") or (rid, status) in reported:
             continue
-        wid = int(_v(e, "osm_id"))
-        a, b = e.ends
-        at[a], at[b] = e.coords[0], e.coords[-1]
-        if wid not in ends_of:
-            ends_of[wid] = [a, b, set()]
-            mid[wid] = e.coords[len(e.coords) // 2]
-        ends_of[wid][1] = b
-        ends_of[wid][2].update((a, b))
-    out = {"total": 0, "via_node": 0, "via_way": 0, "valid": 0, "invalid": 0, "outside": 0}
-    for rid, tags, members in relations:
-        out["total"] += 1
-        frm = [m[1] for m in members if m[0] == "way" and m[2] == "from"]
-        to = [m[1] for m in members if m[0] == "way" and m[2] == "to"]
-        via_n = [m[1] for m in members if m[0] == "node" and m[2] == "via"]
-        via_w = [m[1] for m in members if m[0] == "way" and m[2] == "via"]
-        values = [v for k, v in tags.items() if k.startswith("restriction") and k != "restriction:conditional"
-                  and not k.endswith(":conditional")]
-        if via_w and not via_n:
-            out["via_way"] += 1
-        elif via_n:
-            out["via_node"] += 1
-        if any(w not in ends_of for w in frm + to + via_w):
-            out["outside"] += 1
-            continue
-        value = values[0] if values else ""
-        problems = []
-        if any(v not in RESTRICTION_VALUES for v in values) or not values:
-            problems.append("unknown restriction value '%s'" % value)
-        if not frm or not to:
-            problems.append("no 'from' or no 'to' way")
-        if len(frm) > 1 and value != "no_entry":
-            problems.append("%d 'from' ways (only no_entry may have more than one)" % len(frm))
-        if len(to) > 1 and value != "no_exit":
-            problems.append("%d 'to' ways (only no_exit may have more than one)" % len(to))
-        if (len(via_n) == 1) == bool(via_w) or len(via_n) > 1:
-            problems.append("needs one 'via' node or one or more 'via' ways")
-        elif via_n:
-            v = via_n[0]
-            for role, ws in (("from", frm), ("to", to)):
-                for w in ws:
-                    first, last, nodes = ends_of[w]
-                    if v not in nodes:
-                        problems.append("'%s' way %d does not reach the via node" % (role, w))
-                    elif v not in (first, last):
-                        problems.append("'%s' way %d is not split at the via node" % (role, w))
-        if not problems:
-            out["valid"] += 1
-            continue
-        out["invalid"] += 1
-        xy = at.get(via_n[0]) if via_n else None
-        if xy is None and (frm or to or via_w):
-            xy = mid[(frm or to or via_w)[0]]
+        reported.add((rid, status))
+        tags, members = by_id[rid]
+        xy = next((locations[n] for t, n, role in members if t == "node" and role == "via" and n in locations), None)
         if xy is None:
-            continue  # nothing on the roads to place the issue at (e.g. only a via node off the roads)
-        issue("restriction_invalid", rid, value, xy[0], xy[1], "relation %d: %s" % (rid, "; ".join(problems)))
+            xy = next((ways[w] for t, w, _ in members if t == "way" and w in ways), None)
+        if xy is not None:
+            value = next((tags[k] for k in rules.CAR_RESTRICTION_KEYS + rules.BIKE_RESTRICTION_KEYS if k in tags), "")
+            issue("restriction_" + status, rid, value[:32], *xy, "relation %d: %s" % (rid, row["reason"]))
+    out["invalid"] = len(invalid)
+    out["valid"] = out["total"] - out["outside"] - out["invalid"]
     return out
 
 
@@ -614,9 +596,13 @@ def to_markdown(summary, title="OSM data-quality report"):
                      % (x["car"], x["other"]))
     r = s.get("restrictions")
     if r is not None:
-        lines.append("Turn restrictions: %d (%.2f per 100 driving km): %d via a node, %d via a way; %d valid, "
-                     "%d invalid, %d cut by the extract edge." % (r["total"], r["per_100_km"], r["via_node"],
+        lines.append("Turn restrictions: %d (%.2f per 100 driving km): %d via a node, %d via a way; %d structurally valid, "
+                     "%d invalid, %d missing source ways." % (r["total"], r["per_100_km"], r["via_node"],
                                                                   r["via_way"], r["valid"], r["invalid"], r["outside"]))
+        if "generated_turns" in r:
+            lines.append("Prebuild: %d distinct turn features. Movement and mode records: %s. "
+                         "Linkage and solver results require separate checks in ArcGIS Pro." %
+                         (r["generated_turns"], ", ".join("%s %d" % kv for kv in sorted(r["status_counts"].items())) or "none"))
     t = s.get("trips")
     if t is not None:
         lines.append("Trips timed both ways: %d; %d (%.1f%%) take more than %g x longer one way; %d one-way roads "

@@ -1,4 +1,5 @@
 """Turn restrictions whose via members are one or more ways."""
+import numpy as np
 import pytest
 
 from osm2network import edges as E
@@ -35,8 +36,12 @@ def test_only_blocks_early_and_final_exits_for_the_original_approach():
     es = [edge(10, 0, 1), edge(20, 1, 2), edge(20, 2, 3), edge(30, 3, 4),
           edge(40, 1, 5), edge(41, 2, 6), edge(42, 3, 7)]
     r = restriction(value="only_straight_on", **{"except": "bicycle;psv"})
-    turns = E.build_turns(es, [r])
+    audit = []
+    turns = E.build_turns(es, iter([r]), audit=audit)
     assert [t.edge_count for t in turns] == [2, 2, 3, 4]
+    assert {row["movement_id"] for row in audit if row["status"] == "unsupported"} == {
+        "0/10/1/20/2/20/1", "0/10/1/20/2/20/3/20/2"
+    }
     assert all(t.values[2:] == (1, 0) for t in turns)
     assert all(t.coords[0] == E.turn_point(point(1), point(0)) for t in turns)
     assert [t.coords[-1] for t in turns] == [E.turn_point(point(a), point(b))
@@ -81,7 +86,11 @@ def test_arcgis_edge_limit():
     assert turn.edge_count == 50
     too_long = es + [edge(20, 49, 50), edge(30, 50, 51), edge(40, 1, 52)]
     messages = []
-    assert not E.build_turns(too_long, [restriction()], log=messages.append)
+    audit = []
+    assert not E.build_turns(too_long, [restriction()], log=messages.append, audit=audit)
+    assert [r["status"] for r in audit] == ["over_limit", "over_limit"]
+    with pytest.raises(ValueError, match="relation 100 needs 51 edges"):
+        E.build_turns(too_long, [restriction()], strict=True)
     assert "0 converted, 1 skipped (1 over edge limit" in messages[0]
     assert not E.build_turns(too_long, [restriction(value="only_straight_on")])  # no partial prefix bans
 
@@ -97,5 +106,34 @@ def test_shared_interior_is_legal_but_duplicate_exterior_pair_is_not():
     es = [edge(10, 0, 1), edge(20, 1, 2), edge(30, 2, 3), edge(40, 2, 4), edge(21, 1, 2)]
     shared = (101, {"restriction": "no_left_turn"}, 10, (20,), 40)
     conflict = (102, {"restriction": "no_left_turn"}, 10, (21,), 30)
-    turns = E.build_turns(es, [restriction(), shared, conflict])
+    audit = []
+    turns = E.build_turns(es, [restriction(), shared, conflict], audit=audit)
+    assert [(r["relation_id"], r["mode"]) for r in audit if r["status"] == "conflict"] == [
+        (102, "car"), (102, "bike")
+    ]
     assert [t.values[0] for t in turns] == [100, 101]
+
+
+@pytest.mark.parametrize("count", [2, 5, 50])
+def test_strict_capacity_and_ordered_nodes(count):
+    es = [edge(10, 0, 1)] + [edge(20, i, i + 1) for i in range(1, count - 1)]
+    es.append(edge(30, count - 1, count))
+    audit = []
+    turn, = E.build_turns(es, [restriction(1 if count == 2 else (20,))], audit=audit, strict=True)
+    assert turn.edge_count == count
+    assert [r["status"] for r in audit] == ["generated", "generated"]
+    assert list(map(int, audit[0]["movement_id"].split("/")[::2])) == list(range(count + 1))
+
+
+def test_reversing_through_roundabout_requires_a_mode_exception():
+    tags = {"highway": "residential"}
+    ways = [(10, tags, [0, 1]), (20, {**tags, "junction": "roundabout", "oneway:bicycle": "no"}, [2, 1]),
+            (30, tags, [2, 3])]
+    ids = np.arange(4)
+    es = E.build_edges(ways, ids, 4.9 + ids / 1000, np.full(4, 52.37))
+    audit = []
+    turn, = E.build_turns(es, [restriction()], audit=audit)
+    assert turn.values[2:] == (0, 1)
+    assert [(r["mode"], r["status"], r["reason"]) for r in audit] == [
+        ("car", "untraversable", "wrong direction on way 20"), ("bike", "generated", "no_u_turn")
+    ]
