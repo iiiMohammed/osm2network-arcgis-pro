@@ -190,3 +190,63 @@ def test_zone_limit_and_access_are_separate():
     tags = {"highway": "residential", "maxspeed:type": "DE:bicycle_road", "motor_vehicle": "no"}
     assert rules.maxspeed(tags) == 30
     assert not rules.modes(tags)[0]
+
+
+@pytest.mark.parametrize("value,minutes", [
+    ("5", 5), ("07", 7), ("90", 90), (" 1:15 ", 75), ("00:05", 5), ("48:00", 2880),
+    ("0:01:30", 1.5), ("02:45:15", 165.25), ("00:00:01", 1 / 60),
+])
+def test_ferry_duration(value, minutes):
+    assert rules.duration_minutes(value) == pytest.approx(minutes)
+
+
+@pytest.mark.parametrize("value", [
+    None, "", "0", "00:00", "00:00:00", "1:2", "1:60", "01:01:60", "01:02:03:04", "-1", "1.5", "5 min", "inf",
+])
+def test_invalid_ferry_duration(value):
+    assert rules.duration_minutes(value) is None
+
+
+@pytest.mark.parametrize("tags,car,foot,bike", [
+    ({}, True, True, True),
+    ({"motor_vehicle": "no"}, False, True, True),
+    ({"vehicle": "no", "motorcar": "yes"}, True, True, False),
+    ({"access": "no", "foot": "yes"}, False, True, False),
+    ({"access": "no", "bicycle": "yes"}, False, False, True),
+    ({"access": "no", "vehicle": "yes", "motorcar": "no"}, False, False, True),
+    ({"foot": "no", "bicycle": "no"}, True, False, False),
+    ({"foot": "yes"}, False, True, True),
+    ({"bicycle": "designated", "access": "yes"}, False, True, True),
+    ({"ferry": "primary", "foot": "yes"}, True, True, True),
+    ({"ferry": "primary", "motor_vehicle": "no"}, False, True, True),
+    ({"ferry": "path"}, False, True, True),
+    ({"ferry": "cycleway"}, False, True, True),
+    ({"ferry": "footway", "highway": "primary"}, False, True, True),
+    ({"ferry": "footway", "motor_vehicle": "yes"}, True, True, True),
+    ({"area": "yes", "highway": "pedestrian"}, False, False, False),
+    ({"access": "no"}, False, False, False),
+])
+def test_ferry_access(tags, car, foot, bike):
+    tags = {"route": "ferry", **tags}
+    assert rules.modes(tags) == (car, foot, rules.FERRY_SPEED if bike else None)
+    assert rules.is_routable(tags) == (car or foot or bike)
+
+
+def test_ferry_private_and_direction():
+    tags = {"route": "ferry", "access": "private", "foot": "yes", "motor_vehicle": "customers"}
+    assert rules.access(tags) == ((True, True, 5.0), (True, False, True))
+    assert rules.oneway({"route": "ferry", "highway": "motorway"}) == "B"
+    reverse = {"route": "ferry", "oneway": "-1", "oneway:bicycle": "no"}
+    assert rules.oneway(reverse) == "TF"
+    assert rules.oneway(reverse, for_bike=True) == "B"
+
+
+def test_ferry_detection_and_default_speed():
+    assert {"route", "duration", "ferry"} <= set(rules.TAGS)
+    for tags in ({"ferry": "primary"}, {"route": "bus", "foot": "yes"}, {"amenity": "ferry_terminal"}):
+        assert not rules.is_ferry(tags)
+        assert not rules.is_routable(tags)
+    tags = {"route": "ferry", "highway": "service", "service": "alley", "maxspeed": "3"}
+    assert rules.is_ferry(tags)
+    for profile in rules.SPEED_PROFILES:
+        assert rules.car_speed(tags, profile, area="urban") == rules.FERRY_SPEED == 5.0

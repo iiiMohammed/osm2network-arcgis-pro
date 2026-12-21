@@ -140,6 +140,7 @@ COUNTRY_ZONE_SPEEDS = {
     "RU": {"urban": 60, "rural": 90, "motorway": 110, "living_street": 20},
 }
 
+FERRY_SPEED = 5.0    # km/h when duration is missing (OSRM profiles/car.lua route_speeds)
 WALK_SPEED = 5.0     # km/h
 BIKE_SPEED = 15.0    # km/h
 BIKE_PUSH = 6.0      # km/h, pushing the bike on footways
@@ -165,7 +166,7 @@ BARRIER_NO = {"no", "private", "agricultural", "forestry", "delivery"}
 
 # tags copied from OSM; everything else is dropped. Every key read by modes(),
 # oneway() or car_speed() must be listed here or it has no effect on the edges.
-TAGS = ("highway", "name", "ref", "oneway", "oneway:bicycle", "cycleway", "junction",
+TAGS = ("highway", "route", "ferry", "duration", "name", "ref", "oneway", "oneway:bicycle", "cycleway", "junction",
         "maxspeed", "maxspeed:forward", "maxspeed:backward", "maxspeed:type", "source:maxspeed", "access",
         "motor_vehicle", "motorcar",
         "vehicle", "foot", "bicycle", "service", "area", "motorroad", "surface", "tracktype", "toll",
@@ -175,8 +176,30 @@ TAGS = ("highway", "name", "ref", "oneway", "oneway:bicycle", "cycleway", "junct
 WALK_AREAS = {"pedestrian", "footway", "platform"}
 
 
+def is_ferry(tags):
+    return tags.get("route") == "ferry"
+
+
+def duration_minutes(value):
+    """OSM ferry duration as minutes: M, MM, H:MM or HH:MM with optional seconds.
+
+    Hours may exceed 23 (https://wiki.openstreetmap.org/wiki/Tag:route%3Dferry).
+    """
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r"([0-9]{1,2})(?::([0-5][0-9])(?::([0-5][0-9]))?)?", value.strip())
+    if not match:
+        return None
+    first, minutes, seconds = match.groups()
+    if minutes is None:
+        return float(first) or None
+    return int(first) * 60 + int(minutes) + int(seconds or 0) / 60.0 or None
+
+
 def is_routable(tags):
     """True for ways that at least one travel mode can use."""
+    if is_ferry(tags):
+        return any(modes(tags))
     if "highway" not in tags:
         return False
     if tags.get("area") == "yes" and tags["highway"] not in WALK_AREAS:
@@ -224,7 +247,7 @@ def oneway(tags, for_bike=False):
     if for_bike:
         if tags.get("oneway:bicycle") in ("no", "0", "false"):
             return "B"
-        if tags.get("cycleway") in ("opposite", "opposite_lane", "opposite_track"):
+        if not is_ferry(tags) and tags.get("cycleway") in ("opposite", "opposite_lane", "opposite_track"):
             return "B"
     v = tags.get("oneway")
     if v in ("yes", "1", "true"):
@@ -232,6 +255,8 @@ def oneway(tags, for_bike=False):
     if v in ("-1", "reverse"):
         return "TF"
     if v in ("no", "0", "false", "alternating"):
+        return "B"
+    if is_ferry(tags):
         return "B"
     if tags.get("junction") in ("roundabout", "circular"):
         return "FT"
@@ -254,6 +279,20 @@ FOOT_KEYS = ("foot", "access")
 BIKE_KEYS = ("bicycle", "vehicle", "access")
 
 
+def _ferry_cars(tags):
+    """Infer car access only when there is no vehicle-specific permission."""
+    if _access(tags, CAR_KEYS[:-1]) in YES | PRIVATE:
+        return True
+    ferry = tags.get("ferry")
+    if ferry in OSRM_SPEEDS:
+        return True
+    if ferry in {"footway", "pedestrian", "cycleway", "path", "steps", "bridleway"}:
+        return False
+    # A bare ferry may carry all modes. Passenger tags alone suggest a
+    # non-car crossing, even when access is generally open.
+    return tags.get("foot") not in YES and tags.get("bicycle") not in YES
+
+
 def access(tags):
     """Per-mode access: ((car, foot, bike) allowed, (car, foot, bike) private).
 
@@ -263,6 +302,12 @@ def access(tags):
     hw = tags.get("highway")
     is_area = tags.get("area") == "yes"
     car_v, foot_v, bike_v = _access(tags, CAR_KEYS), _access(tags, FOOT_KEYS), _access(tags, BIKE_KEYS)
+
+    if is_ferry(tags):
+        car = not is_area and car_v not in NO and tags.get("oneway") != "reversible" and _ferry_cars(tags)
+        foot = not is_area and foot_v not in FOOT_NO
+        bike = FERRY_SPEED if not is_area and bike_v not in NO else None
+        return (car, foot, bike), (car and car_v in PRIVATE, foot and foot_v in PRIVATE, bool(bike) and bike_v in PRIVATE)
 
     car = hw in OSRM_SPEEDS and not is_area and car_v not in NO
     if hw == "service" and tags.get("service") == "emergency_access" and car_v not in YES:
@@ -331,6 +376,8 @@ def car_speed(tags, profile=DEFAULT_PROFILE, *, area="rural"):
     OSRM surface and tracktype caps.
     """
     hw = tags.get("highway")
+    if is_ferry(tags):
+        return FERRY_SPEED
     if hw not in OSRM_SPEEDS:
         return 0
     country = SPEED_PROFILES.get(profile, SPEED_PROFILES[DEFAULT_PROFILE])
