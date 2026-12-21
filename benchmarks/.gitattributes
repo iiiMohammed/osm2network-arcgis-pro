@@ -1,0 +1,2 @@
+# The pinned benchmark hashes cover the exact UTF-8 files.
+*.csv text eol=lf
