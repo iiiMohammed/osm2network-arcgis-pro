@@ -37,6 +37,8 @@ The network has six travel modes. Only **Driving With Hierarchy** uses the hiera
 
 Restrictions, U-turn policy and speeds of each mode: [Data model](data-model.md).
 
+![Travel modes returned by the service: only Driving With Hierarchy uses the hierarchy](images/svc-travel-modes.png)
+
 A client can list the modes of a service:
 
 - Map service with network analysis (Option B): `GET .../NAServer/Route/retrieveTravelModes?f=json`
@@ -156,6 +158,14 @@ site and each request sent 10 times after one warm-up request (p50, server side 
 | Service area, Standard | 134 ms | 898 vertices |
 | Service area, Generalized | 74 ms | 416 vertices; outer 15 min area 46.6 km² against 33.4 km² |
 | Service area, High | 1,176 ms | 8,977 vertices |
+
+The images below are drawn from the service's own responses (route and polygon geometry).
+
+![The route with the largest difference among 190: exact Driving 14.11 min, Driving With Hierarchy 14.39 min](images/svc-route-exact-vs-hierarchy.png)
+
+![Service areas 5, 10 and 15 minutes: standard (exact) and generalized (fast)](images/svc-sa-standard-vs-generalized.png)
+
+![Service areas 5, 10 and 15 minutes: standard and high detail](images/svc-sa-polygon-detail.png)
 
 So a client switches between exact and fast per request, without republishing. Generalized
 service areas can cover noticeably more area than standard ones (here +40% for the 15 minute
