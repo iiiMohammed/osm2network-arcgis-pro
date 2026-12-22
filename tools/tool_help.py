@@ -363,6 +363,8 @@ TOOLS = {
             "without staging, overwriting or publishing. Preview Publish is local and writes no files.",
             "Only use trusted HTTPS endpoints. An administrator or publisher needs access to the target "
             "folder, uploads, service properties and manifest. The server requires Network Analyst.",
+            "If a publication job stops responding, the tool keeps its upload and reports the job ID. Check "
+            "the job on the server before publishing again.",
         ],
         "tags": ["publish", "routing services", "ArcGIS Enterprise", "NAServer", "service definition"],
         "params": {
@@ -376,8 +378,9 @@ TOOLS = {
             "password": ("Used for this sign-in only. Never written to the report.", None),
             "datastore_id": ("Registered folder item ID for a file geodatabase or database item ID for .sde.", None),
             "datastore_folder": ("Local folder mapped to the server data store for a file geodatabase.", None),
-            "copy_data": ("Copy the file geodatabase to a new location in the registered folder. Updating the "
-                          "original will not change that copy.", None),
+            "copy_data": ("Copy the file geodatabase to a new location in the registered folder. For a subfolder, "
+                          "also set the network path from the registered root. Updating the original will not "
+                          "change that copy.", None),
             "network_path": ("Relative path starting with /. Preserve qualified database and owner names for .sde.", None),
             "service_folder": ("An empty folder for the utility suite or an existing folder for a standalone service.", None),
             "solvers": ("Enterprise services to publish. Select all for standard clients.", None),

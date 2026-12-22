@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Publishing keeps following a job when a status check fails briefly, such as an HTTP 502.
+  It deletes the uploaded service definition or suite configuration file only after the job
+  is known to have ended. Otherwise it keeps the upload and reports the job ID, the job
+  status URL and the upload ID.
+- The report no longer calls the network source verified from its name and `byReference`
+  alone. It shows the dataset and database location in the server manifest and warns when
+  that location differs from the publisher's or cannot be compared. A different owner in
+  the same database is an error.
+- **Copy the Geodatabase to the Data Store Folder** accepts a network path below the
+  registered root when the copy goes into a subfolder.
+- Service validation accepts the numeric informative message types of network analysis
+  services. Warnings and errors still fail the check.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

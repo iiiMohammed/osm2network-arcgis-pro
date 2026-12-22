@@ -130,12 +130,19 @@ def test_failed_solve_despite_successful_response(solver, output):
     {"error": {"message": "private"}}, {"exceededTransferLimit": True},
     {"messages": [{"type": "esriNAServerMessageTypeWarning", "description": "private"}]},
     {"messages": [{"type": "esriNAServerMessageTypeError", "description": "private"}]},
+    *({"messages": [{"type": kind, "description": "private"}]} for kind in (-1, 50, 100, 101, 200, True, None)),
 ])
 def test_service_warnings_and_errors_cannot_be_hidden_by_a_valid_feature(body):
     response = dict(reply("odLines", {"Total_DriveTime": 1}), **body)
     with pytest.raises(ValueError, match=OD) as error:
         checks.validate(lambda *_: response, BASE, POINTS, [OD])
     assert "private" not in str(error.value)
+
+
+@pytest.mark.parametrize("kind", [0, 1, 2, 3, "esriJobMessageTypeInformative"])
+def test_informative_messages_are_accepted(kind):
+    response = dict(reply("odLines", {"Total_DriveTime": 1}), messages=[{"type": kind, "description": "note"}])
+    assert checks.validate(lambda *_: response, BASE, POINTS, [OD])[OD]["totals"] == {"Total_DriveTime": 1}
 
 
 def test_transport_error_keeps_credentials_private():

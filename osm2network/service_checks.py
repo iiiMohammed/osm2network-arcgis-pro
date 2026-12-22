@@ -69,6 +69,17 @@ def _request(solver, a, b, enterprise):
         origins=_locations(a), destinations=_locations(b), outputType="esriNAODOutputNoLines")
 
 
+def _informative(message):
+    """NAServer uses numbers: 0 to 3 are informative, 50 is a warning, 100 and above are errors.
+
+    Esri's JavaScript SDK documents the same values in rest/support/NAMessage.
+    """
+    kind = message.get("type") if isinstance(message, dict) else None
+    if type(kind) is int:
+        return 0 <= kind <= 3
+    return str(kind).lower().endswith(("informative", "info"))
+
+
 def _response(post, url, name, **fields):
     try:
         data = post(url, dict(fields, f="json"))
@@ -78,9 +89,7 @@ def _response(post, url, name, **fields):
     if not isinstance(data, dict) or "error" in data or data.get("exceededTransferLimit"):
         raise ValueError(f"{name} returned an error or incomplete response.")
     messages = data.get("messages", [])
-    if not isinstance(messages, list) or any(
-            not isinstance(m, dict) or not str(m.get("type")).lower().endswith(("informative", "info"))
-            for m in messages):
+    if not isinstance(messages, list) or not all(map(_informative, messages)):
         raise ValueError(f"{name} returned a warning or error. Check the locations and server logs.")
     return data
 
