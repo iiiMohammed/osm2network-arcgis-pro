@@ -577,31 +577,40 @@ CAR_RESTRICTION_KEYS = ("restriction:motorcar", "restriction:motor_vehicle", "re
 BIKE_RESTRICTION_KEYS = ("restriction:bicycle", "restriction:vehicle", "restriction")
 
 
+# Explicit values, not a prefix match. For example no_right_turn_on_red
+# must not become an unconditional prohibition.
+# https://wiki.openstreetmap.org/wiki/Relation:restriction
+RESTRICTION_VALUES = ("no_right_turn", "no_left_turn", "no_u_turn", "no_straight_on", "only_right_turn",
+                      "only_left_turn", "only_u_turn", "only_straight_on", "no_entry", "no_exit")
+
+
 def is_restriction(tags):
-    return tags.get("type") == "restriction" and any(k.startswith("restriction") and k != "restriction:conditional"
-                                                     for k in tags)
+    # Keep even malformed or conditional-only relations for the data-quality report.
+    return tags.get("type") == "restriction"
+
+
+def restriction_modes(tags):
+    """Static restriction per mode, including the reason a mode does not apply."""
+    exceptions = {v.strip() for v in tags.get("except", "").split(";")}
+    for mode, keys in (("car", CAR_RESTRICTION_KEYS), ("bike", BIKE_RESTRICTION_KEYS)):
+        value = next((tags[k] for k in keys if k in tags), None)
+        if any(k.split(":")[-1] in exceptions for k in keys[:-1]):
+            yield mode, None, "except"
+        elif value is None:
+            yield mode, None, "no static rule for this mode"
+        elif value not in RESTRICTION_VALUES:
+            yield mode, None, "unknown restriction value '%s'" % value
+        else:
+            yield mode, value, ""
 
 
 def restriction(tags):
-    """(kind, car, bike) for a restriction relation, or None.
+    """(kind, car, bike) if one kind covers the modes, else None.
 
-    kind is "no" (the turn is forbidden) or "only" (every other turn is);
-    car and bike say which modes it applies to. Walking is never restricted.
+    The turn builder uses restriction_modes directly so a mode-specific
+    prohibition and a mandatory movement for the other mode stay distinct.
     """
-    except_ = {v.strip() for v in tags.get("except", "").split(";")}
-
-    def kind_for(keys):
-        for k in keys:
-            v = tags.get(k, "")
-            if v.startswith("no_"):
-                return "no"
-            if v.startswith("only_"):
-                return "only"
+    modes = {mode: value.split("_", 1)[0] for mode, value, _ in restriction_modes(tags) if value}
+    if len(set(modes.values())) != 1:
         return None
-
-    car_kind = None if except_ & {"motorcar", "motor_vehicle", "vehicle"} else kind_for(CAR_RESTRICTION_KEYS)
-    bike_kind = None if except_ & {"bicycle", "vehicle"} else kind_for(BIKE_RESTRICTION_KEYS)
-    kind = car_kind or bike_kind
-    if not kind or (car_kind and bike_kind and car_kind != bike_kind):
-        return None
-    return kind, car_kind == kind, bike_kind == kind
+    return next(iter(modes.values())), "car" in modes, "bike" in modes

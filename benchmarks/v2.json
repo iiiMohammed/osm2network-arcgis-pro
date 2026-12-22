@@ -1,0 +1,247 @@
+{
+  "cities_sha256": "cbec8aa876437770177b9b538c17c30b77e255d40495ccdc8364c7fc0e2fe7c8",
+  "license": "OSM contributors, ODbL 1.0, https://www.openstreetmap.org/copyright",
+  "baseline": "324b436ffdf5719d8931ecbf3e172be5b47c7587",
+  "snapshot": "2026-12-20T21:21:20Z",
+  "osmium": "1.19.1",
+  "sources": {
+    "gcc-states": [
+      {
+        "url": "https://download.geofabrik.de/asia/gcc-states/gcc-states-261220.osm.pbf",
+        "sha256": "7f3ec7c1e2770de087bf8d310efd9975e26d8145fe044d08b671a3570352f1a1"
+      }
+    ],
+    "greater-london": [
+      {
+        "url": "https://download.geofabrik.de/europe/united-kingdom/england/greater-london/greater-london-261220.osm.pbf",
+        "sha256": "44e5847a31edf39ba33bda9dc57d99d9b45a17ae1d4835cb408190011b9efa1b"
+      }
+    ],
+    "berlin": [
+      {
+        "url": "https://download.geofabrik.de/europe/germany/berlin/berlin-261220.osm.pbf",
+        "sha256": "690a215b637dfee2705151c68edcb2ea79e934aae5a955e5999231de3ff5ef1d"
+      }
+    ],
+    "district-of-columbia": [
+      {
+        "url": "https://download.geofabrik.de/north-america/us/district-of-columbia/district-of-columbia-261220.osm.pbf",
+        "sha256": "fb4d99045811698b1e27b7b458889f7bcf363ca9b9b3cf2ee6c41f3a842b2676"
+      },
+      {
+        "url": "https://download.geofabrik.de/north-america/us/maryland/maryland-261220.osm.pbf",
+        "sha256": "0056f6cdbae7162790352849ed098715b86c9d2dabae1294a8d273b50eb4280d"
+      },
+      {
+        "url": "https://download.geofabrik.de/north-america/us/virginia/virginia-261220.osm.pbf",
+        "sha256": "a5616304d4465f86d6799d965e4958fd6bd938875c95bab6eb0ddadb0a063907"
+      }
+    ],
+    "malaysia-singapore-brunei": [
+      {
+        "url": "https://download.geofabrik.de/asia/malaysia-singapore-brunei/malaysia-singapore-brunei-261220.osm.pbf",
+        "sha256": "6ad8b083cfd09d6fec686a60e2043652e7cc7b7d235f9cceceb32fec38ee4cf9"
+      }
+    ],
+    "egypt": [
+      {
+        "url": "https://download.geofabrik.de/africa/egypt/egypt-261220.osm.pbf",
+        "sha256": "4e1ed60d90b8551ccb7041ecb65a91a49e00b4a2a09b071716e36a8ce77e1590"
+      }
+    ]
+  },
+  "replay": {
+    "python": "3.11.18",
+    "numpy": "2.4.6",
+    "scipy": "1.17.1",
+    "command": "python tools/od_benchmark.py check --osm {city}.osm.pbf --od benchmarks/od/{city}.csv --profile \"{profile}\" --json od-{city}.json --gate"
+  },
+  "pyosmium": "4.4.0",
+  "prepare": "python tools/benchmark_data.py prepare --series v2 --sources {sources} --data {output}",
+  "cities": {
+    "khobar": {
+      "region": "gcc-states",
+      "halo_km": 5,
+      "pbf_sha256": "88b75f37d2edeb553cc401a82a2f8fb9fe3071a85497b9f2bafaecc9c061d1b4",
+      "od_sha256": "7c49386adedbb1a977bd24f4913de53a423696665426224b185ad533837a1823",
+      "core": {
+        "restriction": 88,
+        "ferry_way": 0,
+        "ferry_relation": 0,
+        "other_restriction": 0,
+        "conditional_only": 0,
+        "inventory_sha256": "1554387761361790d27944d4f0f5dfe2518c9ce456cdecfd2c4ba9ccf2089e9b"
+      },
+      "core_pbf_sha256": "9088352237cfc7a9b17b240fed87feb9d4329b539ed858e40b514aefac7d3de4",
+      "narrow": {
+        "halo_km": 2.0,
+        "pbf_sha256": "e9437cb611e2bdc4e27fac7f8316f9b84526af3c744ac638bd977b9719d91f3e"
+      },
+      "wide": {
+        "halo_km": 10.0,
+        "pbf_sha256": "9d105142e6fa97f29f30de77c53308afec427fb38d6ffeb5b8ade9dc24ecbd4c"
+      }
+    },
+    "riyadh": {
+      "region": "gcc-states",
+      "halo_km": 5,
+      "pbf_sha256": "b50bc4936cae29e3b36f00bd92749f88dcc980b4b4286d01f0e00f27aee5ab29",
+      "od_sha256": "8b3b563511a467c9ec1e26bd6be3f33b07deaf126692d394b5528d16d85109e9",
+      "core": {
+        "restriction": 331,
+        "ferry_way": 0,
+        "ferry_relation": 0,
+        "other_restriction": 0,
+        "conditional_only": 0,
+        "inventory_sha256": "1cbe618a016779d829585eb634d80a7832b56da983823e3a0230877817e563df"
+      },
+      "core_pbf_sha256": "0a11aa80da12a4e0fbf08d0af1aea7e08701197ecfba0b79ffe341fd0f8d012c",
+      "narrow": {
+        "halo_km": 2.0,
+        "pbf_sha256": "d152ef49895e327720541f5b721a6f727e30e2901efc490a5a5fdb64b987cbe6"
+      },
+      "wide": {
+        "halo_km": 10.0,
+        "pbf_sha256": "9bd86d841c09d49a3a14c5d37d7efb56060828fd41951bf0eb83c15811e82876"
+      }
+    },
+    "dubai": {
+      "region": "gcc-states",
+      "halo_km": 5,
+      "pbf_sha256": "9cd4e6547a3a45c82a0aa7dcae05c879d991d1884ed3e70069a88d7e97f327d3",
+      "od_sha256": "d90226f30fb186d82c7202d080c18c8c6d942d781f5f9dcf327ea005cd033d05",
+      "core": {
+        "restriction": 4886,
+        "ferry_way": 22,
+        "ferry_relation": 1,
+        "other_restriction": 0,
+        "conditional_only": 1,
+        "inventory_sha256": "96ef383922a1fd99fc036106fbf817fc1c7f9b2ce48c109395e839498ffbde3b"
+      },
+      "core_pbf_sha256": "b62671e8f03fe744b279ad0a0337a6b557344ea336376a0059ad6e5653805fc4",
+      "narrow": {
+        "halo_km": 2.0,
+        "pbf_sha256": "cadda1830e9e6ca9b29536ccb043848a1dfa4decea4bdb8798ab0f412b4dfd56"
+      },
+      "wide": {
+        "halo_km": 10.0,
+        "pbf_sha256": "951e410b6c3996a49a36fd5e77eaa76c7c47500fc3ef56d343999e9717abc1a9"
+      }
+    },
+    "london": {
+      "region": "greater-london",
+      "halo_km": 5,
+      "pbf_sha256": "7a0130877f989e341b3cc19bc4c400429da884b482b92af68b133babc55cbf4a",
+      "od_sha256": "f175bc40dd3be217e234c29dbb879a8e98b2dd95e57fb032db66c000f4d2ae47",
+      "core": {
+        "restriction": 2747,
+        "ferry_way": 29,
+        "ferry_relation": 23,
+        "other_restriction": 2,
+        "conditional_only": 13,
+        "inventory_sha256": "9e2bf35e0a531c3c053602224d98725e75615380538a78149be2b233067ac173"
+      },
+      "core_pbf_sha256": "dce34d45f7bf278c00ada8d4a4252cca294a7966f15ff5581b970d6b26eb0cdf",
+      "narrow": {
+        "halo_km": 2.0,
+        "pbf_sha256": "31890c16d457cdb0dd63914519bf6076fe73d4458ee9935c4eb5147fa51038b2"
+      },
+      "wide": {
+        "halo_km": 7.5,
+        "pbf_sha256": "234f9b7321b56bbbd5777bda28889a8cde876fc5cfb8958653f860fcaacac8ca"
+      }
+    },
+    "berlin": {
+      "region": "berlin",
+      "halo_km": 5,
+      "pbf_sha256": "609691f6ed5da36e7b83a181f7db7ec0af9cee79db2cc8895a114432e36e0f51",
+      "od_sha256": "09e387201ed47281cfb19b6e6ff0bfb3a599cb10e5d0a6d007ce1b3eea97ccac",
+      "core": {
+        "restriction": 1030,
+        "ferry_way": 2,
+        "ferry_relation": 2,
+        "other_restriction": 0,
+        "conditional_only": 0,
+        "inventory_sha256": "f2884fb86d52c596ee328a2486e504177f957f8ea5c03cb1048b7faf7fd739ae"
+      },
+      "core_pbf_sha256": "16f8766966d6bd1b8cccd400850b530e6996f09cbd6cd4983c2a484397f26b5a",
+      "narrow": {
+        "halo_km": 2.0,
+        "pbf_sha256": "7cef361ec56c9462bc04e0a38396965f7670dcbda8f0a17aaabc9848e69b1644"
+      },
+      "wide": {
+        "halo_km": 5.25,
+        "pbf_sha256": "871a4460b4e397bfdab3a8409f680876186ff65aab8585b1861444e057d5cfc4"
+      }
+    },
+    "washington": {
+      "region": "district-of-columbia",
+      "halo_km": 5,
+      "pbf_sha256": "b87eea8c794b787ca23a7a7720dd61df7bda1b71024af834ec01cbea3fe52b24",
+      "od_sha256": "9338a0344217a71eee784a25e0c5cf96502dda45266468496f472bf5171e2241",
+      "core": {
+        "restriction": 3248,
+        "ferry_way": 7,
+        "ferry_relation": 0,
+        "other_restriction": 0,
+        "conditional_only": 548,
+        "inventory_sha256": "ed4e9e76547b1429193bbbbc1d3bf3e21e5eebe2b61cd602a881cf962897625c"
+      },
+      "core_pbf_sha256": "dafbf8e9a2aaa617c3b1fac989ef354588d6e70447ec5c2e455545318e8f9f46",
+      "narrow": {
+        "halo_km": 2.0,
+        "pbf_sha256": "daedc96263ccc92217b1b0836b4e0aa0e47f150d860a9511c4be2e73273a6184"
+      },
+      "wide": {
+        "halo_km": 10.0,
+        "pbf_sha256": "273997c056fd94bd7ba45e87a8766984d63288666c7912717d337345815541be"
+      }
+    },
+    "singapore": {
+      "region": "malaysia-singapore-brunei",
+      "halo_km": 5,
+      "pbf_sha256": "c049f294c683a9505dd29c615cb0ff74974f78aded9a1002bd6b0315e924d7b4",
+      "od_sha256": "9c54cbc3dd1ca240f343d7666cac2965f0e12136c84041786c66ec288bee3bb5",
+      "core": {
+        "restriction": 110546,
+        "ferry_way": 34,
+        "ferry_relation": 12,
+        "other_restriction": 0,
+        "conditional_only": 33,
+        "inventory_sha256": "e434deb67607da31052f868c5c52cec42b5d36b1806bea06c1cf6de5eaff2ac0"
+      },
+      "core_pbf_sha256": "81f8dfeddf11d61f58c5295018616a6c0b52c747b8d9f2937c367cfac15f349a",
+      "narrow": {
+        "halo_km": 2.0,
+        "pbf_sha256": "656edd3c48fbe5e758f57b226f15bde98735702a2e6a6a653dcf9d3ea6cc60bc"
+      },
+      "wide": {
+        "halo_km": 10.0,
+        "pbf_sha256": "63390ddd86027874390a58d6e1675d0e0cd31740fde239ed8da7e58fd78fb970"
+      }
+    },
+    "cairo": {
+      "region": "egypt",
+      "halo_km": 5,
+      "pbf_sha256": "7fe9c866d8cf64e4108027cd1df405866fa4fc043395ac361d1a64624e5cff07",
+      "od_sha256": "7b3f722b0c789c94cf6c767e5b4194e1be25908548715dc4bf13d86dc30ce4f2",
+      "core": {
+        "restriction": 60,
+        "ferry_way": 3,
+        "ferry_relation": 0,
+        "other_restriction": 0,
+        "conditional_only": 0,
+        "inventory_sha256": "f7a10b4169639d372461351b2555c614c7bfb26af36ad3b6ba744cfb5e3d3353"
+      },
+      "core_pbf_sha256": "03af94667968ab376ba134adc934c03ef97973ca2b3aa33a89c3d9bba3deba4e",
+      "narrow": {
+        "halo_km": 2.0,
+        "pbf_sha256": "623ae6b32766f1b490daf12583b1c9a31e9cf94abc31f1bef0a4faa5180d6c02"
+      },
+      "wide": {
+        "halo_km": 10.0,
+        "pbf_sha256": "31805f41b882af6cd28dc5c00b34a730805d87d2ca47f18d1289072c86a91b8f"
+      }
+    }
+  }
+}

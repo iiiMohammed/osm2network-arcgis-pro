@@ -6,6 +6,21 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
+### Added
+- Multiple approaches on `no_entry` and multiple exits on `no_exit` in XML and PBF extracts.
+- A prebuild turn audit with reasons by movement and mode, barrier-aware connectivity
+  before and after filtering, and optional exact entrance checks in the quality CLI.
+- A reproducible buffered benchmark preparation workflow and ArcGIS Pro movement tests
+  for create, refresh and restore.
+
+### Changed
+- Import and quality checks share relation validation and turn construction. An
+  otherwise continuous turn beyond the 50-edge limit stops replacement of road data.
+- Benchmark CI reads pinned assets and verifies their checksums. Preparing new extracts
+  and publishing them are separate operations.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
@@ -278,7 +293,8 @@ First release.
   template exported by ArcGIS Pro 3.7, ZIP build), an ArcGIS Pro smoke test covering create,
   check and update, and GitHub Actions CI.
 
-[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.2.0...v0.3.0

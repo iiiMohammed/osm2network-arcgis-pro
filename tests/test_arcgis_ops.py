@@ -192,3 +192,16 @@ def test_enterprise_upgrade_requires_owner_and_default(ops, monkeypatch):
     props.user, props.version = "owner", "owner.Edits"
     with pytest.raises(RuntimeError, match="Default"):
         ops._check_upgrade_owner("gis.sde", "roads")
+
+
+def test_oversized_turn_stops_before_overwrite(ops, monkeypatch):
+    monkeypatch.setattr(ops, "_read_all", MagicMock(return_value=([], [], [], [], [], [])))
+    monkeypatch.setattr(ops, "_make_edges", MagicMock(return_value=[]))
+    build = MagicMock(side_effect=ValueError("turn exceeds 50 edges"))
+    monkeypatch.setattr(ops.E, "build_turns", build)
+    ops.arcpy.Exists.return_value = True
+    with pytest.raises(ValueError, match="50 edges"):
+        ops.import_osm("roads.osm", "project.gdb", overwrite=True)
+    assert build.call_args.kwargs["strict"]
+    ops.arcpy.management.Delete.assert_not_called()
+    ops.arcpy.management.CreateFeatureDataset.assert_not_called()

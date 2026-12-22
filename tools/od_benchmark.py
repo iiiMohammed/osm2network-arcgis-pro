@@ -11,6 +11,7 @@ See docs/quality-and-benchmark.md.
 """
 import argparse
 import csv
+import hashlib
 import json
 import os
 import sys
@@ -34,6 +35,35 @@ def _log(msg):
     print(msg, file=sys.stderr)
 
 
+def _entrances(path):
+    """An entrance identifies the intended endpoint even on parallel roads."""
+    if not path:
+        return []
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        if reader.fieldnames != ["id", "mode", "way", "node"]:
+            raise ValueError("Expected entrance CSV header id,mode,way,node")
+        rows, seen = [], set()
+        for row in reader:
+            key = (row["id"], row["mode"])
+            if (None in row or not all(row.values()) or not row["id"].strip() or key in seen
+                    or row["mode"] not in ("car", "foot", "bike")):
+                raise ValueError("Invalid or duplicate entrance at line %d" % reader.line_num)
+            seen.add(key)
+            rows.append(dict(row, way=int(row["way"]), node=int(row["node"])))
+    if not rows:
+        raise ValueError("No entrance records")
+    return rows
+
+
+def _digest(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 def _bands(text):
     out = []
     for part in text.split(","):
@@ -46,6 +76,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=("quality", "generate", "check", "rebaseline"))
     ap.add_argument("--osm", required=True, help=".osm.pbf or .osm extract")
+    ap.add_argument("--entrances", help="quality: CSV of audited endpoints (id,mode,way,node), requires --json")
     ap.add_argument("--od", help="benchmark CSV")
     ap.add_argument("--name", help="name shown in reports (default: CSV file name)")
     ap.add_argument("--profile", default=R.DEFAULT_PROFILE, choices=sorted(R.SPEED_PROFILES),
@@ -64,9 +95,16 @@ def main(argv=None):
     a = ap.parse_args(argv)
     name = a.name or (os.path.splitext(os.path.basename(a.od))[0] if a.od else os.path.basename(a.osm))
 
+    if a.entrances and (a.command != "quality" or not a.json):
+        ap.error("--entrances requires quality and --json")
     if a.command == "quality":
-        es, tags = Q.build(a.osm, log=_log)
-        summary, issues = Q.analyze(es, tags, restrictions=Q.read_restrictions(a.osm))
+        try:
+            entrances = _entrances(a.entrances)
+        except ValueError as err:
+            ap.error(str(err))
+        es, tags, barriers = Q.build_inputs(a.osm, log=_log)
+        summary, issues = Q.analyze(es, tags, restrictions=Q.read_restrictions(a.osm), barriers=barriers,
+                                    entrances=entrances, snapshot=_digest(a.osm))
         md = Q.to_markdown(summary, "OSM data quality: " + name)
         print(md)
         if a.md:

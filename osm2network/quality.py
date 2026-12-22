@@ -13,6 +13,7 @@ The checks mirror the issue types that organised OSM editing teams fix in
 Saudi Arabia (missing roads, isolated highways, crossings without a shared
 node). See docs/quality-and-benchmark.md.
 """
+from collections import Counter
 import heapq
 import math
 import random
@@ -20,17 +21,16 @@ import random
 import numpy as np
 
 from . import edges as E
+from . import restrictions as R
 from . import rules
 
-__all__ = ["QUALITY_TAGS", "MAJOR", "RESTRICTION_VALUES", "build", "read_restrictions", "analyze", "to_markdown",
+__all__ = ["QUALITY_TAGS", "MAJOR", "RESTRICTION_VALUES", "build", "build_inputs", "read_restrictions", "analyze", "to_markdown",
            "ISSUE_FIELDS"]
 
 # extra OSM keys the report needs on top of rules.TAGS
 QUALITY_TAGS = ("name:ar", "name:en", "lanes", "maxspeed:forward", "maxspeed:backward", "noexit",
                 "layer", "bridge", "tunnel", "covered")
-# restriction values listed on https://wiki.openstreetmap.org/wiki/Relation:restriction
-RESTRICTION_VALUES = ("no_right_turn", "no_left_turn", "no_u_turn", "no_straight_on", "only_right_turn",
-                      "only_left_turn", "only_u_turn", "only_straight_on", "no_entry", "no_exit")
+RESTRICTION_VALUES = rules.RESTRICTION_VALUES
 # road classes where a missing speed limit, name or one-way tag matters most
 MAJOR = ("motorway", "trunk", "primary", "secondary")
 ISSUE_FIELDS = ("issue", "osm_id", "highway", "lon", "lat", "detail")
@@ -46,11 +46,19 @@ def is_arabic(text):
     return bool(text) and any("\u0600" <= ch <= "\u06ff" or "\u0750" <= ch <= "\u077f" for ch in text)
 
 
-def build(path, log=print):
-    """Read an extract and return (edges, tags_by_way_id) ready for analyze()."""
+def build_inputs(path, log=print):
+    """Split at the same barriers and traffic controls as the network importer."""
     ways, ids, lons, lats = E.read_osm(path, log=log, extra_tags=QUALITY_TAGS)
+    barriers, _ = E.read_extras(path, ways, log=log, nodes=(ids, lons, lats))
     tags = {wid: t for wid, t, _ in ways}
-    return list(E.build_edges(ways, ids, lons, lats)), tags
+    edges = list(E.build_edges(ways, ids, lons, lats, split_at=[b.node for b in barriers]))
+    return edges, tags, barriers
+
+
+def build(path, log=print):
+    """Return edges and tags. Use build_inputs for the barrier-aware report."""
+    edges, tags, _ = build_inputs(path, log)
+    return edges, tags
 
 
 def read_restrictions(path):
@@ -58,23 +66,41 @@ def read_restrictions(path):
     return list(E._reader(path).read_relations(path, rules.is_restriction))
 
 
-def _components(edges, mode):
-    """(component of each node, edges usable by the mode) for one travel mode."""
-    ok_f, dir_f, _ = E._MODE_COLUMNS[mode]
-    adj, used = {}, []
+def _entrance_audit(edges, used, main, count, closed, targets):
+    """Audit exact OSM way and endpoint pairs. Never search for a nearby substitute."""
+    if not targets:
+        return []
+    keys = {(a["way"], a["node"]) for a in targets}
+    found, eligible, retained = set(), set(), set()
     for e in edges:
-        if not _v(e, ok_f) or e.ends is None:
-            continue
-        a, b = e.ends
-        d = _v(e, dir_f) if dir_f else "B"
-        adj.setdefault(a, [])
-        adj.setdefault(b, [])
-        if d in ("FT", "B"):
-            adj[a].append(b)
-        if d in ("TF", "B"):
-            adj[b].append(a)
-        used.append(e)
-    return E._strong_components(adj, list(adj)), used
+        for node in e.ends or ():
+            key = (int(_v(e, "osm_id")), node)
+            if key in keys:
+                found.add(key)
+    for e, keep in zip(used, main):
+        for node in e.ends:
+            key = (int(_v(e, "osm_id")), node)
+            if key in keys:
+                eligible.add(key)
+                if keep:
+                    retained.add(key)
+    result = []
+    for a in targets:
+        key = (a["way"], a["node"])
+        if key not in found:
+            status = "missing_endpoint"
+        elif key not in eligible:
+            status = "mode_excluded"
+        elif a["node"] in closed:
+            status = "closed_barrier"
+        elif not count:
+            status = "no_round_trip_component"
+        elif key not in retained:
+            status = "outside_main"
+        else:
+            status = "retained"
+        result.append(dict(a, status=status))
+    return result
 
 
 def _pct(part, whole):
@@ -82,12 +108,14 @@ def _pct(part, whole):
 
 
 def analyze(edges, tags, near_miss_m=5.0, boundary_m=200.0, max_issues_per_type=5000, restrictions=None,
-            trip_pairs=200, trip_km=(0.5, 5.0), trip_ratio=2.0, seed=1):
+            trip_pairs=200, trip_km=(0.5, 5.0), trip_ratio=2.0, seed=1, snapshot=None, *, barriers=(), entrances=()):
     """Return (summary dict, list of issue dicts) for built edges.
 
     edges must come from build_edges (before keep_largest_components), tags maps
     OSM way id -> tags read with QUALITY_TAGS. restrictions is the list from
     read_restrictions(); without it the turn restriction checks are skipped.
+    snapshot can identify the extract (for example, a pinned checksum) in
+    each turn audit record. The audit describes prebuild geometry only.
     trip_pairs random driving trips between trip_km straight-line kilometres
     are timed both ways; trip_pairs=0 skips that check.
     """
@@ -153,36 +181,35 @@ def analyze(edges, tags, near_miss_m=5.0, boundary_m=200.0, max_issues_per_type=
 
     # ---- connectivity per travel mode
     connectivity = {}
+    closures = {"car": set(), "bike": set()}
     for mode in ("car", "foot", "bike"):
-        comp, used = _components(edges, mode)
-        if not used:
-            connectivity[mode] = {"edges": 0, "components": 0, "main_pct": 0.0, "outside_edges": 0, "outside_km": 0.0}
-            continue
-        sizes = {}
-        for e in used:
-            a, b = e.ends
-            if comp[a] == comp[b]:
-                sizes[comp[a]] = sizes.get(comp[a], 0) + 1
-        main = max(sizes, key=sizes.get) if sizes else None
+        used, main, count, closed = E._mode_components(edges, mode, barriers)
+        targets = [a for a in entrances if a["mode"] == mode]
         out_e, out_km, seen = 0, 0.0, set()
-        for e in used:
-            a, b = e.ends
-            if comp[a] != main or comp[b] != main:
-                out_e += 1
-                out_km += (_v(e, "length_m") or 0.0) / 1000.0
-                wid = int(_v(e, "osm_id"))
-                if mode == "car" and wid not in seen:
-                    seen.add(wid)
-                    lon, lat = e.coords[len(e.coords) // 2]
-                    issue("car_island_or_trap", wid, _v(e, "highway"), lon, lat,
-                          "cannot drive to and from the main network (island or one-way trap)")
-        connectivity[mode] = {"edges": len(used), "components": len(sizes), "main_pct": _pct(len(used) - out_e, len(used)),
-                              "outside_edges": out_e, "outside_km": round(out_km, 2)}
+        for k in np.flatnonzero(~main):
+            e = used[k]
+            if restrictions is not None and count and mode in closures:
+                closures[mode].add(e)
+            out_e += 1
+            out_km += (_v(e, "length_m") or 0.0) / 1000.0
+            wid = int(_v(e, "osm_id"))
+            if mode == "car" and wid not in seen:
+                seen.add(wid)
+                lon, lat = e.coords[len(e.coords) // 2]
+                issue("car_island_or_trap", wid, _v(e, "highway"), lon, lat,
+                      "outside the main round-trip network (island, barrier or one-way trap)")
+        connectivity[mode] = {
+            "edges": len(used), "components": count, "closed_barrier_nodes": len(closed),
+            "main_pct": _pct(len(used) - out_e, len(used)), "outside_edges": out_e,
+            "outside_km": round(out_km, 2), "retained_edges": len(used) - out_e if count else len(used),
+            "retained_components": int(count > 0),
+            "entrances": _entrance_audit(edges, used, main, count, closed, targets),
+        }
 
     # ---- dead ends and near misses on the driving network
     dead, near = _dead_ends(edges, tags, near_miss_m, boundary_m, issue)
     crossings = _crossings(edges, tags, issue)
-    restr = _restrictions(edges, restrictions, issue) if restrictions is not None else None
+    restr = _restrictions(edges, restrictions, issue, snapshot, closures) if restrictions is not None else None
     if restr is not None:
         restr["per_100_km"] = round(100.0 * restr["total"] / total["km"], 2) if total["km"] else 0.0
     trips = _asymmetric_trips(edges, trip_pairs, trip_km, trip_ratio, seed, issue) if trip_pairs else None
@@ -386,75 +413,60 @@ def _crossings(edges, tags, issue, cell_m=50.0):
     return out
 
 
-def _restrictions(edges, relations, issue):
-    """Check turn restriction relations against https://wiki.openstreetmap.org/wiki/Relation:restriction.
+def _restrictions(edges, relations, issue, snapshot=None, closures=None):
+    """Check membership and simulate the import on the given network edges.
 
-    A relation needs a known restriction value, one "from" way (several only for
-    no_entry), one "to" way (several only for no_exit) and a "via" node or one or
-    more "via" ways; the from and to ways must start or end at the via node
-    (otherwise split them). Relations whose from or to way is not a road in the
-    extract (often cut by the extract edge) are counted as outside and not checked.
-    Via-way restrictions are counted; their geometry is not checked.
+    Source counts include a relation once even when it has many movements.
+    A movement can produce several records (modes, deviations) and more
+    than one relation can contribute to one deduplicated turn feature.
     """
-    at, ends_of, mid = {}, {}, {}   # node -> xy; way -> [first node, last node]; way -> xy
-    for e in edges:
-        if e.ends is None:
+    relations = list(relations)
+    referenced = {w for _, _, members in relations for t, w, _ in members if t == "way"}
+    nodes = {n for _, _, members in relations for t, n, role in members if t == "node" and role == "via"}
+    locations, ways = {}, {}
+    if referenced or nodes:
+        for e in edges:
+            if e.ends is None:
+                continue
+            wid = int(_v(e, "osm_id"))
+            if wid in referenced and wid not in ways:
+                ways[wid] = e.coords[len(e.coords) // 2]
+            if e.ends[0] in nodes:
+                locations[e.ends[0]] = e.coords[0]
+            if e.ends[1] in nodes:
+                locations[e.ends[1]] = e.coords[-1]
+
+    audit = []
+    pairs, out = R.normalize(relations, ways, audit)
+    turns = E.build_turns(edges, pairs, log=lambda _: None, audit=audit)
+    out["generated_turns"] = len(turns)
+    # Filtering can remove an approach or free an edge that conflicted with
+    # another restriction. Rebuild the movements using the same access mask.
+    if pairs and closures and any(closures.values()):
+        turns = E.build_turns(edges, pairs, log=lambda _: None, closed=closures)
+    out["retained_turns"] = len(turns)
+    out["status_counts"] = dict(Counter(r["status"] for r in audit))
+    out["audit"] = audit
+    invalid = set()
+    reported = set()
+    by_id = {rid: (tags, members) for rid, tags, members in relations}
+    for row in audit:
+        row["snapshot"] = snapshot
+        rid, status = row["relation_id"], row["status"]
+        if status == "invalid":
+            invalid.add(rid)
+        if status in ("generated", "not_applicable", "redundant") or (rid, status) in reported:
             continue
-        wid = int(_v(e, "osm_id"))
-        a, b = e.ends
-        at[a], at[b] = e.coords[0], e.coords[-1]
-        if wid not in ends_of:
-            ends_of[wid] = [a, b, set()]
-            mid[wid] = e.coords[len(e.coords) // 2]
-        ends_of[wid][1] = b
-        ends_of[wid][2].update((a, b))
-    out = {"total": 0, "via_node": 0, "via_way": 0, "valid": 0, "invalid": 0, "outside": 0}
-    for rid, tags, members in relations:
-        out["total"] += 1
-        frm = [m[1] for m in members if m[0] == "way" and m[2] == "from"]
-        to = [m[1] for m in members if m[0] == "way" and m[2] == "to"]
-        via_n = [m[1] for m in members if m[0] == "node" and m[2] == "via"]
-        via_w = [m[1] for m in members if m[0] == "way" and m[2] == "via"]
-        values = [v for k, v in tags.items() if k.startswith("restriction") and k != "restriction:conditional"
-                  and not k.endswith(":conditional")]
-        if via_w and not via_n:
-            out["via_way"] += 1
-        elif via_n:
-            out["via_node"] += 1
-        if any(w not in ends_of for w in frm + to + via_w):
-            out["outside"] += 1
-            continue
-        value = values[0] if values else ""
-        problems = []
-        if any(v not in RESTRICTION_VALUES for v in values) or not values:
-            problems.append("unknown restriction value '%s'" % value)
-        if not frm or not to:
-            problems.append("no 'from' or no 'to' way")
-        if len(frm) > 1 and value != "no_entry":
-            problems.append("%d 'from' ways (only no_entry may have more than one)" % len(frm))
-        if len(to) > 1 and value != "no_exit":
-            problems.append("%d 'to' ways (only no_exit may have more than one)" % len(to))
-        if (len(via_n) == 1) == bool(via_w) or len(via_n) > 1:
-            problems.append("needs one 'via' node or one or more 'via' ways")
-        elif via_n:
-            v = via_n[0]
-            for role, ws in (("from", frm), ("to", to)):
-                for w in ws:
-                    first, last, nodes = ends_of[w]
-                    if v not in nodes:
-                        problems.append("'%s' way %d does not reach the via node" % (role, w))
-                    elif v not in (first, last):
-                        problems.append("'%s' way %d is not split at the via node" % (role, w))
-        if not problems:
-            out["valid"] += 1
-            continue
-        out["invalid"] += 1
-        xy = at.get(via_n[0]) if via_n else None
-        if xy is None and (frm or to or via_w):
-            xy = mid[(frm or to or via_w)[0]]
+        reported.add((rid, status))
+        tags, members = by_id[rid]
+        xy = next((locations[n] for t, n, role in members if t == "node" and role == "via" and n in locations), None)
         if xy is None:
-            continue  # nothing on the roads to place the issue at (e.g. only a via node off the roads)
-        issue("restriction_invalid", rid, value, xy[0], xy[1], "relation %d: %s" % (rid, "; ".join(problems)))
+            xy = next((ways[w] for t, w, _ in members if t == "way" and w in ways), None)
+        if xy is not None:
+            value = next((tags[k] for k in rules.CAR_RESTRICTION_KEYS + rules.BIKE_RESTRICTION_KEYS if k in tags), "")
+            issue("restriction_" + status, rid, value[:32], *xy, "relation %d: %s" % (rid, row["reason"]))
+    out["invalid"] = len(invalid)
+    out["valid"] = out["total"] - out["outside"] - out["invalid"]
     return out
 
 
@@ -494,7 +506,7 @@ def _asymmetric_trips(edges, pairs, km_range, ratio, seed, issue):
             adj[b].append((a, t, info))
             arcs.add((b, a))
     n = len(xy)
-    out = {"pairs": 0, "flagged": 0, "ratio": ratio}
+    out = {"pairs": 0, "flagged": 0, "ratio": ratio, "flagged_pct": 0.0, "suspect_ways": 0}
     if n < 2:
         return out
     lon = np.array([p[0] for p in xy])
@@ -576,11 +588,15 @@ def to_markdown(summary, title="OSM data-quality report"):
         lines.append("| %s | %d | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f |" % (
             r["highway"], r["ways"], r["km"], r["named_pct"], r["name_ar_pct"], r["name_en_pct"],
             r["maxspeed_pct"], r["lanes_pct"], r.get("oneway_pct", 0.0)))
-    lines += ["", "| Mode | Edges | Components | In main network % | Edges outside | km outside |",
-              "|---|---|---|---|---|---|"]
+    lines += ["", "| Mode | Edges | Components | In main network % | Edges outside | km outside | "
+              "Closed barrier nodes | Edges retained | Components retained |",
+              "|---|---|---|---|---|---|---|---|---|"]
     for m, r in s["connectivity"].items():
-        lines.append("| %s | %d | %d | %.1f | %d | %.2f |" % (m, r["edges"], r["components"], r["main_pct"],
-                                                           r["outside_edges"], r["outside_km"]))
+        lines.append("| %s | %d | %d | %.1f | %d | %.2f | %d | %d | %d |" % (
+            m, r["edges"], r["components"], r["main_pct"], r["outside_edges"], r["outside_km"],
+            r["closed_barrier_nodes"], r["retained_edges"], r["retained_components"]))
+    lines += ["", "Retained counts simulate the largest-component filter. Components contain at least one internal "
+              "edge. With none, the filter leaves access unchanged. Confirm legal movements with route tests."]
     lines += ["", "Driving dead ends (away from the extract edge): %d. Near misses: %d." % (s["dead_ends"], s["near_misses"])]
     x = s.get("crossings")
     if x is not None:
@@ -588,9 +604,15 @@ def to_markdown(summary, title="OSM data-quality report"):
                      % (x["car"], x["other"]))
     r = s.get("restrictions")
     if r is not None:
-        lines.append("Turn restrictions: %d (%.2f per 100 driving km): %d via a node, %d via a way; %d valid, "
-                     "%d invalid, %d cut by the extract edge." % (r["total"], r["per_100_km"], r["via_node"],
+        lines.append("Turn restrictions: %d (%.2f per 100 driving km): %d via a node, %d via a way; %d structurally valid, "
+                     "%d invalid, %d missing source ways." % (r["total"], r["per_100_km"], r["via_node"],
                                                                   r["via_way"], r["valid"], r["invalid"], r["outside"]))
+        if "generated_turns" in r:
+            lines.append("Prebuild: %d distinct turn features before filtering and %d with the largest-component "
+                         "filter. Movement and mode records before filtering: %s. "
+                         "Linkage and solver results require separate checks in ArcGIS Pro." %
+                         (r["generated_turns"], r["retained_turns"],
+                          ", ".join("%s %d" % kv for kv in sorted(r["status_counts"].items())) or "none"))
     t = s.get("trips")
     if t is not None:
         lines.append("Trips timed both ways: %d; %d (%.1f%%) take more than %g x longer one way; %d one-way roads "

@@ -1,0 +1,50 @@
+{
+  "cities_sha256": "cbec8aa876437770177b9b538c17c30b77e255d40495ccdc8364c7fc0e2fe7c8",
+  "license": "OSM contributors, ODbL 1.0, https://www.openstreetmap.org/copyright",
+  "baseline": "324b436ffdf5719d8931ecbf3e172be5b47c7587",
+  "release": "bench-data-2026-12-19",
+  "replay": {
+    "python": "3.11.18",
+    "numpy": "2.4.6",
+    "scipy": "1.17.1",
+    "command": "python tools/od_benchmark.py check --osm {city}.osm.pbf --od benchmarks/od/{city}.csv --profile \"{profile}\" --json od-{city}.json --gate"
+  },
+  "fixture": {
+    "tests/data/amsterdam-centre-roads.osm.pbf": "f23fb37fe73b62f1ccc37cd36be2a91da120e8d453aa45bb0636219bca688be7",
+    "benchmarks/od/amsterdam-centre.csv": "8e136f03c5cc1218bdc7eabf76fbe3b6c0836c7f536700b93bf910fe73fd8544"
+  },
+  "cities": {
+    "khobar": {
+      "pbf_sha256": "7ef5766aa9909b4855a2c18e577aae322fb29c914dd8f5848555f12afe964423",
+      "od_sha256": "7c49386adedbb1a977bd24f4913de53a423696665426224b185ad533837a1823"
+    },
+    "riyadh": {
+      "pbf_sha256": "b3d7197da802ec2191a492038ea1cb2d22c1e5270adcc1d98164665b91d0a8db",
+      "od_sha256": "8b3b563511a467c9ec1e26bd6be3f33b07deaf126692d394b5528d16d85109e9"
+    },
+    "dubai": {
+      "pbf_sha256": "50b429e437b46510730d0704d5bafbefdb3e9f5a19cd110046dafd7505e48853",
+      "od_sha256": "d90226f30fb186d82c7202d080c18c8c6d942d781f5f9dcf327ea005cd033d05"
+    },
+    "london": {
+      "pbf_sha256": "0ac6ef0fdae3c3882b3e6c8b21cf290dbcf6c589e18e12125613ca386e6596b3",
+      "od_sha256": "f175bc40dd3be217e234c29dbb879a8e98b2dd95e57fb032db66c000f4d2ae47"
+    },
+    "berlin": {
+      "pbf_sha256": "f7b6805f8b4566f41bfdf10e6fcd75bbf216e5a5d6e8f462b34e325e4f00fe49",
+      "od_sha256": "09e387201ed47281cfb19b6e6ff0bfb3a599cb10e5d0a6d007ce1b3eea97ccac"
+    },
+    "washington": {
+      "pbf_sha256": "3be05921e0e074202d8ccee424691cf21472c98914ebf4cc9d8a53b8cf525acb",
+      "od_sha256": "9338a0344217a71eee784a25e0c5cf96502dda45266468496f472bf5171e2241"
+    },
+    "singapore": {
+      "pbf_sha256": "da4e49fcc7ac9d69f70693637b16d16a84a33dddef0a45e2a775dafe254077a4",
+      "od_sha256": "9c54cbc3dd1ca240f343d7666cac2965f0e12136c84041786c66ec288bee3bb5"
+    },
+    "cairo": {
+      "pbf_sha256": "181f9d7b4af9a812f4ce99cbb3e006278e024689f47e830e0bff9c730d1f6177",
+      "od_sha256": "7b3f722b0c789c94cf6c767e5b4194e1be25908548715dc4bf13d86dc30ce4f2"
+    }
+  }
+}
