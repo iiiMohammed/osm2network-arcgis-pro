@@ -6,6 +6,21 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
+### Added
+- Directed segment exports and a read-only comparison of two road snapshots.
+- Endpoint levels for coincident crossings, separate strict travel modes for driving,
+  walking and cycling, and source fields for access, street names and ferry times.
+- ArcGIS Pro controls for ramps, gates, bilingual directions and one-way ferries,
+  plus a fixed-arrival local benchmark for four solvers.
+
+### Changed
+- Allocate directional control delays to the relevant approach and share duplicate
+  signal costs on a way. Legacy refresh retains the existing definition.
+- Preview and upgrade support the new fields and modes while preserving the original
+  travel modes and checking custom evaluators before replacement.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added
@@ -293,7 +308,8 @@ First release.
   template exported by ArcGIS Pro 3.7, ZIP build), an ArcGIS Pro smoke test covering create,
   check and update, and GitHub Actions CI.
 
-[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.3.0...v0.4.0

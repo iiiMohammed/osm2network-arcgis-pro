@@ -312,3 +312,41 @@ def test_driving_side_in_generated_turn_evaluators(traffic):
                     angle = {"Left": "Right", "Right": "Left"}.get(angle, angle)
                 key = ("esriNTAC" + angle, "esriNRC" + frm, "esriNRC" + to, "esriNRC" + cross)
                 assert actual[key] == seconds
+
+
+@pytest.mark.parametrize("traffic", (False, True))
+def test_upgrade_routing_assigns_only_stock_costs_and_modes(traffic):
+    with open(BASE, encoding="utf-8-sig") as f:
+        base = f.read()
+    xml = T.build(base, "Roads", junction_source="Controls", traffic=traffic)
+    # The single-source sample exports only a system junction. Add one point source.
+    xml = xml.replace("</DENetworkDataset>", "<JunctionFeatureSource><ElevationFieldName></ElevationFieldName>"
+                      "</JunctionFeatureSource></DENetworkDataset>")
+    result = T.upgrade_routing(xml, "Roads", "Controls", traffic)
+    assert T.upgrade_routing(result, "Roads", "Controls", traffic) == result
+    assert "<NetworkElevationModel>1</NetworkElevationModel>" in result
+    assert "<FromElevationFieldName>f_elev</FromElevationFieldName>" in result
+    assert "<ToElevationFieldName>t_elev</ToElevationFieldName>" in result
+    assert result.count("<ElevationFieldName>elevation</ElevationFieldName>") == 1
+    assert result.count("<ElevationFieldName></ElevationFieldName>") == 1
+    assert all(result.count(f"v(!{d}_delay!) / 60.0") == (3 if traffic else 1) for d in ("ft", "tf"))
+    assert result.count("v(!junction_s!) / 60.0") == (4 if traffic else 1)
+    assert "!delay_s!" not in result
+    modes = [json.loads(p.findtext("Value")) for p in ET.fromstring(result).find("Properties").iter("PropertySetProperty")
+             if p.findtext("Key").startswith("TravelMode") and p.findtext("Key") != "TravelModeCount"]
+    assert len(modes) == 9
+    for strict in T.strict_modes(traffic):
+        assert strict in modes
+        normal = strict["name"].removesuffix(" Strict")
+        prior = next(m for m in modes if m["name"] == normal)
+        assert prior["restrictionAttributeNames"] == strict["restrictionAttributeNames"]
+        changes = [(a["attributeName"], b["value"]) for a, b in
+                   zip(prior["attributeParameterValues"], strict["attributeParameterValues"]) if a != b]
+        assert changes == [(normal + ": Avoid Private Roads", -1)]
+    horizontal = T.upgrade_routing(xml, "Roads", "Controls", traffic, False)
+    assert "<NetworkElevationModel>0</NetworkElevationModel>" in horizontal and "Driving Strict" in horizontal
+    for custom in (xml.replace("v(!car_min!)", "v(!custom!)", 1),
+                   xml.replace("<NetworkElevationModel>0", "<NetworkElevationModel>2"),
+                   result.replace('Driving Strict', 'Walking Strict')):
+        with pytest.raises(ValueError):
+            T.upgrade_routing(custom, "Roads", "Controls", traffic)

@@ -58,7 +58,8 @@ def main(legacy, extract, work):
     update(update_action=copy, target_gdb=str(target))
     expected = snapshot(str(target / relative))
     assert expected["slots"] >= 5 and expected["count_field"]
-    assert expected["modes"] == before["modes"] and snapshot(str(current)) == before
+    assert set(expected["modes"]) == set(before["modes"]) | {"Driving Strict", "Walking Strict", "Cycling Strict"}
+    assert snapshot(str(current)) == before
 
     update(update_action=upgrade, backup_folder=str(backup))
     recovery, = backup.glob("*/recovery.gdb")

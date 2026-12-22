@@ -1,0 +1,216 @@
+<?xml version='1.0' encoding='utf-8'?>
+<osm version="0.6" generator="OSM2Network synthetic controls">
+  <node id="71001" lat="52.5" lon="5.298" />
+  <node id="71002" lat="52.5" lon="5.3" />
+  <node id="71003" lat="52.5" lon="5.302" />
+  <node id="71004" lat="52.498" lon="5.3" />
+  <node id="71005" lat="52.5" lon="5.3" />
+  <node id="71006" lat="52.502" lon="5.3" />
+  <node id="72001" lat="52.5" lon="5.31" />
+  <node id="72002" lat="52.5" lon="5.312" />
+  <node id="72003" lat="52.5" lon="5.314" />
+  <node id="72004" lat="52.5" lon="5.316" />
+  <node id="72011" lat="52.502" lon="5.31" />
+  <node id="72012" lat="52.502" lon="5.312" />
+  <node id="72013" lat="52.502" lon="5.314" />
+  <node id="72014" lat="52.502" lon="5.316" />
+  <node id="72021" lat="52.504" lon="5.31" />
+  <node id="72022" lat="52.504" lon="5.312" />
+  <node id="72023" lat="52.504" lon="5.314" />
+  <node id="72024" lat="52.504" lon="5.316" />
+  <node id="72031" lat="52.506" lon="5.31" />
+  <node id="72032" lat="52.506" lon="5.312" />
+  <node id="72033" lat="52.506" lon="5.314" />
+  <node id="72034" lat="52.506" lon="5.316" />
+  <node id="72035" lat="52.506" lon="5.313">
+    <tag k="barrier" v="gate" />
+    <tag k="access" v="private" />
+  </node>
+  <node id="72041" lat="52.508" lon="5.31" />
+  <node id="72042" lat="52.508" lon="5.312" />
+  <node id="72043" lat="52.508" lon="5.314" />
+  <node id="72044" lat="52.508" lon="5.316" />
+  <node id="73001" lat="52.5" lon="5.32" />
+  <node id="73002" lat="52.5" lon="5.322" />
+  <node id="73003" lat="52.5" lon="5.3229">
+    <tag k="highway" v="traffic_signals" />
+    <tag k="traffic_signals:direction" v="forward" />
+  </node>
+  <node id="73004" lat="52.5" lon="5.3231">
+    <tag k="highway" v="traffic_signals" />
+    <tag k="traffic_signals:direction" v="forward" />
+  </node>
+  <node id="73005" lat="52.5" lon="5.324" />
+  <node id="73006" lat="52.5" lon="5.326" />
+  <node id="73011" lat="52.51" lon="5.32" />
+  <node id="73012" lat="52.51" lon="5.326" />
+  <node id="74001" lat="52.5" lon="5.33" />
+  <node id="74002" lat="52.5" lon="5.332" />
+  <node id="74003" lat="52.5" lon="5.334" />
+  <node id="74004" lat="52.5" lon="5.336" />
+  <way id="71001">
+    <nd ref="71001" />
+    <nd ref="71002" />
+    <tag k="bridge" v="yes" />
+    <tag k="layer" v="1" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="71002">
+    <nd ref="71002" />
+    <nd ref="71003" />
+    <tag k="bridge" v="yes" />
+    <tag k="layer" v="1" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="71003">
+    <nd ref="71004" />
+    <nd ref="71005" />
+    <tag k="tunnel" v="yes" />
+    <tag k="layer" v="-1" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="71004">
+    <nd ref="71005" />
+    <nd ref="71006" />
+    <tag k="tunnel" v="yes" />
+    <tag k="layer" v="-1" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="71005">
+    <nd ref="71003" />
+    <nd ref="71006" />
+    <tag k="highway" v="primary_link" />
+  </way>
+  <way id="72001">
+    <nd ref="72001" />
+    <nd ref="72002" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="72002">
+    <nd ref="72002" />
+    <nd ref="72003" />
+    <tag k="access" v="private" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="72003">
+    <nd ref="72003" />
+    <nd ref="72004" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="72011">
+    <nd ref="72011" />
+    <nd ref="72012" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="72012">
+    <nd ref="72012" />
+    <nd ref="72013" />
+    <tag k="access" v="destination" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="72013">
+    <nd ref="72013" />
+    <nd ref="72014" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="72021">
+    <nd ref="72021" />
+    <nd ref="72022" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="72022">
+    <nd ref="72022" />
+    <nd ref="72023" />
+    <tag k="access" v="permit" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="72023">
+    <nd ref="72023" />
+    <nd ref="72024" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="72031">
+    <nd ref="72031" />
+    <nd ref="72032" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="72032">
+    <nd ref="72032" />
+    <nd ref="72035" />
+    <nd ref="72033" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="72033">
+    <nd ref="72033" />
+    <nd ref="72034" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="72041">
+    <nd ref="72041" />
+    <nd ref="72042" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="72042">
+    <nd ref="72042" />
+    <nd ref="72043" />
+    <tag k="surface" v="unpaved" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="72043">
+    <nd ref="72043" />
+    <nd ref="72044" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="73001">
+    <nd ref="73001" />
+    <nd ref="73002" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="73002">
+    <nd ref="73002" />
+    <nd ref="73003" />
+    <nd ref="73004" />
+    <nd ref="73005" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="73003">
+    <nd ref="73005" />
+    <nd ref="73006" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="73011">
+    <nd ref="73011" />
+    <nd ref="73012" />
+    <tag k="highway" v="trunk" />
+    <tag k="name" v="&#1591;&#1585;&#1610;&#1602; &#1575;&#1604;&#1606;&#1607;&#1585;" />
+    <tag k="name:ar" v="&#1591;&#1585;&#1610;&#1602; &#1575;&#1604;&#1606;&#1607;&#1585;" />
+    <tag k="name:en" v="River Road" />
+  </way>
+  <way id="74001">
+    <nd ref="74001" />
+    <nd ref="74002" />
+    <tag k="name" v="West Pier" />
+    <tag k="highway" v="residential" />
+  </way>
+  <way id="74002">
+    <nd ref="74002" />
+    <nd ref="74003" />
+    <tag k="route" v="ferry" />
+    <tag k="motor_vehicle" v="yes" />
+    <tag k="oneway" v="yes" />
+    <tag k="duration" v="00:07" />
+  </way>
+  <way id="74003">
+    <nd ref="74003" />
+    <nd ref="74004" />
+    <tag k="name" v="East Pier" />
+    <tag k="highway" v="residential" />
+  </way>
+  <relation id="74004">
+    <member type="node" ref="74002" role="stop" />
+    <member type="node" ref="74003" role="stop" />
+    <tag k="type" v="route" />
+    <tag k="route" v="ferry" />
+    <tag k="duration" v="00:14" />
+  </relation>
+</osm>

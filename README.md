@@ -22,8 +22,8 @@ routing service.
 
 - **Runs inside ArcGIS Pro.** Built-in OSM readers, no Docker, no extra Python packages.
 - **Create and update.** Build a network or refresh roads from a newer extract.
-  [Preview an upgrade](docs/user-guide.md#preview-and-apply-an-upgrade) to add ferry directions
-  or support longer turn restrictions. Upgrade at the same path with a recovery backup or
+  [Preview an upgrade](docs/user-guide.md#preview-and-apply-an-upgrade) to adopt endpoint levels, strict modes,
+  directed controls and [segment keys](docs/data-model.md#segment-history). Upgrade at the same path with a recovery backup or
   build a separate copy.
 - **Routing rules.** The network uses access tags, one-way streets,
   [turn restrictions](docs/data-model.md#turn-restrictions), [ferry crossings](docs/data-model.md#ferries)
@@ -267,8 +267,10 @@ How the tools work inside is in [docs/how-it-works.md](docs/how-it-works.md).
   Saudi Arabia uses measured speeds by road class and area, even on tagged roads. Both
   profiles apply surface and track type caps and store the parsed limit in `maxspeed_kph`
   when available.
-- Roads connect at shared OSM nodes. The toolbox does not use elevation or `layer` to connect
-  or separate roads at bridges and tunnels.
+- **Use Endpoint Levels** separates coincident endpoints with different OSM node IDs.
+  Shared nodes connect, including ramps. Incorrect source topology still needs review.
+  [Strict modes](docs/data-model.md#strict-access) can leave a destination unreachable.
+  Check the located stop against a known public entrance.
 - The built-in OSM readers use Python. [Large extracts](docs/performance.md) can take minutes
   to process and use several GB of memory. Clip the extract to your area with `osmium extract`
   if needed.

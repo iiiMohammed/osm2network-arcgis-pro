@@ -529,11 +529,116 @@ def build(base, source="roads", time_zone=False, junction_source=None, turn_sour
     return out
 
 
+
+def _connectivity(xml, junction):
+    """Bind fields explicitly. Choosing the elevation model alone leaves them blank."""
+    def replace_once(s, pattern, value):
+        result, n = re.subn(pattern, value, s)
+        if n != 1:
+            raise ValueError("Custom or missing elevation configuration. Use Refresh or create a separate network.")
+        return result
+
+    def bind(block, key, field):
+        return replace_once(block, f"<{key}>(?:{field})?</{key}>", f"<{key}>{field}</{key}>")
+
+    xml = replace_once(xml, r"<NetworkElevationModel>[01]</NetworkElevationModel>",
+                       "<NetworkElevationModel>1</NetworkElevationModel>")
+    xml = bind(xml, "FromElevationFieldName", "f_elev")
+    xml = bind(xml, "ToElevationFieldName", "t_elev")
+    if junction:
+        # The system junction also has an ElevationFieldName. Leave it untouched.
+        xml = replace_once(xml, r"<JunctionFeatureSource\b[^>]*>.*?</JunctionFeatureSource>",
+                           lambda m: bind(m.group(), "ElevationFieldName", "elevation"))
+    return xml
+
+
+def _directed_costs(xml, source, junction, traffic):
+    expressions = {}
+    for name in ["DriveTime"] + (list(TRAFFIC_FALLBACKS) if traffic else []):
+        for direction, field in (("Along", "ft_delay"), ("Against", "tf_delay")):
+            expressions[name, source.lower(), "esriNED" + direction + "Digitized"] = (
+                "v(!car_min!)", "v(!car_min!) + v(!%s!) / 60.0" % field)
+    if junction:
+        for name in ["DriveTime"] + ([*TRAFFIC_FALLBACKS, TRAFFIC_ATTRIBUTE] if traffic else []):
+            expressions[name, junction.lower(), "esriNEDNone"] = (JUNCTION_COSTS["DriveTime"], "v(!junction_s!) / 60.0")
+    seen = set()
+
+    def patch(match):
+        block = match.group()
+        elem = ET.fromstring('<root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' + block + '</root>')[0]
+        key = (elem.findtext("NetworkAttributeName"), elem.findtext("NetworkSourceName", "").lower(),
+               elem.findtext("NetworkEdgeDirection"))
+        if key not in expressions or elem.findtext("IsDefault") == "true":
+            return block
+        props = {p.findtext("Key"): p.findtext("Value") for p in elem.iter("PropertySetProperty")}
+        if (key in seen or props.get("Expression") not in expressions[key] or elem.findtext("NetworkEvaluatorCLSID") != FS
+                or props.get("PreLogic", "").replace("\r", "").strip() != PRELOGIC):
+            raise ValueError("Custom driving evaluator. Use Refresh or create a separate network.")
+        seen.add(key)
+        current = ">" + props["Expression"] + "</Value>"
+        if block.count(current) != 1:
+            raise ValueError("Unexpected driving cost expression format.")
+        return block.replace(current, ">" + expressions[key][1] + "</Value>")
+
+    result = re.sub(r"<NetworkAssignment\b[^>]*>.*?</NetworkAssignment>", patch, xml, flags=re.S)
+    if seen != expressions.keys():
+        raise ValueError("Missing driving cost assignments.")
+    return result
+
+
+def strict_modes(traffic=False):
+    """Prohibit restricted access without prohibiting unpaved roads or changing baseline modes."""
+    for encoded in travel_modes(traffic)[:3]:
+        mode = json.loads(encoded)
+        restricted = mode["name"] + ": Avoid Private Roads"
+        mode["name"] += " Strict"
+        mode["description"] = "Prohibits restricted roads and gates. Locate stops at verified public entrances."
+        for param in mode["attributeParameterValues"]:
+            if param["attributeName"] == restricted:
+                param["value"] = PROHIBITED
+        yield mode
+
+
+def _add_modes(xml, traffic):
+    root = ET.fromstring(xml)
+    props = {p.findtext("Key"): p.findtext("Value") for p in root.find("Properties").iter("PropertySetProperty")}
+    count = int(props["TravelModeCount"])
+    modes = [json.loads(props["TravelMode%d" % i]) for i in range(count)]
+    existing = {m["name"].casefold(): m for m in modes}
+    if len(existing) != count:
+        raise ValueError("Duplicate travel mode names.")
+    additions = []
+    for mode in strict_modes(traffic):
+        prior = existing.get(mode["name"].casefold())
+        if prior is not None:
+            if any(prior.get(k) != value for k, value in mode.items() if k != "description"):
+                raise ValueError("Custom strict travel mode. Use Refresh or create a separate network.")
+            continue
+        additions.append(prop("TravelMode%d" % (count + len(additions)), "xs:string", json.dumps(mode, separators=(",", ":"))))
+    if not additions:
+        return xml
+    pattern = r"(<Key>TravelModeCount</Key>\s*<Value[^>]*>)%d(</Value></PropertySetProperty>)" % count
+    result, n = re.subn(pattern, lambda m: m[1] + str(count + len(additions)) + m[2] + "".join(additions), xml)
+    if n != 1:
+        raise ValueError("Unexpected travel mode count.")
+    return result
+
+
+def upgrade_routing(xml, source, junction, traffic, use_levels=True):
+    """Update only known assignments and leave the remaining exported XML intact."""
+    if use_levels:
+        xml = _connectivity(xml, junction)
+    return _add_modes(_directed_costs(xml, source, junction, traffic), traffic)
+
+
+
 def build_file(base_xml, out_xml, source="roads", time_zone=False, junction_source=None, turn_source=None,
-               turn_delays=True, traffic=False, driving_side="Right"):
+               turn_delays=True, traffic=False, driving_side="Right", directed=False, use_levels=True):
     with open(base_xml, encoding="utf-8-sig") as f:
         base = f.read()
     xml = build(base, source, time_zone, junction_source, turn_source, turn_delays, traffic, driving_side)
+    if directed:
+        xml = upgrade_routing(xml, source, junction_source, traffic, use_levels)
     with open(out_xml, "w", encoding="utf-8", newline="") as f:
         f.write(xml)
     return out_xml

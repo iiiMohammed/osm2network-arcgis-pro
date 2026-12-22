@@ -11,13 +11,37 @@ import os
 
 import numpy as np
 
-from . import density, osmxml, pbf, rules
+from . import density, levels, osmxml, pbf, rules
 from . import restrictions as R
 
 __all__ = ["Edge", "Barrier", "Turn", "read_osm", "read_extras", "build_edges", "build_turns",
-           "keep_largest_components", "FIELDS", "BARRIER_FIELDS", "TURN_FIELDS", "MAX_TURN_EDGES"]
+           "assign_levels", "keep_largest_components", "FIELDS", "BARRIER_FIELDS", "TURN_FIELDS", "MAX_TURN_EDGES"]
 
 # (name, arcpy field type, length, alias)
+_ACCESS_FIELDS = [
+    ("car_access", "TEXT", 255, "Tagged car access"),
+    ("foot_access", "TEXT", 255, "Tagged walking access"),
+    ("bike_access", "TEXT", 255, "Tagged bicycle access"),
+]
+ROUTING_FIELDS = [
+    ("f_elev", "LONG", None, "From connectivity level"),
+    ("t_elev", "LONG", None, "To connectivity level"),
+    *_ACCESS_FIELDS,
+    ("ft_delay", "DOUBLE", None, "Control delay along the line (s)"),
+    ("tf_delay", "DOUBLE", None, "Control delay against the line (s)"),
+    ("osm_layer", "TEXT", 255, "OSM layer"),
+    ("osm_bridge", "TEXT", 255, "OSM bridge"),
+    ("osm_tunnel", "TEXT", 255, "OSM tunnel"),
+    ("crossing_min", "DOUBLE", None, "Ferry crossing time on this edge (min)"),
+    ("wait_min", "DOUBLE", None, "Ferry wait (min, null if unknown)"),
+    ("crossing_src", "TEXT", 8, "Source of ferry crossing time"),
+    ("interval_min", "DOUBLE", None, "Ferry service interval (min)"),
+    ("ar_source", "TEXT", 8, "Source tag for Arabic directions"),
+    ("en_source", "TEXT", 8, "Source tag for English directions"),
+    ("from_node", "TEXT", 20, "First OSM node id"),
+    ("to_node", "TEXT", 20, "Last OSM node id"),
+    ("way_pos", "LONG", None, "Start vertex in way (zero-based)"),
+]
 FIELDS = [
     ("osm_id", "DOUBLE", None, "OSM way id"),
     ("highway", "TEXT", 32, "Highway class"),
@@ -45,11 +69,11 @@ FIELDS = [
     ("name_en", "TEXT", 255, "Name (English)"),
     ("lang_ar", "TEXT", 8, "Language of name_ar"),
     ("lang_en", "TEXT", 8, "Language of name_en"),
-]
+] + ROUTING_FIELDS
 FIELD_NAMES = [f[0] for f in FIELDS]
 # fields added after v0.1.0; Update OSM Network Dataset works without them
 NEWER_FIELDS = ("car_prv", "foot_prv", "bike_prv", "roundabout", "unpaved", "toll", "limited",
-                "name_ar", "name_en", "lang_ar", "lang_en")
+                "name_ar", "name_en", "lang_ar", "lang_en") + tuple(f[0] for f in ROUTING_FIELDS)
 
 
 class Edge(object):
@@ -118,7 +142,7 @@ def read_osm(path, log=print, extra_tags=()):
 
 
 def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rules.DEFAULT_PROFILE,
-                urban_density=rules.URBAN_DENSITY_DEFAULT):
+                urban_density=rules.URBAN_DENSITY_DEFAULT, *, barriers=()):
     """Yield Edge objects, split at shared nodes (and at split_at node ids), with per-mode times.
 
     The car speed of an edge depends on the area class of its first node (rules.area), as
@@ -126,6 +150,8 @@ def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rul
     without maxspeed gets the urban speed (rules.URBAN_FACTORS) in urban areas. Measured
     profiles (Saudi Arabia) always use the rural, suburban or urban table.
     A ferry carries every allowed mode at the same speed for the full crossing.
+    Pass barriers to split at their nodes, apportion control delays on the
+    approaching edges and set the corresponding residual junction costs.
     """
     measured = rules.uses_density(profile)
     use_density = (urban_density or measured) and len(ids)
@@ -139,7 +165,9 @@ def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rul
         all_refs.extend(refs)
         all_refs.append(refs[0])
         all_refs.append(refs[-1])
-    for r in split_at:  # barrier nodes: an edge must end there for the barrier to connect
+    barriers = tuple(barriers)
+    ft, tf = _control_costs(ways, barriers, profile)
+    for r in itertools.chain(split_at, (b.node for b in barriers)):
         all_refs.extend((r, r))
     uniq, counts = np.unique(np.asarray(all_refs, dtype=np.int64), return_counts=True)
 
@@ -160,12 +188,16 @@ def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rul
             # A clipped crossing has neither a reliable length nor a full duration.
             continue
         parts = _segments(refs, pos, found, cnt, lons, lats, min_length)
-        (car, foot, bike), prv = rules.access(tags)
+        classes = rules.access_values(tags)
+        (car, foot, bike), prv = rules.access(tags, classes)
         speeds = None
+        source = interval = None
         if ferry:
             ms = None
             kph = rules.FERRY_SPEED
             duration = rules.duration_minutes(tags.get("duration"))
+            source = "duration" if duration is not None else "speed"
+            interval = rules.duration_minutes(tags.get("interval"))
             if duration is not None:
                 # Buffer only this crossing. Allocate its duration by the length
                 # of each emitted part, including splits at controls and terminals.
@@ -180,9 +212,13 @@ def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rul
                     speeds["suburban"] = rules.car_speed(tags, profile, area="suburban")
         ow = rules.oneway(tags)
         bow = rules.oneway(tags, for_bike=True)
+        names = rules.name_sources(tags)
         for seg, ends, start, length in parts:
-            speed = speeds[areas[rel[start]]] if speeds else kph
-            yield _edge(seg, ends, length, wid, tags, car, foot, bike, speed, ms, ow, bow, prv, ferry)
+            speed = speeds[areas[rel[pos[start]]]] if speeds else kph
+            along = ft.get(ends[1], 0.0) if car and not ferry and ow != "TF" else 0.0
+            against = tf.get(ends[0], 0.0) if car and not ferry and ow != "FT" else 0.0
+            yield _edge(seg, ends, length, wid, tags, car, foot, bike, speed, ms, ow, bow, prv, ferry,
+                        classes, along, against, source, interval, names, start)
 
 
 def _segments(refs, pos, found, cnt, lons, lats, min_length):
@@ -201,14 +237,15 @@ def _segments(refs, pos, found, cnt, lons, lats, min_length):
                 continue
         if len(seg) >= 2 and length >= min_length and length > 0:
             end = i if found[i] else i - 1
-            yield seg, (int(refs[start]), int(refs[end])), pos[start], length
+            yield seg, (int(refs[start]), int(refs[end])), start, length
         # The split point starts the next edge. A gap breaks the way.
         seg = seg[-1:] if found[i] else []
         start = i
         length = 0.0
 
 
-def _edge(seg, ends, length, wid, tags, car, foot, bike, kph, ms, ow, bow, prv, ferry):
+def _edge(seg, ends, length, wid, tags, car, foot, bike, kph, ms, ow, bow, prv, ferry,
+          classes, along, against, source, interval, names, start):
     # Keep tiny fractions of a crossing positive and avoid cumulative rounding.
     crossing = length * 0.06 / kph if ferry else None
 
@@ -217,7 +254,7 @@ def _edge(seg, ends, length, wid, tags, car, foot, bike, kph, ms, ow, bow, prv, 
             return crossing
         return round(length / 1000.0 / speed * 60.0, 6)
 
-    name_ar, name_en = rules.names(tags)
+    name_ar, name_en = tags.get(names[0]), tags.get(names[1])
     values = (
         float(wid), "ferry" if ferry else tags.get("highway"), tags.get("name"), tags.get("ref"), ow, bow, ms,
         float(kph) if car else None,
@@ -230,6 +267,8 @@ def _edge(seg, ends, length, wid, tags, car, foot, bike, kph, ms, ow, bow, prv, 
         int(not ferry and rules.is_roundabout(tags)), int(not ferry and rules.unpaved(tags)), int(rules.is_toll(tags)),
         int(not ferry and rules.is_limited_access(tags)),
         name_ar, name_en, "ar" if name_ar else None, "en" if name_en else None,
+        0, 0, *classes, along, against, tags.get("layer"), tags.get("bridge"), tags.get("tunnel"),
+        crossing, None, source, interval, *names, str(ends[0]), str(ends[1]), start,
     )
     return Edge(seg, values, ends)
 
@@ -386,6 +425,13 @@ def keep_largest_components(edges, log=print, barriers=()):
 # Barriers and turn restrictions
 # ---------------------------------------------------------------------------
 
+CONTROL_FIELDS = [
+    *_ACCESS_FIELDS,
+    ("control_dir", "TEXT", 255, "OSM control direction"),
+    ("control_state", "TEXT", 16, "Control delay assignment"),
+    ("junction_s", "DOUBLE", None, "Residual junction delay (s)"),
+    ("elevation", "LONG", None, "Junction connectivity level"),
+]
 BARRIER_FIELDS = [
     ("osm_id", "DOUBLE", None, "OSM node id"),
     ("barrier", "TEXT", 32, "Barrier type"),
@@ -398,8 +444,8 @@ BARRIER_FIELDS = [
     ("foot_prv", "SHORT", None, "Private for walking (avoided)"),
     ("bike_prv", "SHORT", None, "Private for cycling (avoided)"),
     ("delay_s", "DOUBLE", None, "Car delay (s)"),
-]
-NEWER_BARRIER_FIELDS = ("control", "car_prv", "foot_prv", "bike_prv", "delay_s")
+] + CONTROL_FIELDS
+NEWER_BARRIER_FIELDS = ("control", "car_prv", "foot_prv", "bike_prv", "delay_s") + tuple(f[0] for f in CONTROL_FIELDS)
 TURN_FIELDS = [
     ("osm_id", "DOUBLE", None, "OSM relation id"),
     ("restriction", "TEXT", 32, "OSM restriction"),
@@ -415,6 +461,11 @@ class Barrier(object):
         self.node, self.lon, self.lat, self.values = node, lon, lat, values
 
 
+def assign_levels(edges, barriers=()):
+    """Assign logical endpoint and junction elevations in place and return an audit."""
+    return levels.assign(edges, barriers, FIELD_NAMES, [f[0] for f in BARRIER_FIELDS])
+
+
 def _barrier(nid, lon, lat, tags, profile, kind=None):
     (car, foot, bike), prv = rules.barrier_access(tags)
     delay = rules.node_delays(tags, profile)
@@ -422,7 +473,8 @@ def _barrier(nid, lon, lat, tags, profile, kind=None):
     if kind:
         delay = float(rules.NODE_DELAYS[profile][kind])
     values = (float(nid), tags.get("barrier"), tags.get("access"), int(car), int(foot), int(bike), control,
-              int(prv[0]), int(prv[1]), int(prv[2]), float(delay))
+              int(prv[0]), int(prv[1]), int(prv[2]), float(delay),
+              *rules.access_values(tags), rules.control_direction(tags), "junction", float(delay), 0)
     return Barrier(nid, lon, lat, values)
 
 
@@ -449,7 +501,7 @@ def _near(points, radius_m):
 
 
 def _halve_clustered_signals(barriers):
-    """A divided-road junction has 2-4 signal nodes; a route passes about two. Halve their delays."""
+    """Keep the historical delay_s calculation for networks refreshed with an older template."""
     sig = _signal_nodes(barriers)
     near = _near([(b.lon, b.lat) for b in sig], rules.SIGNAL_CLUSTER_M)
     d_i = [f[0] for f in BARRIER_FIELDS].index("delay_s")
@@ -458,6 +510,94 @@ def _halve_clustered_signals(barriers):
             v = list(b.values)
             v[d_i] = v[d_i] / 2.0
             b.values = tuple(v)
+
+
+def _signal_shares(groups, directions):
+    """At most one signal delay per way, direction and close group.
+
+    Opposing heads are independent. If a junction already charges both
+    directions, do not add another charge on an approaching edge.
+    """
+    shares = {}
+    for group in groups:
+        counts = {}
+        for node in group:
+            direction = directions.get(node)
+            counts[direction] = counts.get(direction, 0) + 1
+        for node in group:
+            direction = directions.get(node)
+            weight = 0.0 if direction and None in counts else 1.0 / counts[direction]
+            shares[node] = min(shares.get(node, 1.0), weight)
+    return shares
+
+
+def _control_costs(ways, barriers, profile):
+    """Move only unambiguous directional car delays to the arriving edges.
+
+    https://wiki.openstreetmap.org/wiki/Key:traffic_signals:direction
+    A shared node may belong to multiple ways drawn in different directions.
+    Keep a single junction charge and flag that case instead of guessing.
+    """
+    along, against = {}, {}
+    if not barriers:
+        return along, against
+    idx = {f[0]: i for i, f in enumerate(BARRIER_FIELDS)}
+    ci, di = idx["control"], idx["control_dir"]
+    controls = {b.node: b for b in barriers if b.values[ci]}
+    if not controls:
+        return along, against
+    signals = _SIGNALS + ("crossing_signals",)
+    owners, arrivals, groups = {}, set(), []
+    for _, tags, refs in ways:
+        hits = [(i, n) for i, n in enumerate(refs) if n in controls]
+        if not hits or rules.is_ferry(tags) or not rules.modes(tags)[0]:
+            continue
+        ow = rules.oneway(tags)
+        group = []
+        for i, node in hits:
+            owners[node] = owners.get(node, 0) + 1
+            b = controls[node]
+            direction = b.values[di]
+            if direction == "forward" and i > 0 and ow != "TF":
+                arrivals.add(node)
+            if direction == "backward" and i < len(refs) - 1 and ow != "FT":
+                arrivals.add(node)
+            if b.values[ci] not in signals:
+                continue
+            if group:
+                start = controls[group[0]]
+                if haversine(start.lon, start.lat, b.lon, b.lat) > rules.SIGNAL_CLUSTER_M:
+                    if len(group) > 1:
+                        groups.append(group)
+                    group = []
+            group.append(node)
+        if len(group) > 1:
+            groups.append(group)
+    directions = {n: controls[n].values[di] for n in arrivals if owners[n] == 1}
+    inactive = {n for n, b in controls.items() if b.values[di] in ("forward", "backward") and n not in arrivals}
+    shares = _signal_shares((set(g) - inactive for g in groups), directions)
+    table = rules.NODE_DELAYS.get(profile) or rules.NODE_DELAYS[rules.DEFAULT_PROFILE]
+    for node, b in controls.items():
+        row = list(b.values)
+        gate = float(table["gate"]) if row[idx["barrier"]] in rules.GATES else 0.0
+        delay = table[row[ci]] * shares.get(node, 1.0)
+        state = "junction"
+        if node in directions:
+            state = directions[node]
+            target = along if state == "forward" else against
+            target[node] = delay
+            delay = 0.0
+        elif node in inactive:
+            state = "no_approach" if node in owners else "no_car"
+            delay = 0.0
+        elif row[di] in ("forward", "backward"):
+            state = "ambiguous"
+        elif row[di] not in (None, "both"):
+            state = "unsupported"
+        row[idx["control_state"]] = state
+        row[idx["junction_s"]] = gate + delay
+        b.values = tuple(row)
+    return along, against
 
 
 def infer_signals(ways, nodes, barriers, profile=rules.DEFAULT_PROFILE):

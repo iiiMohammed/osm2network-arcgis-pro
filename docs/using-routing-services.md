@@ -25,7 +25,7 @@ locate stops again from coordinates before comparing routes.
 
 ## Travel modes
 
-The network has six travel modes. Only **Driving With Hierarchy** uses the hierarchy.
+New networks have nine travel modes. Older services may advertise a smaller set. Only **Driving With Hierarchy** uses the hierarchy.
 
 | Travel mode | Optimizes | Hierarchy | Use it for |
 |---|---|---|---|
@@ -35,6 +35,13 @@ The network has six travel modes. Only **Driving With Hierarchy** uses the hiera
 | Driving With Hierarchy | DriveTime | **yes** | Fast car solves, especially large OD cost matrices |
 | Walking | WalkTime | no | Pedestrians |
 | Cycling | BikeTime | no | Bicycles |
+| Driving Strict | DriveTime | no | Driving to a verified public entrance |
+| Walking Strict | WalkTime | no | Walking without restricted access |
+| Cycling Strict | BikeTime | no | Cycling without restricted access |
+
+With historical traffic, driving time modes use `TravelTime`. Check the modes advertised
+by the deployed service before selecting one by name. [Strict access](data-model.md#strict-access)
+changes which roads and gates are traversable. It does not validate stop placement.
 
 Restrictions, U-turn policy and speeds of each mode: [Data model](data-model.md).
 

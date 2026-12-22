@@ -65,6 +65,7 @@ def test_unknown_update_method_does_not_fall_back_to_rebuild(ops):
 def test_rebuild_checks_sources_before_schema_changes(ops, monkeypatch, busy, enterprise):
     api = ops.arcpy
     api.CheckExtension.return_value = "Available"
+    api.ListFields.return_value = [SimpleNamespace(name=n.upper()) for n in ops.E.FIELD_NAMES]
     gdb = "city.sde" if enterprise else "city.gdb"
     nd = os.path.join(gdb, "OSM", "OSM_ND")
     sources = ["roads", "barriers", "turns"]
@@ -205,3 +206,34 @@ def test_oversized_turn_stops_before_overwrite(ops, monkeypatch):
     assert build.call_args.kwargs["strict"]
     ops.arcpy.management.Delete.assert_not_called()
     ops.arcpy.management.CreateFeatureDataset.assert_not_called()
+
+
+def test_legacy_road_insert_filters_fields_without_reordering_values(ops):
+    api = ops.arcpy
+    additions = {f[0] for f in ops.E.ROUTING_FIELDS}
+    old = [name for name in ops.E.FIELD_NAMES if name not in additions]
+    api.ListFields.return_value = [SimpleNamespace(name=n.upper()) for n in reversed(old)]
+    row = SimpleNamespace(values=ops.E.FIELD_NAMES, coords=[(1.0, 2.0), (3.0, 4.0)])
+    ops._insert_edges("roads", [row])
+    cursor = api.da.InsertCursor
+    cursor.assert_called_once_with("roads", ["SHAPE@JSON"] + old)
+    assert cursor.return_value.__enter__.return_value.insertRow.call_args.args[0][1:] == old
+
+
+def test_partial_new_schema_stops_before_replacing_network(ops):
+    ops.arcpy.Exists.return_value = True
+    ops.arcpy.ListFields.return_value = [SimpleNamespace(name="FT_DELAY")]
+    with pytest.raises(RuntimeError, match="Partial routing schema"):
+        ops._has_routing_fields("roads", "points")
+    ops.arcpy.management.Delete.assert_not_called()
+
+
+def test_profile_join_uses_directional_approach_time(ops, monkeypatch):
+    api = ops.arcpy
+    monkeypatch.setattr(ops, "_edge_fcid", lambda _: 8)
+    api.ListFields.return_value = [SimpleNamespace(name=name) for name in ("FT_DELAY", "TF_DELAY")]
+    api.da.SearchCursor.return_value.__enter__.return_value = [(4, 1, "B", 1, 500, "primary", 30, 0)]
+    assert ops._fill_traffic_join("nd", "roads") == 2
+    cursor = api.da.InsertCursor.return_value.__enter__.return_value
+    assert [row.args[0][:5] for row in cursor.insertRow.call_args_list] == [
+        [8, 4, 0, 1, 20], [8, 4, 1, 0, 30]]

@@ -43,9 +43,57 @@ Names in *italics* below are tool defaults; you can change the feature dataset a
 | `name_ar`, `name_en` | Text | Street names for directions: `name:ar` / `name:en`, each falling back to `name` |
 | `lang_ar`, `lang_en` | Text | `ar` and `en`, the language of those names for directions |
 
-Every way is split at each node it shares with another way, so streets connect only where they
-really meet (the network uses end-point connectivity). Bridges and tunnels therefore do not
-connect to roads they cross, because they share no node with them in OSM.
+### Endpoint levels
+
+Create and Build use [elevation fields](https://pro.arcgis.com/en/pro-app/latest/help/analysis/networks/understanding-connectivity.htm)
+by default on current roads. `osm_layer`, `osm_bridge` and `osm_tunnel` preserve source hints.
+The logical levels `f_elev` and `t_elev` apply at the digitized endpoints. Barrier points use
+`elevation`. All approaches to a shared OSM node agree on its level, including a ramp between
+two levels. Distinct node IDs at the same written XY get distinct levels even if hints tie.
+These integers describe local connectivity. They have no physical height units. The audit
+reports coincident positions, transitions, conflicts, invalid hints and orphan barriers.
+Inspect unexpected counts and check projected coordinates and tolerance. Source gaps,
+incorrectly shared nodes and projection-induced coincidences can still change connectivity.
+
+### Segment history
+
+Each road stores `from_node` and `to_node` as text to preserve full node IDs and `way_pos` as
+the zero-based start vertex in its OSM way. Export once before and once after a refresh.
+Use the ArcGIS Pro Python environment from the unzipped toolbox directory. Name each
+snapshot uniquely, for example with the input digest and import settings. Use new CSV paths.
+
+```sh
+python -m osm2network.lineage export "C:\GIS\City.gdb\OSM\Roads" first first.csv
+python -m osm2network.lineage export "C:\GIS\City.gdb\OSM\Roads" second second.csv
+python -m osm2network.lineage compare first.csv second.csv changes.csv
+```
+
+A directional record contains snapshot, way ID, oriented nodes, `FT` or `TF` and position.
+Both physical directions are listed independently of legal access. Matching compares way and
+oriented endpoints, so a changed ObjectID or an extra interior vertex does not break a match.
+The report marks reversed digitization, splits and merges on contiguous same-way chains,
+additions, removals and ambiguous cases. Review changed way IDs separately. No local edit,
+traffic profile or permission is transferred. Retain the original snapshot and recovery copy.
+
+### Strict access
+
+`car_access`, `foot_access` and `bike_access` record the most specific access tags on roads and
+controls. An empty tag is distinct from explicit permission. Driving Strict, Walking Strict
+and Cycling Strict set their own Avoid Private Roads [restriction usage](https://pro.arcgis.com/en/pro-app/latest/help/analysis/networks/restriction-attributes.htm)
+to Prohibited. This blocks flagged private, destination, permit, customers, residents and
+delivery access even at a destination. Normal modes keep their avoidance preference.
+Driving still discourages unpaved roads separately. No mode confers a legal right of entry.
+
+Locate the stop on the public approach to a verified entrance. Inspect the [located inputs](https://pro.arcgis.com/en/pro-app/latest/help/analysis/networks/locating-analysis-inputs.htm)
+including source, position along the road, side and distance to the network. A successful
+solve to another road is a location error. If both stops locate correctly and the only
+crossing requires permission, a strict solve should return no route.
+
+For names, `ar_source` and `en_source` identify the original language tag, plain `name` fallback
+or missing value. No translation is inferred. On ferries, `crossing_min` records the allocated
+crossing time, `crossing_src` distinguishes duration from speed and `interval_min` stores a
+parseable service interval. `wait_min` stays null when the boarding wait is unknown.
+A headway is not a measured wait. Relations without a routable way add no crossing.
 
 ## Which ways are kept
 
@@ -216,7 +264,7 @@ Walking is 5 km/h and cycling 15 km/h (6 km/h when pushing).
 | Attribute | Kind | Units | Source |
 |---|---|---|---|
 | `Length` | Cost | Meters | shape length (from Pro's default template) |
-| `DriveTime` | Cost | Minutes | Edge time from `car_min`, [junction delays](#barriers-and-traffic-control) from `delay_s` and turn delays from the Turn Category evaluator |
+| `DriveTime` | Cost | Minutes | Edge time from `car_min`, [junction delays](#barriers-and-traffic-control) from `junction_s` and directional edge delays and turn delays from the Turn Category evaluator |
 | `TravelTime` | Cost | Minutes | Optional [historical traffic](traffic-profiles.md) adjusts edge times by day and hour. Junction and turn delays stay fixed. Without a solve time, the evaluator uses `DriveTime` for edges. |
 | `WalkTime` | Cost | Minutes | `walk_min` |
 | `BikeTime` | Cost | Minutes | `bike_min` |
@@ -301,8 +349,8 @@ The reported time of that route includes the scaling on streets it still shares 
 OSM nodes on a road tagged `barrier=*`, or `highway=traffic_signals|stop|give_way|crossing`,
 become points in `Roads_Barriers`, and the roads are split there so each point sits on an edge
 end. The `Not Allowed` restriction of a mode stops at a point whose `*_ok` field is 0, the
-`Avoid Private Roads` restrictions avoid one whose `*_prv` field is 1, and `delay_s`
-adds to `DriveTime` and, when enabled, `TravelTime` when a car passes it.
+`Avoid Private Roads` restrictions avoid one whose `*_prv` field is 1, and `junction_s`
+adds to `DriveTime` and, when enabled, `TravelTime`. A strict mode prohibits flagged gates.
 
 | Field | Meaning |
 |---|---|
@@ -310,7 +358,9 @@ adds to `DriveTime` and, when enabled, `TravelTime` when a car passes it.
 | `car_ok`, `foot_ok`, `bike_ok` | 1 when the mode may pass |
 | `control` | `traffic_signals`, `inferred_signals`, `stop`, `give_way`, `crossing`, `crossing_signals`, or empty |
 | `car_prv`, `foot_prv`, `bike_prv` | 1 at a private gate: passable, but avoided |
-| `delay_s` | Car delay in seconds |
+| `delay_s` | Legacy junction delay in seconds, retained for older networks |
+| `junction_s` | Junction charge in seconds after allocating directional costs |
+| `control_dir`, `control_state` | Tagged direction and resolution status |
 
 | Barrier | Car | Walk | Bicycle |
 |---|---|---|---|
@@ -351,11 +401,13 @@ Sources:
 - Saudi Arabia signals: 20 s, the level-of-service B/C boundary of HCM control delay at
   signalised intersections ([FHWA Traffic Signal Timing Manual, Table 3-3](https://ops.fhwa.dot.gov/publications/fhwahop08024/chapter3.htm)).
 
-A divided road has several signal nodes at one junction, of which a route passes about two,
-while HCM control delay is per intersection. So signal nodes within 32 m of another signal node
-(Valhalla's `kMaxInternalLength`, the longest internal intersection edge,
-[baldr/graphconstants.h](https://github.com/valhalla/valhalla/blob/master/valhalla/baldr/graphconstants.h))
-get half the delay each. Signal delays apply to cars only.
+Cars pay an unambiguous [directional signal](https://wiki.openstreetmap.org/wiki/Key:traffic_signals:direction)
+on the arriving edge, using `ft_delay` or `tf_delay` in seconds. ArcGIS prorates an edge
+cost on a partial traversal. A gate can still contribute a separate junction delay.
+Nearby heads on one way share a delay per direction within a 32 m group. Opposing
+heads are independent. A shared or unsupported direction retains a junction charge
+for review. A direction with no matching car approach adds no signal delay.
+Legacy definitions retain the older proximity-based `delay_s` allocation.
 
 The code can also infer signals where trunk, primary or secondary roads cross with no control
 tagged (`inferred_signals`), but it is off in every profile: no routing engine documents this,
@@ -400,11 +452,10 @@ missing and widens the turn source as needed without reducing its existing capac
 
 ## Not included (yet)
 
-- Conditional turn restrictions. Signal delays do not depend on
-  the direction of travel (`traffic_signals:direction`).
+- Conditional turn restrictions.
 - Live traffic. The toolbox supports [historical traffic](traffic-profiles.md) in file
   geodatabases only.
-- Elevation (z-levels) and `layer` handling; connectivity comes only from shared OSM nodes.
+- Surveyed heights and slope costs.
 - Vehicle dimension or weight limits (`maxheight`, `maxweight`, ...).
 - `access:conditional`, `opening_hours` and other time-dependent access rules.
 
