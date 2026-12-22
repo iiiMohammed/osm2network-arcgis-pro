@@ -72,3 +72,22 @@ def test_acceptance_rejects_faults(case):
         restored["routes"]["cost"]["total"] = 0.5
     with pytest.raises(AssertionError):
         phase.compare(before, updated, restored)
+
+
+@pytest.mark.parametrize("size", [5, 50, 51])
+def test_pro_capacity_fixture(tmp_path, size):
+    spec = spec_from_file_location("capacity", Path(__file__).parent / "arcgis" / "turn_capacity.py")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    path = str(tmp_path / "chain.osm")
+    module.write_chain(path, size)
+    ways, *nodes = edges.read_osm(path)
+    _, pairs = edges.read_extras(path, ways)
+    roads = list(edges.build_edges(ways, *nodes))
+    assert len(roads) == size + 2
+    if size == 51:
+        with pytest.raises(ValueError, match="needs 51 edges"):
+            edges.build_turns(roads, pairs, strict=True)
+    else:
+        turn, = edges.build_turns(roads, pairs, strict=True)
+        assert turn.edge_count == size

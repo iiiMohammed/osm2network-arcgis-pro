@@ -72,7 +72,7 @@ def amsterdam(nd):
     return {"linked": links, "unrestricted": direct, "restricted": detour}
 
 
-def write_only(path):
+def write_only(path, two_way=False):
     """After ways 10 and 11, cars must continue on 12 before taking either branch."""
     root = ET.Element("osm", version="0.6", generator="via_way_test")
     points = [(0, 0), (1, 0), (2, 0), (3, 0), (2, 1), (2, -1), (2, 2), (2, -2)]
@@ -82,8 +82,9 @@ def write_only(path):
         way = ET.SubElement(root, "way", id=str(wid))
         for node in (a, b):
             ET.SubElement(way, "nd", ref=str(node))
-        ET.SubElement(way, "tag", k="highway", v="residential")
-        ET.SubElement(way, "tag", k="oneway", v="yes")
+        ET.SubElement(way, "tag", k="highway", v="trunk" if wid == 12 else "residential")
+        if wid != 10 or not two_way:
+            ET.SubElement(way, "tag", k="oneway", v="yes")
     rel = ET.SubElement(root, "relation", id="100")
     for wid, role in enumerate(("from", "via", "to"), 10):
         ET.SubElement(rel, "member", type="way", ref=str(wid), role=role)
@@ -92,10 +93,13 @@ def write_only(path):
     ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
 
 
-def only(nd):
+def only(nd, two_way=False):
     ways, links = linked(nd, 100, 3)
-    # The rule also excludes turning back on the approach at the first junction.
-    assert sorted(link["ways"] for link in links) == [[10, 10], [10, 11, 13], [10, 11, 14]], links
+    # The reverse of edge 10 is a possible exit only on the two-way approach.
+    expected = [[10, 11, 13], [10, 11, 14]]
+    if two_way:
+        expected.insert(0, [10, 10])
+    assert sorted(link["ways"] for link in links) == expected, links
     assert all(link["bike_r"] == 0 for link in links), links
     modes = arcpy.nax.GetTravelModes(nd)
     out = {"linked": links}
@@ -122,6 +126,9 @@ def main(work):
     sample = os.path.join(folder, "only.osm")
     write_only(sample)
     result["only"] = only(build(folder, "only", sample))
+    other = os.path.join(folder, "two_way.osm")
+    write_only(other, two_way=True)
+    result["two_way"] = only(build(folder, "two_way", other), two_way=True)
     result["passed"] = True
     with open(os.path.join(work, "via_result.json"), "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2)
