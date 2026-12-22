@@ -682,7 +682,7 @@ def _replace_in_network(gdb, sources, new_roads, roads, versioned):
     _delete_scratch(new_roads)
 
 
-def _replace_without_network(nd, gdb, sources, edge_list, roads, extend=False):
+def _replace_without_network(nd, gdb, sources, edge_list, roads, extend=False, traffic=False):
     """Replace the sources of a file geodatabase network dataset quickly.
 
     The caller has exported the network's own template (attributes, travel
@@ -697,7 +697,7 @@ def _replace_without_network(nd, gdb, sources, edge_list, roads, extend=False):
     arcpy.management.Delete(nd)
     for fc in sources:
         arcpy.management.TruncateTable(fc)
-    if has_traffic(gdb):
+    if traffic:
         arcpy.management.TruncateTable(os.path.join(gdb, T.TRAFFIC_JOIN_TABLE))
     if extend:
         _add_fields(roads, E.ROUTING_FIELDS)
@@ -896,6 +896,8 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
             raise arcpy.ExecuteError(str(exc)) from exc
         _msg("RoadClass ferry directions: " + ("add" if xml != ferry_xml else "keep"))
         zone, profiles = _upgrade_tables(gdb, use_zone, traffic)
+        if traffic:
+            _check_traffic_owner(gdb, roads)
         if profiles and copy and target and _is_enterprise(target):
             raise arcpy.ExecuteError("Historical traffic requires a file geodatabase target.")
         modes = sorted(arcpy.nax.GetTravelModes(nd))
@@ -927,7 +929,7 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
             else:
                 if enterprise:
                     _unregister_versioned(fds)
-                _replace_without_network(nd, gdb, sources, edges, roads, extend=extend)
+                _replace_without_network(nd, gdb, sources, edges, roads, extend=extend, traffic=traffic)
                 _widen_turns(t_fc, capacity)
                 _load_extras(roads, barriers, turns, sr, replace=True)
             if profiles:
@@ -991,6 +993,8 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         has_extras = arcpy.Exists(b_fc) and arcpy.Exists(t_fc)
         if not has_extras and (action != ACTION_REFRESH or arcpy.Exists(b_fc) or arcpy.Exists(t_fc)):
             raise arcpy.ExecuteError("Both barrier and turn sources are required. Create a separate network.")
+        if action == ACTION_REFRESH:
+            _has_routing_fields(roads, b_fc)
         edge_list = _make_edges(ways, ids, lons, lats, keep_connected, barriers if has_extras else (),
                                 speed_profile, urban_density)
         if has_extras:
@@ -1008,24 +1012,30 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         gdb = os.path.dirname(fds)
         sources = [roads] + ([b_fc, t_fc] if has_extras else [])
         template = None
+        traffic = has_traffic(gdb) or arcpy.Exists(os.path.join(gdb, T.TRAFFIC_JOIN_TABLE))
+        if not versioned:
+            _check_rebuild_locks(sources, gdb)
+        if traffic and enterprise:
+            raise arcpy.ExecuteError("Check traffic tables before refresh. Historical traffic requires a file geodatabase.")
         if versioned:
             _register_as_versioned(fds)
             _replace_in_network(gdb, sources, _projected_scratch(edge_list, sr), roads, versioned)
         else:
-            _check_rebuild_locks(sources, gdb)
-            if enterprise:
-                _unregister_versioned(fds)
             template = os.path.join(tempfile.mkdtemp(prefix="osm2network_"), "network.xml")
             _progress("Saving the network's template")
             _export_template(nd, template)
+            if traffic:
+                _check_traffic_source(template, gdb, roads, sources)
+            if enterprise:
+                _unregister_versioned(fds)
         try:
             if template:
-                _replace_without_network(nd, gdb, sources, edge_list, roads)
+                _replace_without_network(nd, gdb, sources, edge_list, roads, traffic=traffic)
             if has_extras:
                 _load_extras(roads, barriers, turns, sr, replace=True, versioned=versioned)
             after = int(arcpy.management.GetCount(roads)[0])
             _msg("Edges: %d before, %d after" % (before, after))
-            if has_traffic(gdb):
+            if traffic:
                 _fill_traffic_join(nd, roads)
             if template:
                 _progress("Creating the network dataset again from its own template")
@@ -1540,6 +1550,25 @@ def _edge_fcid(roads):
     not the network source ID, though the two are equal in Esri's tutorial data.
     """
     return arcpy.Describe(roads).DSID
+
+
+def _check_traffic_owner(gdb, roads):
+    """A join in a shared workspace must not point to a different road source."""
+    fcid = _edge_fcid(roads)
+    with arcpy.da.SearchCursor(os.path.join(gdb, T.TRAFFIC_JOIN_TABLE), ["EdgeFCID"]) as cursor:
+        if any(row[0] != fcid for row in cursor):
+            raise arcpy.ExecuteError("Traffic join references another road source. Check the shared geodatabase.")
+
+
+def _check_traffic_source(template, gdb, roads, sources):
+    with open(template, encoding="utf-8-sig") as f:
+        try:
+            _, linked = T.upgrade_sources(f.read(), [_plain(source) for source in sources])
+        except ValueError as exc:
+            raise arcpy.ExecuteError(str(exc)) from exc
+    if not linked or not has_traffic(gdb) or not arcpy.Exists(os.path.join(gdb, T.TRAFFIC_JOIN_TABLE)):
+        raise arcpy.ExecuteError("Traffic tables do not match this network. Check the shared geodatabase before refresh.")
+    _check_traffic_owner(gdb, roads)
 
 
 def _fill_traffic_join(nd, roads):

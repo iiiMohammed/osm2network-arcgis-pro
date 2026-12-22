@@ -599,8 +599,52 @@ def strict_modes(traffic=False):
         yield mode
 
 
-def _add_modes(xml, traffic):
+
+def _check_restrictions(root, source, junction):
+    """Never add strict travel modes on top of a customized access evaluator."""
+    required = {r for mode in strict_modes() for r in mode["restrictionAttributeNames"]}
+    expected = {}
+    for name, along, against, *_ in RESTR:
+        if name not in required:
+            continue
+        expected[name, source.lower(), "esriNEDAlongDigitized"] = (along, "")
+        expected[name, source.lower(), "esriNEDAgainstDigitized"] = (against, "")
+    if junction:
+        for name, expression in JUNCTION_RESTR.items():
+            expected[name, junction.lower(), "esriNEDNone"] = (expression, PRELOGIC)
+    for turn in root.findall("TurnFeatureSources/TurnFeatureSource"):
+        for name, expression in TURN_RESTR.items():
+            expected[name, turn.findtext("Name").lower(), "esriNEDNone"] = (expression, "")
+    attrs = set()
+    for attr in root.iter("EvaluatedNetworkAttribute"):
+        name = attr.findtext("Name")
+        if name not in required:
+            continue
+        params = attr.findall("./AttributeParameters/NetworkAttributeParameter")
+        if (name in attrs or attr.findtext("UsageType") != "esriNAUTRestriction"
+                or attr.findtext("DataType") != "esriNADTBoolean" or len(params) != 1
+                or params[0].findtext("ParameterUsageType") != "esriNAPUTRestriction"
+                or params[0].findtext("Name") != "Restriction Usage"):
+            raise ValueError("Custom restriction attribute: " + name)
+        attrs.add(name)
+    for a in root.iter("NetworkAssignment"):
+        name = a.findtext("NetworkAttributeName")
+        if name not in required or a.findtext("IsDefault") == "true":
+            continue
+        key = name, a.findtext("NetworkSourceName", "").lower(), a.findtext("NetworkEdgeDirection")
+        props = {p.findtext("Key"): p.findtext("Value") for p in a.iter("PropertySetProperty")}
+        code = props.get("Expression"), props.get("PreLogic", "").replace("\r", "").strip()
+        if (a.findtext("NetworkEvaluatorCLSID") != FS or props.get("Language") != "Python"
+                or expected.pop(key, None) != code):
+            raise ValueError("Custom restriction evaluator: " + name + ". Use Refresh or create a separate network.")
+    if attrs != required or expected:
+        raise ValueError("Missing restriction attributes or assignments for strict travel modes.")
+
+
+
+def _add_modes(xml, traffic, source, junction):
     root = ET.fromstring(xml)
+    _check_restrictions(root, source, junction)
     props = {p.findtext("Key"): p.findtext("Value") for p in root.find("Properties").iter("PropertySetProperty")}
     count = int(props["TravelModeCount"])
     modes = [json.loads(props["TravelMode%d" % i]) for i in range(count)]
@@ -628,7 +672,7 @@ def upgrade_routing(xml, source, junction, traffic, use_levels=True):
     """Update only known assignments and leave the remaining exported XML intact."""
     if use_levels:
         xml = _connectivity(xml, junction)
-    return _add_modes(_directed_costs(xml, source, junction, traffic), traffic)
+    return _add_modes(_directed_costs(xml, source, junction, traffic), traffic, source, junction)
 
 
 

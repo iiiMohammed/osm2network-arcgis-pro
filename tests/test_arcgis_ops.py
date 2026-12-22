@@ -65,7 +65,8 @@ def test_unknown_update_method_does_not_fall_back_to_rebuild(ops):
 def test_rebuild_checks_sources_before_schema_changes(ops, monkeypatch, busy, enterprise):
     api = ops.arcpy
     api.CheckExtension.return_value = "Available"
-    api.ListFields.return_value = [SimpleNamespace(name=n.upper()) for n in ops.E.FIELD_NAMES]
+    api.ListFields.side_effect = lambda fc: [SimpleNamespace(name=f[0].upper()) for f in (
+        ops.E.FIELDS if fc == "roads" else ops.E.BARRIER_FIELDS)]
     gdb = "city.sde" if enterprise else "city.gdb"
     nd = os.path.join(gdb, "OSM", "OSM_ND")
     sources = ["roads", "barriers", "turns"]
@@ -237,3 +238,38 @@ def test_profile_join_uses_directional_approach_time(ops, monkeypatch):
     cursor = api.da.InsertCursor.return_value.__enter__.return_value
     assert [row.args[0][:5] for row in cursor.insertRow.call_args_list] == [
         [8, 4, 0, 1, 20], [8, 4, 1, 0, 30]]
+
+
+@pytest.mark.parametrize("method", ["Rebuild", "In place"])
+def test_refresh_blocks_partial_source_schema_before_edit_session(ops, monkeypatch, method):
+    api = ops.arcpy
+    api.CheckExtension.return_value = "Available"
+    old = [f for f in ops.E.FIELDS if f not in ops.E.ROUTING_FIELDS]
+    api.ListFields.side_effect = lambda fc: [SimpleNamespace(name=f[0]) for f in (
+        old + [("ft_delay",)] if fc == "roads" else ops.E.BARRIER_FIELDS)]
+    monkeypatch.setattr(ops, "_line_source", lambda _: "roads")
+    monkeypatch.setattr(ops, "_read_all", lambda *_: ([],) * 6)
+    with pytest.raises(RuntimeError, match="Partial routing schema"):
+        ops.update_network(os.path.join("test.sde", "OSM", "Network"), "new.osm", method=method)
+    api.da.Editor.assert_not_called()
+    api.management.Delete.assert_not_called()
+    api.management.UnregisterAsVersioned.assert_not_called()
+
+
+@pytest.mark.parametrize("traffic", [True, False])
+def test_refresh_does_not_rewrite_another_networks_traffic(ops, tmp_path, traffic):
+    xml = tmp_path / "template.xml"
+    xml.write_text("<Data xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance'>"
+                   "<EdgeFeatureSources><EdgeFeatureSource><Name>Roads</Name></EdgeFeatureSource>"
+                   "</EdgeFeatureSources>" + (ops.T.traffic_data() if traffic else "") + "</Data>")
+    api = ops.arcpy
+    api.Exists.return_value = True
+    api.Describe.return_value.DSID = 15
+    api.da.SearchCursor.return_value.__enter__.return_value = [(15,), (25,)]
+    with pytest.raises(RuntimeError, match="Traffic"):
+        ops._check_traffic_source(xml, "shared.gdb", "Roads", ["Roads"])
+    api.management.TruncateTable.assert_not_called()
+    api.management.Delete.assert_not_called()
+    if traffic:
+        api.da.SearchCursor.return_value.__enter__.return_value = [(15,), (15,)]
+        ops._check_traffic_source(xml, "shared.gdb", "Roads", ["Roads"])

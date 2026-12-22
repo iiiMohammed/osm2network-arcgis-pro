@@ -345,7 +345,10 @@ def test_upgrade_routing_assigns_only_stock_costs_and_modes(traffic):
         assert changes == [(normal + ": Avoid Private Roads", -1)]
     horizontal = T.upgrade_routing(xml, "Roads", "Controls", traffic, False)
     assert "<NetworkElevationModel>0</NetworkElevationModel>" in horizontal and "Driving Strict" in horizontal
-    for custom in (xml.replace("v(!car_min!)", "v(!custom!)", 1),
+    for custom in (xml.replace("v(!car_prv!) == 1", "False", 1),
+                   xml.replace("!car_ok! != 1", "False", 1),
+                   xml.replace("!car_prv! == 1", "False", 1),
+                   xml.replace("v(!car_min!)", "v(!custom!)", 1),
                    xml.replace("<NetworkElevationModel>0", "<NetworkElevationModel>2"),
                    result.replace('Driving Strict', 'Walking Strict')):
         with pytest.raises(ValueError):
