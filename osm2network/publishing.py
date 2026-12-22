@@ -2,10 +2,9 @@
 import json
 import os
 import re
-import time
 from contextlib import contextmanager
 
-from .routing_services import RestError
+from .routing_services import JobEnded, RequestRejected, RestError, wait_for_job
 
 SUITE = "ArcGIS Enterprise routing services"
 SD = "Service definition with network analysis (.sd)"
@@ -70,8 +69,13 @@ def network_path(nd, workspace, folder, supplied, copy):
     if supplied:
         if not supplied.startswith("/") or "\\" in supplied or any(p in ("", ".", "..") for p in supplied[1:].split("/")):
             raise ValueError("Use a relative network path starting with / and forward slashes only.")
-        if copy and supplied.lower() != relative_path(nd, os.path.dirname(workspace)).lower():
-            raise ValueError("The network path does not match the planned geodatabase copy.")
+        if copy:
+            # The folder can be below the registered root. The extra path must then name its last folders.
+            planned = relative_path(nd, os.path.dirname(workspace)).lower()
+            parent = supplied.lower()[:-len(planned)]
+            if (parent + planned != supplied.lower()
+                    or not folder.replace("\\", "/").rstrip("/").lower().endswith(parent)):
+                raise ValueError("The network path does not match the planned geodatabase copy.")
         return supplied
     if database:
         return relative_path(nd, workspace)
@@ -80,15 +84,44 @@ def network_path(nd, workspace, folder, supplied, copy):
     return relative_path(nd, os.path.dirname(workspace) if copy else folder)
 
 
+def _location(connection):
+    """Server and database of a manifest connection string. Never return users, passwords or unknown keys."""
+    pairs = [part.split("=", 1) for part in str(connection or "").split(";") if "=" in part]
+    return {key.strip().upper(): value.strip() for key, value in pairs
+            if key.strip().upper() in ("SERVER", "INSTANCE", "DATABASE") and value.strip()}
+
+
 def check_manifest(manifest, network_name, reference):
-    """Ignore auxiliary NA tables. Only the database containing the network counts."""
-    def short_name(value):
-        return value.replace("\\", "/").rsplit("/", 1)[-1].rsplit(".", 1)[-1].casefold()
-    matches = [db for db in manifest.get("databases", []) if any(
-        short_name(ds.get("onServerName") or "") == short_name(network_name) for ds in db.get("datasets", []))]
-    if len(matches) != 1 or str(matches[0].get("byReference")).lower() != str(reference).lower():
+    """Check the data mode of the network and report where the server reads it.
+
+    Ignore auxiliary NA tables: only the database containing the network counts.
+    A registered data store can map the publisher's database to another one, and
+    the registration is not in the manifest, so a different location is reported
+    with same_location=False instead of being rejected. Within one database a
+    different owner or parent database is a different dataset.
+    """
+    def name_parts(value):
+        return value.replace("\\", "/").rsplit("/", 1)[-1].casefold().split(".")
+    def conflicts(value):
+        return any(a != b for a, b in zip(reversed(name_parts(value)), reversed(wanted)))
+    wanted = name_parts(network_name)
+    matches = []
+    for db in manifest.get("databases", []):
+        names = [ds.get("onServerName") or "" for ds in db.get("datasets", [])]
+        names = [name for name in names if name_parts(name)[-1] == wanted[-1]]
+        if names:
+            matches.append((db, min(names, key=conflicts)))  # Prefer the publisher's own dataset.
+    if len(matches) != 1 or str(matches[0][0].get("byReference")).lower() != str(reference).lower():
         raise RestError("Cannot confirm the requested network data mode. Check the service manifest and registration.")
-    return reference
+    database, name = matches[0]
+    server = _location(database.get("onServerConnectionString"))
+    publisher = _location(database.get("onPremiseConnectionString"))
+    same = bool(server) and ({k: v.casefold() for k, v in server.items()}
+                             == {k: v.casefold() for k, v in publisher.items()})
+    if same and conflicts(name):
+        raise RestError("The service uses a different dataset in the same database: %s. Check the service manifest." % name)
+    return {"byReference": reference, "dataset": name, "same_location": same,
+            "server": ";".join("%s=%s" % item for item in server.items()) or "not listed"}
 
 
 def _items(service, name):
@@ -126,39 +159,67 @@ def target(client, folder, name, overwrite):
     return ids, None if ids else service
 
 
+class Upload:
+    """A temporary server upload. ``job`` describes a job that may still read it."""
+
+    def __init__(self, item):
+        self.item = item
+        self.job = None
+
+
 @contextmanager
 def uploaded(client, path, log):
     url = client.server_url + "/admin/uploads"
     item = client.upload(url + "/upload", path).get("item", {}).get("itemID")
     if not item or not re.fullmatch("[a-zA-Z0-9_-]+", item):
         raise RestError("Server did not return an upload ID.")
+    upload = Upload(item)
     try:
-        yield item
+        yield upload
     finally:
-        # A successful job can consume the upload. Do not mask a job result or delete unrelated items.
-        try:
-            inventory = client._post(url, {})
-            if any(i.get("itemID") == item for i in inventory["items"]):
-                client._post(url + "/" + item + "/delete", {})
-        except (RestError, KeyError, TypeError, OSError):
-            log("Could not confirm temporary upload cleanup. Check the server upload inventory.")
+        if upload.job:
+            log("Kept upload %s because its publication job may still be running. Check %s. "
+                "Delete the upload in %s after the job ends." % (item, upload.job, url))
+        else:
+            # A successful job can consume the upload. Do not mask a job result or delete unrelated items.
+            try:
+                inventory = client._post(url, {})
+                if any(i.get("itemID") == item for i in inventory["items"]):
+                    client._post(url + "/" + item + "/delete", {})
+            except (RestError, KeyError, TypeError, OSError):
+                log("Could not confirm temporary upload cleanup. Check the server upload inventory.")
 
 
-def _run_job(client, fields, log):
+def run_job(upload, submit, job_url, wait, log):
+    """Submit a job and wait for it. Hold its upload, if any, until the job is known to have ended."""
+    upload = upload or Upload(None)
+    upload.job = "the server's publication jobs"  # A lost answer to submitJob can hide a running job.
+    try:
+        job = submit()
+        upload.job = job_url(job)
+        log("Publication job " + job)
+        wait(job)
+    except (RequestRejected, JobEnded):
+        upload.job = None
+        raise
+    upload.job = None
+    return job
+
+
+def _run_job(client, fields, log, upload):
     gp = client.server_url + "/rest/services/System/PublishingTools/GPServer/Publish%20Service%20Definition"
-    job = client._post(gp + "/submitJob", fields).get("jobId")
-    if not job or not re.fullmatch("[a-zA-Z0-9_-]+", job):
-        raise RestError("No publication job ID. Inspect server jobs before retrying.")
-    log("Publication job " + job)
-    for _ in range(360):
-        result = client._post(gp + "/jobs/" + job, {})
-        status = result.get("jobStatus")
-        if status == "esriJobSucceeded":
-            return job
-        if status not in ("esriJobSubmitted", "esriJobWaiting", "esriJobNew", "esriJobExecuting"):
-            raise RestError("Publication job %s ended with %s. Check server logs." % (job, status))
-        time.sleep(5)
-    raise RestError("Check job %s on the server before retrying. Publication may still be running." % job)
+
+    def submit():
+        job = client._post(gp + "/submitJob", fields).get("jobId")
+        if not job or not re.fullmatch("[a-zA-Z0-9_-]+", job):
+            raise RestError("No publication job ID. Inspect server jobs before retrying.")
+        return job
+
+    def job_url(job):
+        return gp + "/jobs/" + job
+
+    return run_job(upload, submit, job_url,
+                   lambda job: wait_for_job(client._post, job_url(job), poll=5, max_minutes=30), log)
 
 
 def publish_map(client, sd, folder, name, reference, overwrite=False, settings=None, log=print, network_name="OSM_ND",
@@ -168,22 +229,22 @@ def publish_map(client, sd, folder, name, reference, overwrite=False, settings=N
     previous = target(client, folder, name, overwrite)
     if expected is not None and previous != expected:
         raise RestError("Overwrite target changed during staging. Review the existing service.")
-    with uploaded(client, sd, log) as item:
-        cfg = client._post(client.server_url + "/admin/uploads/" + item + "/serviceconfiguration.json", {})
+    with uploaded(client, sd, log) as upload:
+        cfg = client._post(client.server_url + "/admin/uploads/" + upload.item + "/serviceconfiguration.json", {})
         service = cfg.get("service", cfg)
         _items(service, name)
         service.update(map_settings(values, service))
         cfg["folderName"] = folder
-        fields = {"in_sdp_id": item, "in_config_overwrite": json.dumps(cfg)}
+        fields = {"in_sdp_id": upload.item, "in_config_overwrite": json.dumps(cfg)}
         if overwrite:
             if target(client, folder, name, True) != previous:
                 raise RestError("Overwrite target changed during staging. Review the existing service.")
             fields["in_publish_options"] = json.dumps({"overwrite": True})
-        job = _run_job(client, fields, log)
+        job = _run_job(client, fields, log, upload)
     path = folder + "/" + name
     url = client.server_url + "/rest/services/" + path + "/NAServer"
     admin = client.server_url + "/admin/services/" + path + ".MapServer"
-    log("Published " + url + ". Verifying the service and its network source.")
+    log("Published " + url + ". Checking the service and its network source.")
     deployed = client._post(admin, {})
     ids = _items(deployed, name)
     if any(str(deployed.get(key)) != str(value) for key, value in values.items()):
@@ -195,5 +256,5 @@ def publish_map(client, sd, folder, name, reference, overwrite=False, settings=N
         actual = client._post(manifest, {})
     except RestError:
         actual = client.get_manifest(manifest)
-    check_manifest(actual, network_name, reference)
-    return {"url": url, "byReference": reference, "itemIDs": ids, "jobId": job}
+    source = check_manifest(actual, network_name, reference)
+    return {"url": url, "itemIDs": ids, "jobId": job, **source}

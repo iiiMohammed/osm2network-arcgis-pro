@@ -7,6 +7,7 @@ import runpy
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
+import urllib.error
 
 import pytest
 
@@ -17,6 +18,7 @@ from osm2network import routing_services as R
 SERVER = "https://gis.example.com/server"
 PORTAL = "https://gis.example.com/portal"
 NAME = "City_Routing"
+Client = R.Client
 POINTS = [(4.93, 52.36), (4.94, 52.37)]
 
 
@@ -75,7 +77,8 @@ def test_publish_exact_target_and_settings():
     c = Site()
     out = deploy(c, settings={"maxInstancesPerNode": 3, "maxUsageTime": 120})
     assert out == {"url": SERVER + "/rest/services/demo/" + NAME + "/NAServer",
-                   "itemIDs": ["id"], "byReference": True, "jobId": "j01"}
+                   "itemIDs": ["id"], "byReference": True, "jobId": "j01",
+                   "dataset": "dbo.OSM_ND", "server": "not listed", "same_location": False}
     fields, = c.submitted
     assert "in_publish_options" not in fields
     config = json.loads(fields["in_config_overwrite"])
@@ -114,6 +117,114 @@ def test_post_publication_source_mismatch_never_retries():
     assert len(c.submitted) == 1
 
 
+class SlowSite(Site):
+    """Replay job polls. An exception is raised, the last answer repeats. The upload stays until deleted."""
+
+    def __init__(self, *polls, submit=None):
+        super().__init__()
+        self.polls = list(polls)
+        self.submit = submit
+        self.count = 0
+        self.deleted = False
+
+    def _post(self, url, fields):
+        if url.endswith("/submitJob") and self.submit:
+            raise self.submit
+        if url.endswith("/jobs/j01"):
+            self.count += 1
+            answer = self.polls.pop(0) if len(self.polls) > 1 else self.polls[0]
+            if isinstance(answer, BaseException):
+                raise answer
+            return {"jobStatus": answer}
+        if url.endswith("/uploads"):
+            return {"items": [] if self.deleted else [{"itemID": "upload"}]}
+        if url.endswith("/uploads/upload/delete"):
+            self.deleted = True
+            return {"status": "success"}
+        return super()._post(url, fields)
+
+
+BAD_GATEWAY = R.RestError("HTTP 502 from the job")
+RUNNING = "esriJobExecuting"
+
+
+@pytest.fixture(autouse=True)
+def no_sleep(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+
+
+@pytest.mark.parametrize("polls", [(RUNNING, BAD_GATEWAY, "esriJobSucceeded"),
+                                   (BAD_GATEWAY,) * 11 + (RUNNING,) + (BAD_GATEWAY,) * 11 + ("esriJobSucceeded",),
+                                   ("esriJobCancelling", None, "esriJobSucceeded")])
+def test_transient_poll_failures_do_not_end_publication(polls):
+    c = SlowSite(*polls)
+    assert deploy(c)["jobId"] == "j01"
+    assert c.count == len(polls) and c.deleted
+
+
+@pytest.mark.parametrize("polls,count", [((RUNNING, BAD_GATEWAY), 13), ((RUNNING,), 360), ((RUNNING, KeyboardInterrupt()), 2)])
+def test_upload_kept_while_job_may_run(polls, count):
+    c = SlowSite(*polls)
+    logged = []
+    with pytest.raises((R.RestError, KeyboardInterrupt)) as caught:
+        deploy(c, log=logged.append)
+    assert c.count == count and not c.deleted
+    kept, = [line for line in logged if "Kept" in line]
+    assert "upload" in kept and "j01" in kept and "/jobs/j01" in kept
+    if caught.type is not KeyboardInterrupt:
+        assert "j01" in str(caught.value) and "may still be running" in str(caught.value)
+
+
+@pytest.mark.parametrize("status", ["esriJobFailed", "esriJobCancelled", "esriJobTimedOut", "esriJobDeleted"])
+def test_upload_removed_after_job_ends(status):
+    c = SlowSite(RUNNING, status)
+    with pytest.raises(R.RestError, match="j01 ended with " + status):
+        deploy(c)
+    assert c.deleted and c.count == 2
+
+
+@pytest.mark.parametrize("error,deleted", [(R.RestError("No valid JSON response"), False),
+                                           (R.RequestRejected("ArcGIS error 400"), True)])
+def test_upload_after_failed_submission(error, deleted):
+    c = SlowSite(RUNNING, submit=error)
+    logged = []
+    with pytest.raises(R.RestError):
+        deploy(c, log=logged.append)
+    assert c.deleted is deleted and any("Kept" in line for line in logged) is not deleted
+
+
+def entry(name="city.owner.OSM_ND", server="DATABASE=city", publisher="DATABASE=city", reference=True):
+    return {"databases": [{"byReference": reference, "onServerConnectionString": server,
+                           "onPremiseConnectionString": publisher, "datasets": [{"onServerName": name}]}]}
+
+
+def test_manifest_same_location():
+    source = P.check_manifest(entry(server="ENCRYPTED_PASSWORD=00aa;SERVER=db1;USER=viewer;DATABASE=City",
+                                    publisher="SERVER=DB1;DATABASE=city;USER=owner"), "city.owner.OSM_ND", True)
+    assert source == {"byReference": True, "dataset": "city.owner.OSM_ND",
+                      "server": "SERVER=db1;DATABASE=City", "same_location": True}
+
+
+@pytest.mark.parametrize("manifest", [
+    entry("zzz.OSM_ND", "DATABASE=other_db"),  # A registered store can map to a different database and owner.
+    entry("zzz.OSM_ND", "DATABASE=other_db", ""),
+    entry(server="", publisher=""),
+    entry(server="SERVER=db2;DATABASE=city", publisher="SERVER=db1;DATABASE=city")])
+def test_manifest_different_database_is_reported_not_verified(manifest):
+    source = P.check_manifest(manifest, "city.owner.OSM_ND", True)
+    assert source["same_location"] is False
+    assert source["server"] == (manifest["databases"][0]["onServerConnectionString"] or "not listed")
+
+
+def test_manifest_wrong_owner_in_same_database():
+    with pytest.raises(R.RestError, match="different dataset"):
+        P.check_manifest(entry("city.zzz.OSM_ND"), "city.owner.OSM_ND", True)
+    assert P.check_manifest(entry("OWNER.OSM_ND"), "city.owner.OSM_ND", True)["same_location"]
+    both = entry("city.zzz.OSM_ND")
+    both["databases"][0]["datasets"].append({"onServerName": "city.owner.OSM_ND"})
+    assert P.check_manifest(both, "city.owner.OSM_ND", True)["dataset"] == "city.owner.OSM_ND"
+
+
 @pytest.mark.parametrize("name", ["../a", "a/b", "a-b", "X" * 121, "a b", "x?token=y", ""])
 def test_invalid_map_names(name):
     with pytest.raises(ValueError):
@@ -138,6 +249,19 @@ def test_network_path_retains_enterprise_qualification():
     for path in ("/../wrong", "/wrong//nd", "local", r"/wrong\name"):
         with pytest.raises(ValueError):
             P.network_path(nd, db, None, path, False)
+
+
+def test_copy_into_subfolder_of_registered_folder():
+    gdb = "/data/city.gdb"
+    nd = gdb + "/OSM/OSM_ND"
+    folder = r"\\files\gis\Routing\v2"
+    inside = "/city.gdb/OSM/OSM_ND"
+    assert P.network_path(nd, gdb, folder, None, True) == inside
+    for path in (inside, "/v2" + inside, "/routing/V2" + inside):
+        assert P.network_path(nd, gdb, folder, path, True) == path
+    for path in ("/other" + inside, "/Routing" + inside, "/v2/other.gdb/OSM/OSM_ND", "/xv2" + inside):
+        with pytest.raises(ValueError, match="planned geodatabase copy"):
+            P.network_path(nd, gdb, folder, path, True)
 
 
 @pytest.mark.parametrize("bad", ["http://gis.example.com", "https://example.com?token=1", "https://u:p@example.com"])
@@ -207,6 +331,57 @@ def test_suite_config_upload_and_registered_database(ops, tmp_path):
     client.wait.assert_called_once()
     client._post.assert_called_with(SERVER + "/admin/uploads/config/delete", {})
     assert "passphrase" not in Path(report).read_text()
+
+
+@pytest.mark.parametrize("failure,deleted", [("unknown", False), ("ended", True)])
+def test_suite_keeps_config_until_job_ends(ops, tmp_path, failure, deleted):
+    nd = tmp_path / "city.sde" / "owner.OSM" / "owner.OSM_ND"
+    cfg = tmp_path / "suite.json"
+    cfg.write_text(json.dumps({"routingServices": {"mapServices": {"networkAnalysis": {}}}}))
+    calls = []
+
+    def opener(req, timeout):
+        url = req.full_url
+        calls.append(url)
+        if url.endswith("/generateToken"):
+            answer = {"token": "T"}
+        elif url.endswith("/uploads/upload"):
+            answer = {"item": {"itemID": "config"}}
+        elif url.endswith("/submitJob"):
+            answer = {"jobId": "job42"}
+        elif url.endswith("/jobs/job42"):
+            if failure == "unknown":
+                raise urllib.error.HTTPError(url, 502, "Bad Gateway", {}, None)
+            answer = {"jobStatus": "esriJobFailed"}
+        elif url.endswith("/uploads"):
+            answer = {"items": [{"itemID": "config"}]}
+        else:
+            answer = {"status": "success"}
+        return io.BytesIO(json.dumps(answer).encode())
+
+    ops.R.Client.side_effect = lambda portal, server: Client(portal, server, opener)
+    with pytest.raises(R.RestError, match="job42"):
+        ops.publish_routing_services(str(nd), str(tmp_path), SERVER, PORTAL, "publisher", "passphrase",
+                                     "item", config_file=str(cfg))
+    assert (SERVER + "/admin/uploads/config/delete" in calls) is deleted
+    assert sum(url.endswith("/jobs/job42") for url in calls) == (1 if deleted else 12)
+    report = (tmp_path / "routing_services_request.txt").read_text()
+    assert "job42" in report and ("Kept" in report) is not deleted
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_report_does_not_claim_unverified_source(ops, monkeypatch, tmp_path, same):
+    monkeypatch.setattr(ops, "routing_service_definition", Mock(return_value="test.sd"))
+    monkeypatch.setattr(ops.P, "target", Mock(return_value=None))
+    monkeypatch.setattr(ops.P, "publish_map", Mock(return_value={
+        "byReference": True, "dataset": "zzz.OSM_ND", "server": "DATABASE=other_db", "same_location": same}))
+    path = ops.publish_routing_services(str(tmp_path / "city.sde" / "OSM" / "OSM_ND"), str(tmp_path), SERVER, PORTAL,
+                                        "publisher", "test", mode=P.MAP)
+    report = Path(path).read_text()
+    assert "zzz.OSM_ND" in report and "DATABASE=other_db" in report and "byReference=True" in report
+    assert "Verified network source" not in report
+    assert ("Not verified" in report) is not same
+    assert ops.arcpy.AddWarning.called is not same
 
 
 def test_validate_without_publishing(ops, monkeypatch, tmp_path):

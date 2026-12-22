@@ -1132,13 +1132,11 @@ def _gdb_of(nd):
     return path
 
 
-def _publish_suite(client, fields, config_file):
-    with P.uploaded(client, config_file, _msg) if config_file else nullcontext() as item:
-        if item:
-            fields["configFile"] = json.dumps({"itemID": item})
-        job = client.submit(fields)
-        _msg("Publication job " + job)
-        client.wait(job, log=_msg)
+def _publish_suite(client, fields, config_file, log):
+    with P.uploaded(client, config_file, log) if config_file else nullcontext() as upload:
+        if upload:
+            fields["configFile"] = json.dumps({"itemID": upload.item})
+        P.run_job(upload, lambda: client.submit(fields), client.job_url, lambda job: client.wait(job, log=_msg), log)
 
 
 def publish_routing_services(nd, out_folder, server_url=None, portal_url=None, username=None, password=None,
@@ -1230,9 +1228,9 @@ def publish_routing_services(nd, out_folder, server_url=None, portal_url=None, u
 
     report = os.path.join(out_folder, "routing_services_request.txt" if suite else "routing_service_result.txt")
 
-    def save(message):
+    def save(message, show=_msg):
         lines.append(message)
-        _msg(message)
+        show(message)
         with open(report, "w", encoding="utf-8") as output:
             output.write("\n".join(lines) + "\n")
 
@@ -1250,7 +1248,7 @@ def publish_routing_services(nd, out_folder, server_url=None, portal_url=None, u
     save("Checking the live service." if check_only else "Preparing publication.")
     if suite:
         arcpy.AddWarning("Publishing standard services changes the organization's routing utility settings.")
-        _publish_suite(client, fields, config_file)
+        _publish_suite(client, fields, config_file, save)
         save("Published Enterprise routing services.")
     elif not check_only:
         expected = P.target(client, service_folder, service_name, overwrite)
@@ -1259,7 +1257,12 @@ def publish_routing_services(nd, out_folder, server_url=None, portal_url=None, u
                                             standalone_server=not portal_url)
             deployed = P.publish_map(client, sd, service_folder, service_name, reference, overwrite, settings,
                                      log=save, network_name=os.path.basename(nd), expected=expected)
-        save("Verified network source. byReference=%s" % deployed["byReference"])
+        save("Network data on the server: %s in %s. byReference=%s"
+             % (deployed["dataset"], deployed["server"], deployed["byReference"]))
+        if reference and not deployed["same_location"]:
+            save("Not verified: the manifest does not list the same database location for the publisher and "
+                 "the server. Confirm that the data store registration maps to the server location above.",
+                 arcpy.AddWarning)
     if check_only or validate:
         try:
             results = service_checks.validate(client._post, url, validation_points,

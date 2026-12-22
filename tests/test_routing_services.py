@@ -112,6 +112,11 @@ def test_client_reports_errors_and_short_tokens():
     fake = FakeServer([{"token": "T", "expires": short}])
     with pytest.raises(R.RestError, match="120"):
         R.Client("https://p", "https://s", opener=fake).sign_in("u", "p")
+    for answer, kind in (({"error": {"code": 400}}, R.RequestRejected), ({"error": {"code": 500}}, R.RestError),
+                         ({"status": "error"}, R.RestError)):
+        with pytest.raises(R.RestError) as error:
+            R.Client("https://p", "https://s", opener=FakeServer([answer])).submit({})
+        assert error.type is kind
     fake = FakeServer([{"jobStatus": "esriJobFailed", "messages": []}])
     c = R.Client("https://p", "https://s", opener=fake)
     with pytest.raises(R.RestError, match="esriJobFailed"):

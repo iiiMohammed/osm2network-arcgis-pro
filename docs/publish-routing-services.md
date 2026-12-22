@@ -46,7 +46,10 @@ Routing**. To keep the current defaults, use an independent service instead.
    folder on the publisher or give a path such as /AlKhobar.gdb/OSM/OSM_ND. To copy a
    file geodatabase into a new directory under the registered folder, select **Copy the
    Geodatabase to the Data Store Folder**. The server will use that deployed copy.
-   An existing destination is refused. If machines use separate local folders, maintain
+   An existing destination is refused. If you copy into a subfolder of the registered
+   folder, enter the full network path from the registered root. For example, copying to
+   C:\GIS\Routing when C:\GIS is registered needs /Routing/AlKhobar.gdb/OSM/OSM_ND. Without
+   a path the tool assumes the folder you select is the registered root. If machines use separate local folders, maintain
    matching files at the configured path on every participating machine.
 2. For an enterprise database, use a database data store item, with no folder or file
    copy. The tool derives the relative path below the .sde connection and keeps database
@@ -75,7 +78,9 @@ used. Service Area uses standard polygons. The original workflow defaults to **C
 All Data**. You can instead choose **Reference Registered Data**. Staging is offline.
 After uploading with Upload Service Definition or Server Manager, verify the actual
 workspace in the server manifest. The toolbox does not publish or validate an offline
-definition when you create it.
+definition when you create it. A copied definition uses ArcGIS Pro's default compatibility
+target (Enterprise 10.9.1 or earlier). A federated definition that references registered data
+targets Enterprise 11.0 or later.
 
 ## Standalone routing service
 
@@ -84,8 +89,8 @@ definition when you create it.
    Portal URL. The tool stages and publishes the same four analysis layers as Option B.
 2. Choose **Reference Registered Data** (default) to keep working with the registered
    network, or **Copy All Data** to transfer a snapshot. Independent publishing checks
-   the live manifest for the specific network dataset. Auxiliary solver tables may be
-   copied even when the network is referenced. If verification fails the service may
+   the live manifest for the network dataset name and data mode. Auxiliary solver tables
+   may be copied even when the network is referenced. If this check fails the service may
    already exist. Inspect the reported URL and job before retrying.
 3. Use **Overwrite Existing Service** only for a deliberate replacement. It requires
    [ArcGIS Server 11.5 or later](https://developers.arcgis.com/rest/services-reference/enterprise/publish-service-def/),
@@ -94,8 +99,27 @@ definition when you create it.
    The tool checks the target before staging and again before submission. It verifies
    the returned Portal item IDs on a federated server. Review sharing, layer IDs,
    settings and dependent applications after an overwrite. This is a new deployment.
-4. Read routing_service_result.txt. A validation error after a successful publication
+4. Read routing_service_result.txt and check the **Network data on the server** line. A
+   registered data store can map to a different database from the publisher's, so the tool
+   reports the server's dataset and location. For referenced data it adds **Not verified**
+   when the manifest lists a different location for the publisher or lists none. Compare
+   the location with your data store registration. A matching local path, such as
+   C:\GIS\AlKhobar.gdb, can still be a separate copy on each machine. A validation error after a successful publication
    does not roll back or delete the service. Restore a known good version if necessary.
+
+### If a publication job stops responding
+
+The tool retries failed status checks. It stops after 12 failures in a row, or after 30
+minutes for a standalone service and 180 minutes for the Enterprise suite. The job may still
+be running, so the tool keeps the uploaded service definition or configuration file.
+
+1. Open the job status URL in the messages or the report and wait for the job to end.
+2. Check the target service folder. Do not publish again while the job is running, because
+   the service may still appear.
+3. After the job ends, delete the upload with the reported ID from the server's
+   admin/uploads page if it is still listed.
+
+If the server did not return a job ID, check the publication jobs in the server logs first.
 
 ### Advanced configuration
 
