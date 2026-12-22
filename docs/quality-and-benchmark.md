@@ -81,7 +81,8 @@ python tools/od_benchmark.py quality --osm city.osm.pbf --json audit.json --entr
 Read `restrictions.audit` in the JSON for the input SHA-256, relation ID, members, mode,
 status and reason. The source count, expanded movement count and number of distinct
 turn features can differ. One relation may name several approaches, and several modes
-may share a feature. Check `Roads_Turns` after linking and test the movement in both
+may share a feature. Compare `generated_turns` (before filtering) with `retained_turns`
+(with the largest-component filter). Check `Roads_Turns` after linking and test the movement in both
 directions on the built network.
 
 The optional entrance file uses the exact header `id,mode,way,node`. For example,

@@ -25,6 +25,7 @@ def load(path):
 
 def test_mutations_reach_network_inputs(tmp_path):
     original = load(phase.FIXTURE)
+    assert original[31]["highway"] == "trunk"  # Include hierarchy level 1 in every build.
     tree = ET.parse(phase.FIXTURE)
     assert [rel.get("id") for rel in tree.findall("relation")] == ["101", "102"]
     phase.mutate(tree.getroot())

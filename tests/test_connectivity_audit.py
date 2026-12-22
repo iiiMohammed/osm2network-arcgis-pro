@@ -59,3 +59,30 @@ def test_reject_invalid_control_points(tmp_path, bad):
     path.write_text("id,mode,way,node\n" + bad, encoding="utf-8")
     with pytest.raises(ValueError):
         od_benchmark._entrances(str(path))
+
+
+def test_turn_counts_follow_filter_without_changing_source_access():
+    from pathlib import Path
+
+    path = str(Path(__file__).parent / "data" / "phase-a.osm")
+    edges, tags, barriers = Q.build_inputs(path)
+    before = [edge.values for edge in edges]
+    relations = Q.read_restrictions(path)
+    report, _ = Q.analyze(edges, tags, restrictions=relations, barriers=barriers, trip_pairs=0)
+    assert [edge.values for edge in edges] == before
+    turns = report["restrictions"]
+    assert turns["generated_turns"] == 4
+    E.keep_largest_components(edges, barriers=barriers)
+    ways, *_ = E.read_osm(path)
+    _, pairs = E.read_extras(path, ways)
+    assert turns["retained_turns"] == len(E.build_turns(edges, pairs)) == 2
+    assert "4 distinct turn features before filtering and 2 with" in Q.to_markdown(report)
+
+
+def test_walking_only_report_has_a_complete_empty_driving_summary(tmp_path):
+    es, tags, barriers = Q.build_inputs(street(tmp_path, tags='<tag k="motor_vehicle" v="no"/>'))
+    report, _ = Q.analyze(es, tags, barriers=barriers)
+    assert report["connectivity"]["car"]["edges"] == 0
+    for key in ("pairs", "flagged", "flagged_pct", "suspect_ways"):
+        assert report["trips"][key] == 0
+    assert "0 one-way roads to review" in Q.to_markdown(report)

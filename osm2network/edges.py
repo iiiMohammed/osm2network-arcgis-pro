@@ -642,14 +642,14 @@ def _chain(frm, via, to, by_way, at):
     return (pair, [via]), ""
 
 
-def _direction_problem(path, junctions, mode):
+def _direction_problem(path, junctions, mode, closed):
     """Check the approach, interior and exit in their actual traversal directions."""
     ok, direction, _ = _MODE_COLUMNS[mode]
     ok_i, dir_i = FIELD_NAMES.index(ok), FIELD_NAMES.index(direction)
     for i, edge in enumerate(path):
         if len(edge.values) == 1:  # geometry-only Edge with just a way ID
             continue
-        if not edge.values[ok_i]:
+        if not edge.values[ok_i] or (closed and edge in closed[mode]):
             return "access closed on way %d" % edge.values[0]
         forward = edge.ends[1] == junctions[0] if i == 0 else edge.ends[0] == junctions[i - 1]
         if edge.values[dir_i] not in ("B", "FT" if forward else "TF"):
@@ -665,13 +665,14 @@ def _movement_id(path, junctions):
     return str(start) + "".join("/%d/%d" % (e.values[0], n) for e, n in zip(path, [*junctions, end]))
 
 
-def build_turns(edges, restrictions, log=print, *, audit=None, strict=False):
+def build_turns(edges, restrictions, log=print, *, audit=None, strict=False, closed=None):
     """Turn restriction relations -> Turn objects on the built edges.
 
     Validate the named movement for each mode before expanding an only_* rule.
     Reject conflicting sets of deviations as a unit. Resolve via-node turns
     first. An optional audit list collects prebuild records; strict mode
     rejects chains exceeding the ArcGIS limit instead of just reporting them.
+    The report can simulate component filtering with closed edges per mode.
     https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/turns-in-the-network-dataset.html
     """
     node_rels, way_rels = [], []
@@ -757,7 +758,7 @@ def build_turns(edges, restrictions, log=print, *, audit=None, strict=False):
                     R.record(audit, rel, mode, "invalid" if not chain else "over_limit", problem)
                     continue
                 path, junctions = chain
-                reason = _direction_problem(path, junctions, mode)
+                reason = _direction_problem(path, junctions, mode, closed)
                 if reason:
                     if audit is not None:
                         R.record(audit, rel, mode, "untraversable", reason, _movement_id(path, junctions))
@@ -765,7 +766,7 @@ def build_turns(edges, restrictions, log=print, *, audit=None, strict=False):
                 kind = value.split("_", 1)[0]
                 moves, omitted = [], False
                 for p, ns, unsupported in _via_movements(path, junctions, kind, at):
-                    if _direction_problem(p, ns, mode):
+                    if _direction_problem(p, ns, mode, closed):
                         continue
                     if unsupported:
                         omitted = True

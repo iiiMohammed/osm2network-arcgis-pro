@@ -84,7 +84,7 @@
   <way id="31">
     <nd ref="31" />
     <nd ref="32" />
-    <tag k="highway" v="residential" />
+    <tag k="highway" v="trunk" />
     <tag k="maxspeed" v="20" />
     <tag k="oneway" v="yes" />
   </way>

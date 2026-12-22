@@ -1421,8 +1421,9 @@ def quality_report(osm_file, out_issues=None, out_report=None):
          % (x["car"], x["other"]))
     _msg("Turn restrictions: %d (%d via a node, %d via a way): %d structurally valid, %d invalid, %d outside."
          % (r["total"], r["via_node"], r["via_way"], r["valid"], r["invalid"], r["outside"]))
-    _msg("Predicted turn features before ArcGIS linking: %d. Audit by mode: %s."
-         % (r["generated_turns"], r["status_counts"]))
+    _msg("Predicted turn features before ArcGIS linking: %d before filtering, %d with the largest-component "
+         "filter. Audit by mode before filtering: %s."
+         % (r["generated_turns"], r["retained_turns"], r["status_counts"]))
     _msg("Trips timed both ways: %d; %d take more than %g x longer one way (%d one-way roads to review)."
          % (t["pairs"], t["flagged"], t["ratio"], t["suspect_ways"]))
     _msg("Issues: " + ", ".join("%s %d" % kv for kv in sorted(summary["issue_counts"].items())))

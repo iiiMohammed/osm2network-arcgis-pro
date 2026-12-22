@@ -181,12 +181,15 @@ def analyze(edges, tags, near_miss_m=5.0, boundary_m=200.0, max_issues_per_type=
 
     # ---- connectivity per travel mode
     connectivity = {}
+    closures = {"car": set(), "bike": set()}
     for mode in ("car", "foot", "bike"):
         used, main, count, closed = E._mode_components(edges, mode, barriers)
         targets = [a for a in entrances if a["mode"] == mode]
         out_e, out_km, seen = 0, 0.0, set()
         for k in np.flatnonzero(~main):
             e = used[k]
+            if restrictions is not None and count and mode in closures:
+                closures[mode].add(e)
             out_e += 1
             out_km += (_v(e, "length_m") or 0.0) / 1000.0
             wid = int(_v(e, "osm_id"))
@@ -206,7 +209,7 @@ def analyze(edges, tags, near_miss_m=5.0, boundary_m=200.0, max_issues_per_type=
     # ---- dead ends and near misses on the driving network
     dead, near = _dead_ends(edges, tags, near_miss_m, boundary_m, issue)
     crossings = _crossings(edges, tags, issue)
-    restr = _restrictions(edges, restrictions, issue, snapshot) if restrictions is not None else None
+    restr = _restrictions(edges, restrictions, issue, snapshot, closures) if restrictions is not None else None
     if restr is not None:
         restr["per_100_km"] = round(100.0 * restr["total"] / total["km"], 2) if total["km"] else 0.0
     trips = _asymmetric_trips(edges, trip_pairs, trip_km, trip_ratio, seed, issue) if trip_pairs else None
@@ -410,7 +413,7 @@ def _crossings(edges, tags, issue, cell_m=50.0):
     return out
 
 
-def _restrictions(edges, relations, issue, snapshot=None):
+def _restrictions(edges, relations, issue, snapshot=None, closures=None):
     """Check membership and simulate the import on the given network edges.
 
     Source counts include a relation once even when it has many movements.
@@ -437,6 +440,11 @@ def _restrictions(edges, relations, issue, snapshot=None):
     pairs, out = R.normalize(relations, ways, audit)
     turns = E.build_turns(edges, pairs, log=lambda _: None, audit=audit)
     out["generated_turns"] = len(turns)
+    # Filtering can remove an approach or free an edge that conflicted with
+    # another restriction. Rebuild the movements using the same access mask.
+    if pairs and closures and any(closures.values()):
+        turns = E.build_turns(edges, pairs, log=lambda _: None, closed=closures)
+    out["retained_turns"] = len(turns)
     out["status_counts"] = dict(Counter(r["status"] for r in audit))
     out["audit"] = audit
     invalid = set()
@@ -498,7 +506,7 @@ def _asymmetric_trips(edges, pairs, km_range, ratio, seed, issue):
             adj[b].append((a, t, info))
             arcs.add((b, a))
     n = len(xy)
-    out = {"pairs": 0, "flagged": 0, "ratio": ratio}
+    out = {"pairs": 0, "flagged": 0, "ratio": ratio, "flagged_pct": 0.0, "suspect_ways": 0}
     if n < 2:
         return out
     lon = np.array([p[0] for p in xy])
@@ -600,9 +608,11 @@ def to_markdown(summary, title="OSM data-quality report"):
                      "%d invalid, %d missing source ways." % (r["total"], r["per_100_km"], r["via_node"],
                                                                   r["via_way"], r["valid"], r["invalid"], r["outside"]))
         if "generated_turns" in r:
-            lines.append("Prebuild: %d distinct turn features. Movement and mode records: %s. "
+            lines.append("Prebuild: %d distinct turn features before filtering and %d with the largest-component "
+                         "filter. Movement and mode records before filtering: %s. "
                          "Linkage and solver results require separate checks in ArcGIS Pro." %
-                         (r["generated_turns"], ", ".join("%s %d" % kv for kv in sorted(r["status_counts"].items())) or "none"))
+                         (r["generated_turns"], r["retained_turns"],
+                          ", ".join("%s %d" % kv for kv in sorted(r["status_counts"].items())) or "none"))
     t = s.get("trips")
     if t is not None:
         lines.append("Trips timed both ways: %d; %d (%.1f%%) take more than %g x longer one way; %d one-way roads "
