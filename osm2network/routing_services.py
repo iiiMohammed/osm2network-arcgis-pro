@@ -132,9 +132,9 @@ class JobEnded(RestError):
     """The server reported that a job ended without success."""
 
 
-# HTTP or ArcGIS error codes that prove refusal. Others, such as 408, 409, 429 and every 5xx, can
-# also come from a gateway or a retry after the server accepted the request.
-_REFUSED = {"400", "401", "403", "404", "405", "413", "498", "499"}
+# HTTP or ArcGIS error codes that prove refusal. Others can also come from a gateway after the server
+# accepted the request: 408, 409, 429, every 5xx, and 404 from a site machine that is still starting.
+_REFUSED = {"400", "401", "403", "405", "413", "498", "499"}
 
 
 def _error_kind(code, req, answered):

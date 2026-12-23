@@ -10,6 +10,7 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
 import urllib.error
+import urllib.request
 
 import pytest
 
@@ -204,8 +205,8 @@ class Redirected(io.BytesIO):
 
 
 @pytest.mark.parametrize("submit,poll,deleted", [
-    (403, None, True), (401, None, True), (404, None, True),
-    (408, None, False), (409, None, False), (429, None, False), (502, None, False), (504, None, False),
+    (403, None, True), (401, None, True), (413, None, True),
+    (404, None, False), (408, None, False), (409, None, False), (429, None, False), (502, None, False), (504, None, False),
     ("redirect", None, False), ("json redirect", None, False),
     (None, 401, False), (None, 403, False), (None, 404, False), (None, "json", False)])
 @pytest.mark.parametrize("suite", [False, True])
@@ -256,6 +257,8 @@ def test_upload_after_server_error(ops, tmp_path, suite, submit, poll, deleted):
 @pytest.mark.parametrize("same_url", [False, True])
 def test_redirected_refusal_is_not_proof(answer, same_url):
     """urllib repeats a redirected POST as a GET, even at the same URL. Its error says nothing about the POST."""
+    seen = []
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -269,22 +272,25 @@ def test_redirected_refusal_is_not_proof(answer, same_url):
             self.wfile.write(body)
 
         def do_POST(self):
+            seen.append("POST")
             self.rfile.read(int(self.headers["Content-Length"]))
             self.reply(303, Location=self.path if same_url else "/jobs/j01")
 
         def do_GET(self):
+            seen.append("GET")
             self.reply(200 if answer else 405, answer)
 
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            client = Client(None, SERVER)
+            direct = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+            client = Client(None, SERVER, direct)
             client.server_url = "http://127.0.0.1:%d" % server.server_port
             with pytest.raises(R.RestError) as caught:
                 client.submit({})
         finally:
             server.shutdown()
-    assert caught.type is R.RestError
+    assert seen == ["POST", "GET"] and caught.type is R.RestError
 
 
 @pytest.mark.parametrize("inventory", [{"error": {"code": 498}}, {"error": "denied"}, {"items": ["upload"]}])
