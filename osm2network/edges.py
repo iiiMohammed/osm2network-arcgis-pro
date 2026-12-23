@@ -117,7 +117,7 @@ def read_osm(path, log=print, extra_tags=()):
     return ways, ids, lons, lats
 
 
-def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rules.DEFAULT_PROFILE,
+def build_edges(ways, ids, lons, lats, min_length=0.001, split_at=(), profile=rules.DEFAULT_PROFILE,
                 urban_density=rules.URBAN_DENSITY_DEFAULT):
     """Yield Edge objects, split at shared nodes (and at split_at node ids), with per-mode times.
 
@@ -126,6 +126,9 @@ def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rul
     without maxspeed gets the urban speed (rules.URBAN_FACTORS) in urban areas. Measured
     profiles (Saudi Arabia) always use the rural, suburban or urban table.
     A ferry carries every allowed mode at the same speed for the full crossing.
+    min_length is the default XY tolerance of a geodatabase (1 mm). One step of an OSM
+    longitude (1e-7 degrees) is under 1 cm away from the equator, and dropping such an
+    edge would cut the road.
     """
     measured = rules.uses_density(profile)
     use_density = (urban_density or measured) and len(ids)

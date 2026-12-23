@@ -71,13 +71,14 @@ The check runs before unregistering or deleting the network.
 [TestSchemaLock](https://pro.arcgis.com/en/pro-app/latest/arcpy/functions/testschemalock.htm)
 does not reserve a lock. Keep other clients off the network until validation is complete.
 
-Even with **In place**, plan a maintenance window. The tool commits the row deletions before
-appending replacement roads, so concurrent requests can see incomplete data. Keep a tested
+**In place** saves the deleted and the new rows in one edit operation, so a failure keeps the
+old data. Even so, plan a maintenance window: until the build that follows has finished, the
+network does not match its sources. Keep a tested
 backup and verify Route and Service Area before reopening the network to clients.
 
 | | Rebuild (default) | In place |
 |---|---|---|
-| How | [Unregister As Versioned](https://pro.arcgis.com/en/pro-app/latest/tool-reference/data-management/unregister-as-versioned.htm) (edits of Default compressed to the base tables), save the network's template, delete the network, empty the sources with Truncate Table, write the new roads, recreate the network from the template, build, register as versioned again, link turns | delete rows in an edit session, commit, append replacement roads, then build on the connection's version |
+| How | [Unregister As Versioned](https://pro.arcgis.com/en/pro-app/latest/tool-reference/data-management/unregister-as-versioned.htm) (edits of Default compressed to the base tables), save the network's template, delete the network, empty the sources with Truncate Table, write the new roads, recreate the network from the template, build, register as versioned again, link turns | delete the rows and insert the new ones in one edit operation, then build on the connection's version |
 | Exclusive lock | needed: stop services and close maps that use the network | not needed: "Network datasets in enterprise geodatabases support multi-user editing" ([Build Network](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/build-network.htm)) |
 | Other versions | stops with an error if the geodatabase has versions other than Default (unregistering would delete their edits) | kept; reconcile, post and compress afterwards |
 | Riyadh, 330,416 edges, PostgreSQL | 960 s (full build 632 s); 30 of 30 test routes identical to a new network | the row-by-row delete alone ran over 45 minutes and was stopped |

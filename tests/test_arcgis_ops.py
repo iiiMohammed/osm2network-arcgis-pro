@@ -88,7 +88,7 @@ def test_rebuild_checks_sources_before_schema_changes(ops, monkeypatch, busy, en
 
 def test_rebuild_skips_traffic_table_without_profiles(ops):
     ops.arcpy.Exists.return_value = False
-    ops._check_rebuild_locks(["roads"], "city.gdb")
+    ops._check_rebuild_locks(["roads"], "city.gdb", False)
     ops.arcpy.TestSchemaLock.assert_called_once_with("roads")
 
 
@@ -163,7 +163,7 @@ def test_backup_validation_stops_before_source_changes(ops, tmp_path):
 def test_preview_reports_all_locks_including_join(ops):
     api = ops.arcpy
     api.TestSchemaLock.return_value = False
-    ops._check_rebuild_locks(["roads", "turns"], "traffic.gdb", preview=True)
+    ops._check_rebuild_locks(["roads", "turns"], "traffic.gdb", True, preview=True)
     messages = [call.args[0] for call in api.AddWarning.call_args_list]
     assert len(messages) == 3
     for name, message in zip(["roads", "turns", ops.T.TRAFFIC_JOIN_TABLE], messages):
@@ -205,3 +205,58 @@ def test_oversized_turn_stops_before_overwrite(ops, monkeypatch):
     assert build.call_args.kwargs["strict"]
     ops.arcpy.management.Delete.assert_not_called()
     ops.arcpy.management.CreateFeatureDataset.assert_not_called()
+
+
+def _edge(ops):
+    return ops.E.Edge([(50.0, 26.0), (50.1, 26.0)], tuple(range(len(ops.E.FIELD_NAMES))))
+
+
+def test_roads_of_an_older_network_get_only_the_fields_they_have(ops):
+    api = ops.arcpy
+    old = [n for n in ops.E.FIELD_NAMES if n not in ops.E.NEWER_FIELDS]
+    api.ListFields.return_value = [SimpleNamespace(name=n) for n in ["OBJECTID", "Shape"] + old]
+    ops._insert_edges("roads", [_edge(ops)])
+    fields = api.da.InsertCursor.call_args.args[1]
+    row = api.da.InsertCursor.return_value.__enter__.return_value.insertRow.call_args.args[0]
+    assert fields == ["SHAPE@JSON"] + old
+    assert row[1:] == [ops.E.FIELD_NAMES.index(n) for n in old]
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_in_place_saves_deletes_and_new_rows_together(ops, monkeypatch, fail):
+    api = ops.arcpy
+    editor = api.da.Editor.return_value
+    # rows are written while the session that deleted the old ones is still open
+    monkeypatch.setattr(ops, "_insert_edges", lambda *_: editor.insert())
+    if fail:
+        editor.insert.side_effect = RuntimeError("disk full")
+    monkeypatch.setattr(ops, "_write_extras", lambda *_: editor.extras())
+    args = ("city.sde", ["roads", "barriers", "turns"], [], [], [], "sr")
+    if fail:
+        with pytest.raises(RuntimeError, match="disk full"):
+            ops._replace_in_network(*args)
+    else:
+        ops._replace_in_network(*args)
+    calls = [c[0] for c in editor.method_calls]
+    end = ["abortOperation", "stopEditing"] if fail else ["extras", "stopOperation", "stopEditing"]
+    assert calls == ["startEditing", "startOperation", "insert"] + end
+    editor.stopEditing.assert_called_once_with(not fail)
+    assert api.da.UpdateCursor.call_count == 3
+    api.management.Append.assert_not_called()
+
+
+@pytest.mark.parametrize("rows,supports,owns", [
+    ([(7,)], False, True), ([(8,)], True, False), ([], True, True), ([], False, False)])
+def test_traffic_tables_belong_to_one_network(ops, monkeypatch, rows, supports, owns):
+    monkeypatch.setattr(ops, "_edge_fcid", lambda _: 7)
+    ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = rows
+    ops.arcpy.Describe.return_value.supportsHistoricalTrafficData = supports
+    assert ops._owns_traffic("nd", os.path.join("city.gdb", "OSM", "Roads")) is owns
+
+
+@pytest.mark.parametrize("traffic", [True, False])
+def test_rebuild_empties_only_its_own_traffic_table(ops, monkeypatch, traffic):
+    monkeypatch.setattr(ops, "_insert_edges", lambda *_: None)
+    ops._replace_without_network("nd", "city.gdb", ["roads"], [], "roads", traffic)
+    emptied = [c.args[0] for c in ops.arcpy.management.TruncateTable.call_args_list]
+    assert emptied == ["roads"] + ([os.path.join("city.gdb", ops.T.TRAFFIC_JOIN_TABLE)] if traffic else [])

@@ -86,5 +86,6 @@ def test_amsterdam_largest_connected_network():
     assert lines == [
         "car: kept 6837 edges in the largest connected network, closed 902 outside it",
         "foot: kept 19952 edges in the largest connected network, closed 1285 outside it",
-        "bike: kept 17121 edges in the largest connected network, closed 1832 outside it",
+        # way 616339759 is one-way for bicycles only (oneway:bicycle=yes)
+        "bike: kept 17117 edges in the largest connected network, closed 1836 outside it",
     ]

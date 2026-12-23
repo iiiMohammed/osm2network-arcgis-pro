@@ -23,6 +23,15 @@ All notable changes are listed here. The format follows
   the whole relation. The report lists the missing movement.
 - A turn restriction stays in force for cars and bicycles when only the value for another
   vehicle type is unknown, such as `restriction:hgv=none`.
+- **Update OSM Network Dataset** refreshes networks made by version 0.1.x again. Before, it
+  emptied the roads and then failed because they lack newer fields such as `car_prv`.
+- The **In place** update of an enterprise geodatabase saves the deleted and the new rows
+  together. Before, a failure after the delete left the tables empty.
+- Updating a network leaves the traffic tables of another network in the same geodatabase alone.
+- Bicycles follow `oneway:bicycle=yes` and `oneway:bicycle=-1`.
+- Gates tagged `access=emergency`, `military`, `bus`, `psv` or `taxi` are closed to cars and
+  bicycles, as roads with these values already were. Walkers can pass those for buses and taxis.
+- Two connected nodes less than 1 cm apart no longer interrupt the road.
 - **Copy the Geodatabase to the Data Store Folder** accepts a network path below the
   registered root when the copy goes into a subfolder.
 - Service validation accepts the numeric informative message types of network analysis

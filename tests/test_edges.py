@@ -140,3 +140,13 @@ def test_tiny_ferry_part_at_shared_node_stays_positive():
     assert [e.ends for e in parts] == [(1, 2), (2, 3)]
     assert 0 < v(parts[0], "car_min") < 1e-6
     assert sum(v(e, "car_min") for e in parts) == pytest.approx(1 / 60)
+
+
+def test_nodes_one_coordinate_step_apart_stay_connected():
+    # 1e-7 degrees of longitude at 51.5 N is 7 mm
+    ids = np.array([1, 2, 3, 4], dtype=np.int64)
+    lons = np.array([0.0, 0.001, 0.0010001, 0.002])
+    lats = np.full(4, 51.5)
+    ways = [(1, {"highway": "residential"}, [1, 2, 3, 4])]
+    pieces = [e.ends for e in E.build_edges(ways, ids, lons, lats, split_at=[2, 3])]
+    assert pieces == [(1, 2), (2, 3), (3, 4)]

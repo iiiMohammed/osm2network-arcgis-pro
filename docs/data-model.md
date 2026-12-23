@@ -29,7 +29,7 @@ Names in *italics* below are tool defaults; you can change the feature dataset a
 | `name` | Text | OSM `name` |
 | `ref` | Text | OSM `ref` (road number) |
 | `oneway` | Text | Allowed car direction relative to the line: `FT` (with the line), `TF` (against), `B` (both) |
-| `bike_oneway` | Text | Same for bicycles; honours `oneway:bicycle=no` and contra-flow `cycleway=opposite*` |
+| `bike_oneway` | Text | Same for bicycles; honours `oneway:bicycle=yes`, `-1` and `no`, and contra-flow `cycleway=opposite*` |
 | `maxspeed_kph` | Double | Parsed OSM `maxspeed` in km/h (`mph`/`knots` converted, lowest of a `;` list, zone codes such as `SA:urban` or `GB:nsl_single`, else lower of `maxspeed:forward/backward`, else a zone code in `maxspeed:type` or `source:maxspeed`), empty if not tagged. See [country speed codes](#country-speed-codes) |
 | `car_kph` | Double | Car speed used (see [Speeds](#speeds)) |
 | `car_ok`, `foot_ok`, `bike_ok` | Short | 1 if the mode may use the edge. With **Keep Only the Largest Connected Network**, 0 also for edges outside that mode's largest connected network |
@@ -319,7 +319,8 @@ adds to `DriveTime` and, when enabled, `TravelTime` when a car passes it.
 | `stile`, `turnstile`, `full-height_turnstile`, `kissing_gate` | no | yes | no |
 | `fence`, `wall`, `debris`, `yes` | no | no | no |
 
-Node tags override the table: `access=no` or `locked=yes` closes the barrier to all modes,
+Node tags override the table: `access=no|emergency|military|...` or `locked=yes` closes the
+barrier to all modes, `access=bus|psv|taxi` closes it to cars and bicycles,
 `access=private|destination|...` keeps it open but avoided (a gated compound, so addresses
 inside can be reached), `access=yes` opens it, and `motor_vehicle`/`motorcar`/`vehicle`, `foot`
 and `bicycle` set each mode. A `kerb=lowered|flush|no` and a `bollard=rising` let every mode

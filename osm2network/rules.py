@@ -162,7 +162,8 @@ FOOT_NO = NO - {"psv", "bus", "taxi"}
 PRIVATE = {"private", "delivery", "destination", "customers", "permit", "residents"}
 YES = {"yes", "designated", "permissive", "official"}
 # barrier nodes: these access values close the barrier (a private gate is closed)
-BARRIER_NO = {"no", "private", "agricultural", "forestry", "delivery"}
+BARRIER_NO = NO | {"private", "delivery"}
+BARRIER_FOOT_NO = FOOT_NO | {"private", "delivery"}
 
 # tags copied from OSM; everything else is dropped. Every key read by modes(),
 # oneway() or car_speed() must be listed here or it has no effect on the edges.
@@ -245,7 +246,13 @@ def parse_maxspeed(value):
 def oneway(tags, for_bike=False):
     """Allowed direction relative to the OSM way: 'FT', 'TF' or 'B' (both)."""
     if for_bike:
-        if tags.get("oneway:bicycle") in ("no", "0", "false"):
+        # overrides oneway=* (https://wiki.openstreetmap.org/wiki/Key:oneway:bicycle; OSRM bicycle.lua)
+        v = tags.get("oneway:bicycle")
+        if v in ("yes", "1", "true"):
+            return "FT"
+        if v in ("-1", "reverse"):
+            return "TF"
+        if v in ("no", "0", "false"):
             return "B"
         if not is_ferry(tags) and tags.get("cycleway") in ("opposite", "opposite_lane", "opposite_track"):
             return "B"
@@ -551,8 +558,12 @@ def barrier_modes(tags):
     bike = b not in BARRIER_BLOCKS_BIKE
     if (b == "kerb" and tags.get("kerb") in OPEN_KERBS) or (b == "bollard" and tags.get("bollard") == "rising"):
         car = bike = True
-    if access in BARRIER_NO or locked:
+    if locked:
         car = foot = bike = False
+    elif access in BARRIER_NO:
+        # a gate for buses stops cars and bikes, not walkers
+        car = bike = False
+        foot = foot and access not in BARRIER_FOOT_NO
     elif access in YES:
         car = foot = bike = True
     mv = tags.get("motorcar") or tags.get("motor_vehicle") or tags.get("vehicle")
@@ -562,7 +573,7 @@ def barrier_modes(tags):
         car = False
     if tags.get("foot") in YES:
         foot = True
-    elif tags.get("foot") in BARRIER_NO:
+    elif tags.get("foot") in BARRIER_FOOT_NO:
         foot = False
     if tags.get("bicycle") in YES or tags.get("vehicle") in YES:
         bike = True
