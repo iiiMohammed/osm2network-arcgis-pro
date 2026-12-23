@@ -515,22 +515,80 @@ def _halve_clustered_signals(barriers):
             b.values = tuple(v)
 
 
-def _signal_shares(groups, directions):
-    """At most one signal delay per way, direction and close group.
+def _road_chains(ways):
+    """Follow each car road through the nodes where its way is split.
 
-    Opposing heads are independent. If a junction already charges both
-    directions, do not add another charge on an approaching edge.
+    Yields lists of (tags, refs, reverse) in travel order. Two ways continue
+    each other when they are the only ends at a node, or the only two there
+    with the same name (else ref, else class), and a car can pass from one to
+    the other. Anything less certain is not joined.
+    """
+    roads, ends = [], {}
+    for _, tags, refs in ways:
+        if len(refs) < 2 or rules.is_ferry(tags) or not rules.modes(tags)[0]:
+            continue
+        k = len(roads)
+        roads.append((tags, refs))
+        if refs[0] != refs[-1]:
+            ends.setdefault(refs[0], []).append((k, 0))
+            ends.setdefault(refs[-1], []).append((k, 1))
+
+    def passable(a, b):
+        """A car can arrive at the shared node on end a and leave on end b."""
+        return (rules.oneway(roads[a[0]][0]) != ("FT", "TF")[a[1]]
+                and rules.oneway(roads[b[0]][0]) != ("TF", "FT")[b[1]])
+
+    links = {}
+    for meeting in ends.values():
+        pairs = [meeting]
+        if len(meeting) > 2:
+            named = {}
+            for end in meeting:
+                tags = roads[end[0]][0]
+                named.setdefault(tags.get("name") or tags.get("ref") or tags.get("highway"), []).append(end)
+            pairs = named.values()
+        for pair in pairs:
+            if len(pair) == 2 and (passable(*pair) or passable(*pair[::-1])):
+                links[pair[0]], links[pair[1]] = pair[1], pair[0]
+
+    used = set()
+
+    def follow(k, entry):
+        chain = []
+        while k not in used:
+            used.add(k)
+            chain.append((*roads[k], entry == 1))
+            k, entry = links.get((k, 1 - entry), (k, entry))
+        return chain
+
+    for k in range(len(roads)):
+        for entry in (0, 1):
+            if k not in used and (k, entry) not in links:
+                yield follow(k, entry)
+    for k in range(len(roads)):  # what is left are closed rings
+        if k not in used:
+            yield follow(k, 0)
+
+
+def _signal_shares(groups):
+    """Charge each direction through a group of close signals for one signal.
+
+    A group maps each node to the direction it applies to along the road, or
+    None for a junction charge, which both directions pay. A junction can be
+    in the group of each road that crosses there and takes its smallest share.
+    Directional signals then cover only what the junctions leave unpaid.
     """
     shares = {}
     for group in groups:
-        counts = {}
-        for node in group:
-            direction = directions.get(node)
-            counts[direction] = counts.get(direction, 0) + 1
-        for node in group:
-            direction = directions.get(node)
-            weight = 0.0 if direction and None in counts else 1.0 / counts[direction]
-            shares[node] = min(shares.get(node, 1.0), weight)
+        junctions = [n for n, reverse in group.items() if reverse is None]
+        for node in junctions:
+            shares[node] = min(shares.get(node, 1.0), 1.0 / len(junctions))
+    for group in groups:
+        unpaid = max(0.0, 1.0 - sum(shares[n] for n, reverse in group.items() if reverse is None))
+        for reverse in (False, True):
+            nodes = [n for n, r in group.items() if r is reverse]
+            for node in nodes:
+                shares[node] = unpaid / len(nodes)
     return shares
 
 
@@ -550,35 +608,43 @@ def _control_costs(ways, barriers, profile):
     if not controls:
         return along, against
     signals = _SIGNALS + ("crossing_signals",)
-    owners, arrivals, groups = {}, set(), []
-    for _, tags, refs in ways:
-        hits = [(i, n) for i, n in enumerate(refs) if n in controls]
-        if not hits or rules.is_ferry(tags) or not rules.modes(tags)[0]:
-            continue
-        ow = rules.oneway(tags)
-        group = []
-        for i, node in hits:
-            owners[node] = owners.get(node, 0) + 1
-            b = controls[node]
-            direction = b.values[di]
-            if direction == "forward" and i > 0 and ow != "TF":
-                arrivals.add(node)
-            if direction == "backward" and i < len(refs) - 1 and ow != "FT":
-                arrivals.add(node)
-            if b.values[ci] not in signals:
-                continue
-            if group:
-                start = controls[group[0]]
-                if haversine(start.lon, start.lat, b.lon, b.lat) > rules.SIGNAL_CLUSTER_M:
-                    if len(group) > 1:
-                        groups.append(group)
-                    group = []
-            group.append(node)
-        if len(group) > 1:
-            groups.append(group)
+    owners, arrivals, runs = {}, set(), []
+    for chain in _road_chains(ways):
+        run = []  # (signal node, way drawn against the chain), in travel order
+        previous = None
+        for tags, refs, reverse in chain:
+            ow = rules.oneway(tags)
+            last = len(refs) - 1
+            hits = [(i, n) for i, n in enumerate(refs) if n in controls]
+            for i, node in reversed(hits) if reverse else hits:
+                # A node where a way is split has one owner if both parts are drawn the same way.
+                if previous != (node, reverse) or i != (last if reverse else 0):
+                    owners[node] = owners.get(node, 0) + 1
+                b = controls[node]
+                direction = b.values[di]
+                if direction == "forward" and i > 0 and ow != "TF":
+                    arrivals.add(node)
+                if direction == "backward" and i < last and ow != "FT":
+                    arrivals.add(node)
+                if b.values[ci] in signals:
+                    run.append((node, reverse))
+            previous = refs[0 if reverse else -1], reverse
+        if run:
+            runs.append(run)
     directions = {n: controls[n].values[di] for n in arrivals if owners[n] == 1}
     inactive = {n for n, b in controls.items() if b.values[di] in ("forward", "backward") and n not in arrivals}
-    shares = _signal_shares((set(g) - inactive for g in groups), directions)
+    groups = []
+    for run in runs:
+        prior = None
+        for node, reverse in run:
+            if node in inactive:
+                continue
+            b = controls[node]
+            if prior is None or haversine(prior.lon, prior.lat, b.lon, b.lat) > rules.SIGNAL_CLUSTER_M:
+                groups.append({})
+            groups[-1][node] = (directions[node] == "backward") != reverse if node in directions else None
+            prior = b
+    shares = _signal_shares(groups)
     table = rules.NODE_DELAYS.get(profile) or rules.NODE_DELAYS[rules.DEFAULT_PROFILE]
     for node, b in controls.items():
         row = list(b.values)

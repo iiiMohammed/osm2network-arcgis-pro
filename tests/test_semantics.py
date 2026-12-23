@@ -30,10 +30,14 @@ def test_access_tags_preserved_and_avoid_flags_respect_overrides(access):
         assert all(row[f"{m}_ok"] for m in ("car", "bike", "foot"))
 
 
-def test_locked_gate_cannot_be_reopened_and_explicit_bike_prohibition_wins():
+def test_locked_gate_opens_only_to_modes_tagged_yes_and_bicycle_beats_vehicle():
     explicit = {"barrier": "gate", "vehicle": "yes", "foot": "yes", "bicycle": "no"}
     assert rules.barrier_access(explicit)[0] == (True, True, False)
-    assert rules.barrier_access({**explicit, "locked": "yes"})[0] == (False, False, False)
+    assert rules.barrier_access({**explicit, "locked": "yes"})[0] == (True, True, False)
+    # Common on tracks: a vehicle gate that walkers and cyclists pass beside.
+    track = {"barrier": "gate", "locked": "yes", "motor_vehicle": "private", "foot": "yes", "bicycle": "yes"}
+    assert rules.barrier_access(track)[0] == (False, True, True)
+    assert rules.barrier_access({"barrier": "gate", "locked": "yes", "access": "yes"})[0] == (False, False, False)
     [row] = build({"surface": "sand"})
     assert row["unpaved"] and not row["car_prv"] and row["car_access"] is None
 
@@ -90,6 +94,77 @@ def test_distinct_carriageways_do_not_share_cost_by_proximity():
     bars = [signal(2, "backward"), signal(3, "backward")]
     rows = build({}, [1, 2, 5], bars, [(2, {"highway": "primary"}, [4, 3, 6])], profile="Saudi Arabia")
     assert [r["tf_delay"] for r in rows] == [0, 20, 0, 20]
+
+
+def charges(ways, bars, path):
+    """Signal seconds along a path of nodes, from the built edges and the junctions passed."""
+    nodes = np.arange(1, 10)
+    edges = E.build_edges(ways, nodes, nodes * 0.0001, nodes * 0.0, split_at=nodes, barriers=bars,
+                          profile="Saudi Arabia", urban_density=False)
+    steps = {}
+    for e in edges:
+        row = dict(zip(E.FIELD_NAMES, e.values))
+        a, b = int(row["from_node"]), int(row["to_node"])
+        steps[a, b], steps[b, a] = row["ft_delay"], row["tf_delay"]
+    junctions = {b.node: values(b)["junction_s"] for b in bars}
+    return sum(steps[a, b] + junctions.get(b, 0) for a, b in zip(path, path[1:]))
+
+
+MAIN = {"highway": "primary", "name": "Main"}
+
+
+SIDE = {"highway": "residential"}
+
+
+@pytest.mark.parametrize("ways,facing", [
+    ([(1, MAIN, [1, 2, 3, 4, 5])], ("forward", "forward")),
+    ([(1, MAIN, [1, 2, 3]), (2, MAIN, [3, 4, 5])], ("forward", "forward")),
+    ([(1, {**MAIN, "bridge": "yes"}, [1, 2, 3]), (2, MAIN, [5, 4, 3])], ("forward", "backward")),
+    ([(1, MAIN, [3, 2, 1]), (2, MAIN, [3, 4, 5])], ("backward", "forward")),
+    ([(1, MAIN, [1, 2]), (2, MAIN, [2, 3, 4]), (3, MAIN, [4, 5])], ("forward", "forward")),  # split at both signals
+    ([(1, MAIN, [1, 2, 3]), (2, MAIN, [3, 4, 5]), (3, SIDE, [7, 3]), (4, SIDE, [3, 8])], ("forward", "forward")),
+])
+def test_close_signals_are_charged_once_where_the_way_is_split(ways, facing):
+    # about 22 m apart
+    undirected = [signal(2), signal(4)]
+    assert charges(ways, undirected, [1, 2, 3, 4, 5]) == pytest.approx(20)
+    assert charges(ways, undirected, [5, 4, 3, 2, 1]) == pytest.approx(20)
+    directed = [signal(2, facing[0]), signal(4, facing[1])]
+    assert charges(ways, directed, [1, 2, 3, 4, 5]) == pytest.approx(20)
+    assert charges(ways, directed, [5, 4, 3, 2, 1]) == 0
+    assert all(values(b)["control_state"] == f for b, f in zip(directed, facing))
+
+
+def test_a_line_of_close_signals_is_one_group_even_when_longer_than_the_spacing():
+    # about 22 m between neighbours, 44 m from the first to the last
+    assert charges([(1, MAIN, [1, 2, 4, 6, 7])], [signal(2), signal(4), signal(6)],
+                   [1, 2, 4, 6, 7]) == pytest.approx(20)
+
+
+def test_distant_signals_are_charged_separately_across_a_split():
+    ways = [(1, MAIN, [1, 2, 3]), (2, MAIN, [3, 7, 8])]
+    assert charges(ways, [signal(2), signal(7)], [1, 2, 3, 7, 8]) == pytest.approx(40)
+
+
+def test_directional_head_covers_what_a_shared_junction_leaves_unpaid():
+    # Node 3 also belongs to a close pair on the crossing road, so it charges 10 s there.
+    ways = [(1, MAIN, [1, 2, 3, 4]), (2, {"highway": "primary", "name": "Cross"}, [6, 3, 5, 7])]
+    bars = [signal(2, "forward"), signal(3), signal(5)]
+    assert charges(ways, bars, [1, 2, 3, 4]) == pytest.approx(20)
+    assert charges(ways, bars, [6, 3, 5, 7]) == pytest.approx(20)
+
+
+def test_opposing_one_way_ends_are_not_treated_as_one_road():
+    ways = [(1, {**MAIN, "oneway": "yes"}, [1, 2, 3]), (2, {**MAIN, "oneway": "yes"}, [6, 4, 3]),
+            (3, {"highway": "residential", "oneway": "yes"}, [3, 9])]
+    bars = [signal(2), signal(4)]
+    assert charges(ways, bars, [1, 2, 3, 9]) == charges(ways, bars, [6, 4, 3, 9]) == pytest.approx(20)
+
+
+def test_a_ring_split_into_ways_is_followed_once():
+    ring = {"highway": "tertiary", "junction": "roundabout"}
+    chains = list(E._road_chains([(1, ring, [1, 2, 3]), (2, ring, [3, 4, 1]), (3, ring, [5, 6, 7, 5])]))
+    assert sorted(len(c) for c in chains) == [1, 2]
 
 
 def test_reverse_oneway_and_directional_stop():

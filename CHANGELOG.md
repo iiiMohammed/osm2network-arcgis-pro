@@ -6,7 +6,7 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
-## [0.7.0] - 2026-12-22
+## [0.7.0] - 2026-12-23
 
 ### Added
 - Directed segment exports and a read-only comparison of two road snapshots.
@@ -16,8 +16,10 @@ All notable changes are listed here. The format follows
   plus a fixed-arrival local benchmark for four solvers.
 
 ### Changed
-- Allocate directional control delays to the relevant approach and share duplicate
-  signal costs on a way. Legacy refresh retains the existing definition.
+- Allocate directional control delays to the relevant approach. Close signals along one road
+  share one delay per direction, also where the way is split between or at the signals.
+  Legacy refresh retains the existing definition.
+- At a gate, `bicycle` takes priority over `vehicle`.
 - Preview and upgrade support the new fields and modes while preserving the original
   travel modes and checking custom evaluators before replacement.
 

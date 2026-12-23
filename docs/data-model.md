@@ -372,8 +372,8 @@ adds to `DriveTime` and, when enabled, `TravelTime`. A strict mode prohibits fla
 Node tags override the table: `access=no|emergency|military|...` or `locked=yes` closes the
 barrier to all modes, `access=bus|psv|taxi` closes it to cars and bicycles,
 `access=private|destination|...` keeps it open but avoided (a gated compound, so addresses
-inside can be reached), `access=yes` opens it, and `motor_vehicle`/`motorcar`/`vehicle`, `foot`
-and `bicycle` set each mode. A `kerb=lowered|flush|no` and a `bollard=rising` let every mode
+inside can be reached), `access=yes` opens it unless it is locked, and `motor_vehicle`/`motorcar`/`vehicle`,
+`foot` and `bicycle` set each mode, also at a locked gate that walkers can pass beside. A `kerb=lowered|flush|no` and a `bollard=rising` let every mode
 through.
 
 A barrier closed to a mode also cuts that mode's network when **Keep connected** is on, so the
@@ -405,8 +405,9 @@ Sources:
 Cars pay an unambiguous [directional signal](https://wiki.openstreetmap.org/wiki/Key:traffic_signals:direction)
 on the arriving edge, using `ft_delay` or `tf_delay` in seconds. ArcGIS prorates an edge
 cost on a partial traversal. A gate can still contribute a separate junction delay.
-Nearby heads on one way share a delay per direction within a 32 m group. Opposing
-heads are independent. A shared or unsupported direction retains a junction charge
+Signals along one road, each at most 32 m from the one before, share one delay per direction,
+also where the way is split. A road is followed through a split when only two ways end
+there, or only two with the same name. Opposing heads are independent. A shared or unsupported direction retains a junction charge
 for review. A direction with no matching car approach adds no signal delay.
 Legacy definitions retain the older proximity-based `delay_s` allocation.
 

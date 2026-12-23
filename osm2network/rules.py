@@ -565,14 +565,16 @@ def barrier_modes(tags):
     """(car_ok, foot_ok, bike_ok) at a barrier node, private gates closed (see barrier_access)."""
     b = tags.get("barrier")
     access = tags.get("access")
-    if tags.get("locked") == "yes":
-        return False, False, False
+    locked = tags.get("locked") == "yes"
     car = b not in BARRIER_BLOCKS_CAR
     foot = b not in BARRIER_BLOCKS_FOOT
     bike = b not in BARRIER_BLOCKS_BIKE
     if (b == "kerb" and tags.get("kerb") in OPEN_KERBS) or (b == "bollard" and tags.get("bollard") == "rising"):
         car = bike = True
-    if access in BARRIER_NO:
+    if locked:
+        # needs a key, unless a mode's own tag below says it can pass (walkers beside a locked vehicle gate)
+        car = foot = bike = False
+    elif access in BARRIER_NO:
         # a gate for buses stops cars and bikes, not walkers
         car = bike = False
         foot = foot and access not in BARRIER_FOOT_NO
