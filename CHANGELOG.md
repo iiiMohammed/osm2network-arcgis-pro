@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-23
+
 ### Fixed
 - Publishing keeps following a job when a status check fails briefly, such as an HTTP 502.
   It deletes the uploaded service definition or suite configuration file only after the job
@@ -21,6 +23,9 @@ All notable changes are listed here. The format follows
 - A `no_entry` relation with a missing approach, or a `no_exit` relation with a missing exit,
   keeps its other movements. Before, one road outside the extract or not routable dropped
   the whole relation. The report lists the missing movement.
+- Two mandatory turns at the two ends of one road segment both apply. Version 0.6.0 dropped the
+  second one, because ArcGIS cannot store U-turns at both ends of one edge. Now only that
+  U-turn is left out and reported.
 - A turn restriction stays in force for cars and bicycles when only the value for another
   vehicle type is unknown, such as `restriction:hgv=none`.
 - **Update OSM Network Dataset** refreshes networks made by version 0.1.x again. Before, it
@@ -324,7 +329,8 @@ First release.
   template exported by ArcGIS Pro 3.7, ZIP build), an ArcGIS Pro smoke test covering create,
   check and update, and GitHub Actions CI.
 
-[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.3.0...v0.4.0

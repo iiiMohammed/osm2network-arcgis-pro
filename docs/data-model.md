@@ -384,7 +384,9 @@ routable, the other pairs still apply. It builds turn features in `Roads_Turns` 
 [ArcGIS Pro multiedge turns](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/turns-in-the-network-dataset.html)
 must form a connected chain. The toolbox orders edges by connectivity and inserts a vertex
 inside each straight two-point connector for geometry matching. Interior edges may be shared but cannot also be exterior edges.
-A reversal onto an interior edge cannot be encoded as another exit. Incomplete, ambiguous
+A reversal onto an interior edge cannot be encoded as another exit. Two turns cannot have the
+same first and last edges, so of the U-turns at both ends of one edge only the first is
+encoded; the other exits of both restrictions still apply. Incomplete, ambiguous
 or conflicting chains are skipped. Check the tool messages for counts. The [quality report](quality-and-benchmark.md)
 checks node and way movements before connectivity filtering. A generated feature
 still needs to link to the intended road edges and pass a solve on the built network.

@@ -137,3 +137,18 @@ def test_reversing_through_roundabout_requires_a_mode_exception():
     assert [(r["mode"], r["status"], r["reason"]) for r in audit] == [
         ("car", "untraversable", "wrong direction on way 20"), ("bike", "generated", "no_u_turn")
     ]
+
+
+def test_mandatory_turns_at_both_ends_of_an_edge_keep_their_other_exits():
+    # 20 joins two junctions; each end has a mandatory exit and one other road
+    es = [edge(20, 1, 2), edge(10, 1, 0), edge(40, 1, 4), edge(30, 2, 3), edge(50, 2, 5)]
+    rels = [(101, {"restriction": "only_straight_on"}, 20, 1, 10),
+            (102, {"restriction": "only_straight_on"}, 20, 2, 30)]
+    audit = []
+    turns = E.build_turns(es, rels, audit=audit)
+    assert len(turns) == 3
+    made = {r["movement_id"] for r in audit if r["status"] == "generated"}
+    assert made == {"2/20/1/20/2", "2/20/1/40/4", "1/20/2/50/5"}
+    # Esri: two turns cannot have the same first and last edges
+    assert {(r["relation_id"], r["status"], r["movement_id"]) for r in audit if r["status"] != "generated"} == {
+        (102, "unsupported", "1/20/2/20/1")}
