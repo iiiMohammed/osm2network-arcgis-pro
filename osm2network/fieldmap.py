@@ -1,0 +1,134 @@
+"""Map a user's attribute fields and values to OSM tags.
+
+suggest() proposes a mapping from field names and the values in them. The user confirms or
+edits it, it can be saved as JSON for the next update, and check() lists every value that
+would be lost before anything is merged. Nothing is guessed silently: a value without a
+mapping is reported and gives no tag.
+"""
+import re
+from collections import Counter
+
+from . import rules
+
+__all__ = ["KEYS", "suggest", "check", "tags"]
+
+# OSM key -> words that name it in a field name, best first
+KEYS = {
+    "name:ar": ("namear", "arname", "arabicname", "streetnamear", "الاسم", "اسمالشارع", "اسمالطريق"),
+    "name:en": ("nameen", "enname", "englishname", "streetnameen", "الاسمالانجليزي"),
+    "name": ("name", "streetname", "stname", "fullname", "roadname", "اسم"),
+    "ref": ("ref", "roadno", "routeno", "roadnumber", "رقمالطريق"),
+    "highway": ("highway", "roadclass", "streetclass", "class", "fclass", "roadtype", "streettype", "category",
+                "النوع", "التصنيف", "نوعالطريق"),
+    "oneway": ("oneway", "direction", "dir", "trafficdir", "الاتجاه"),
+    "maxspeed": ("maxspeed", "speedlimit", "speed", "speedkph", "kph", "السرعه", "سرعه"),
+    "bridge": ("bridge", "isbridge", "جسر"),
+    "tunnel": ("tunnel", "istunnel", "نفق"),
+    "layer": ("layer", "level", "zlevel", "المستوى"),
+    "surface": ("surface", "pavement", "السطح"),
+    "lanes": ("lanes", "lanecount", "numlanes", "عددالمسارات", "المسارات"),
+    "access": ("access", "restriction"),
+}
+CLASSES = sorted(rules.OSRM_SPEEDS) + ["footway", "pedestrian", "path", "steps", "cycleway", "track", "crossing"]
+# common words -> highway value; a suggestion for the user to confirm, not a rule
+CLASS_WORDS = {
+    "freeway": "motorway", "expressway": "motorway", "highway": "trunk", "arterial": "primary",
+    "majorarterial": "primary", "minorarterial": "secondary", "main": "primary", "collector": "tertiary",
+    "local": "residential", "alley": "service", "ramp": "motorway_link", "footbridge": "footway",
+    "sidewalk": "footway", "stairs": "steps", "سريع": "motorway", "شرياني": "primary", "رئيسي": "primary",
+    "فرعي": "tertiary", "تجميعي": "tertiary", "محلي": "residential", "سكني": "residential", "خدمه": "service",
+    "جسرمشاه": "footway", "ممرمشاه": "footway", "خطمشاه": "crossing",
+}
+# FT, TF, N and B follow the Oneway convention of Esri street data (N: closed both ways)
+ONEWAY = {"ft": "yes", "f": "yes", "yes": "yes", "y": "yes", "1": "yes", "true": "yes", "oneway": "yes", "نعم": "yes",
+          "tf": "-1", "t": "-1", "-1": "-1", "reverse": "-1",
+          "b": "no", "no": "no", "0": "no", "false": "no", "both": "no", "twoway": "no", "لا": "no"}
+YES_NO = {"yes": "yes", "y": "yes", "1": "yes", "true": "yes", "t": "yes", "نعم": "yes",
+          "no": "no", "n": "no", "0": "no", "false": "no", "f": "no", "لا": "no"}
+VALUES = {"oneway": ONEWAY, "bridge": YES_NO, "tunnel": YES_NO}
+CODED = ("highway",) + tuple(VALUES)        # keys whose values need a value mapping
+
+
+def _plain(s):
+    s = re.sub("[أإآ]", "ا", str(s).lower()).replace("ة", "ه")
+    return re.sub(r"[\W_]+", "", s)
+
+
+def _text(v):
+    """Field value as text; None when empty. 60.0 becomes 60."""
+    if v is None or v != v:
+        return None
+    if isinstance(v, float) and v == int(v):
+        v = int(v)
+    return str(v).strip() or None
+
+
+def _guess(key, value):
+    p = _plain(value) if value != "-1" else value
+    if key != "highway":
+        return VALUES[key].get(p)
+    v = value.strip().lower()
+    return v if v in CLASSES else CLASS_WORDS.get(p)
+
+
+def suggest(rows):
+    """Proposed mapping {"fields": {osm key: field}, "values": {osm key: {value: osm value or None}}}."""
+    rows = list(rows)
+    fields = list(rows[0]) if rows else []
+    plain = {f: _plain(f) for f in fields}
+    out, used = {}, set()
+    for rank in range(max(map(len, KEYS.values()))):
+        for key, words in KEYS.items():
+            if key in out or rank >= len(words):
+                continue
+            hit = next((f for f in fields if f not in used and plain[f] == words[rank]), None)
+            if hit:
+                out[key] = hit
+                used.add(hit)
+    values = {k: {v: _guess(k, v) for v in sorted({_text(r[f]) for r in rows} - {None})}
+              for k, f in out.items() if k in CODED}
+    return {"fields": out, "values": values}
+
+
+def tags(row, mapping, default_class=None):
+    """OSM tags of one user feature."""
+    out = {}
+    for key, field in mapping["fields"].items():
+        v = _text(row.get(field))
+        if v is not None and key in CODED:
+            v = mapping["values"].get(key, {}).get(v)
+        if v is not None and key == "maxspeed" and rules.parse_maxspeed(v) in (None, 0):
+            v = None
+        if v is not None:
+            out[key] = v
+    if out.get("highway") == "crossing":
+        out.update(highway="footway", footway="crossing")
+    if "highway" not in out and default_class:
+        out["highway"] = default_class
+    if "name" not in out:
+        name = out.get("name:ar") or out.get("name:en")
+        if name:
+            out["name"] = name
+    return out
+
+
+def check(rows, mapping):
+    """Problems to show before merging: [(osm key, field, value, number of features)]."""
+    out = Counter()
+    for row in rows:
+        for key, field in mapping["fields"].items():
+            if field not in row:
+                out[(key, field, "field is missing")] += 1
+                continue
+            v = _text(row[field])
+            if v is None:
+                continue
+            if key in CODED:
+                bad = mapping["values"].get(key, {}).get(v) is None
+            else:
+                bad = key == "maxspeed" and rules.parse_maxspeed(v) in (None, 0)
+            if bad:
+                out[(key, field, v)] += 1
+    if "highway" not in mapping["fields"]:
+        out[("highway", None, "no field gives the street class")] += 1
+    return [k + (n,) for k, n in out.items()]
