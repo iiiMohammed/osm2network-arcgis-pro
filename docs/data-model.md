@@ -29,7 +29,7 @@ Names in *italics* below are tool defaults; you can change the feature dataset a
 | `name` | Text | OSM `name` |
 | `ref` | Text | OSM `ref` (road number) |
 | `oneway` | Text | Allowed car direction relative to the line: `FT` (with the line), `TF` (against), `B` (both) |
-| `bike_oneway` | Text | Same for bicycles; honours `oneway:bicycle=no` and contra-flow `cycleway=opposite*` |
+| `bike_oneway` | Text | Same for bicycles; honours `oneway:bicycle=yes`, `-1` and `no`, and contra-flow `cycleway=opposite*` |
 | `maxspeed_kph` | Double | Parsed OSM `maxspeed` in km/h (`mph`/`knots` converted, lowest of a `;` list, zone codes such as `SA:urban` or `GB:nsl_single`, else lower of `maxspeed:forward/backward`, else a zone code in `maxspeed:type` or `source:maxspeed`), empty if not tagged. See [country speed codes](#country-speed-codes) |
 | `car_kph` | Double | Car speed used (see [Speeds](#speeds)) |
 | `car_ok`, `foot_ok`, `bike_ok` | Short | 1 if the mode may use the edge. With **Keep Only the Largest Connected Network**, 0 also for edges outside that mode's largest connected network |
@@ -369,7 +369,8 @@ adds to `DriveTime` and, when enabled, `TravelTime`. A strict mode prohibits fla
 | `stile`, `turnstile`, `full-height_turnstile`, `kissing_gate` | no | yes | no |
 | `fence`, `wall`, `debris`, `yes` | no | no | no |
 
-Node tags override the table: `access=no` or `locked=yes` closes the barrier to all modes,
+Node tags override the table: `access=no|emergency|military|...` or `locked=yes` closes the
+barrier to all modes, `access=bus|psv|taxi` closes it to cars and bicycles,
 `access=private|destination|...` keeps it open but avoided (a gated compound, so addresses
 inside can be reached), `access=yes` opens it, and `motor_vehicle`/`motorcar`/`vehicle`, `foot`
 and `bicycle` set each mode. A `kerb=lowered|flush|no` and a `bollard=rising` let every mode
@@ -419,7 +420,8 @@ The toolbox reads [OSM restriction relations](https://wiki.openstreetmap.org/wik
 with one `via` node or a chain of `via` ways. Normally each relation has one
 `from` and one `to` way. A `no_entry` may have several approaches and a `no_exit`
 may have several exits. The importer checks membership before expanding each legal
-pair into movements. It builds turn features in `Roads_Turns` after splitting the roads.
+pair into movements. When one approach or exit is missing from the extract or is not
+routable, the other pairs still apply. It builds turn features in `Roads_Turns` after splitting the roads.
 
 - A `no_*` rule prohibits the specified movement. At a node, a `no_u_turn` can start and end
   on the same edge. Across a median, the turn includes all connecting edges in travel order.
@@ -434,7 +436,9 @@ pair into movements. It builds turn features in `Roads_Turns` after splitting th
 [ArcGIS Pro multiedge turns](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/turns-in-the-network-dataset.html)
 must form a connected chain. The toolbox orders edges by connectivity and inserts a vertex
 inside each straight two-point connector for geometry matching. Interior edges may be shared but cannot also be exterior edges.
-A reversal onto an interior edge cannot be encoded as another exit. Incomplete, ambiguous
+A reversal onto an interior edge cannot be encoded as another exit. Two turns cannot have the
+same first and last edges, so of the U-turns at both ends of one edge only the first is
+encoded; the other exits of both restrictions still apply. Incomplete, ambiguous
 or conflicting chains are skipped. Check the tool messages for counts. The [quality report](quality-and-benchmark.md)
 checks node and way movements before connectivity filtering. A generated feature
 still needs to link to the intended road edges and pass a solve on the built network.

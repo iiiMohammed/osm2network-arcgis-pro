@@ -71,9 +71,34 @@ def test_multiple_ways(tmp_path, binary, value, frm, to, movements):
     assert {r["reason"] for r in out["audit"] if r["mode"] == "bike"} == {"except"}
 
 
+@pytest.mark.parametrize("value,frm,to,movement", [
+    ("no_entry", [11, 99], [13], "2/11/1/13/4"),
+    ("no_exit", [11], [99, 14], "2/11/1/14/5"),
+])
+def test_missing_approach_or_exit_leaves_the_others(tmp_path, value, frm, to, movement):
+    turns, out, issues = _check(_file(tmp_path, [({"restriction": value}, frm, to)]))
+    assert len(turns) == 1
+    assert (out["valid"], out["outside"], out["invalid"]) == (1, 0, 0)
+    assert out["status_counts"] == {"generated": 2, "outside": 2}
+    assert {r["movement_id"] for r in out["audit"] if r["status"] == "generated"} == {movement}
+    assert [i["osm_id"] for i in issues if i["issue"] == "restriction_outside"] == [100]
+
+
+def test_unknown_value_for_another_vehicle_keeps_the_rule(tmp_path):
+    turns, out, _ = _check(_file(tmp_path, [
+        ({"restriction": "no_straight_on", "restriction:hgv": "none"}, [11], [13]),
+        ({"restriction": "no_straight_on", "restriction:bicycle": "none"}, [12], [14]),
+        ({"restriction:hgv": "none"}, [11], [14]),
+    ]))
+    assert [t.values for t in turns] == [(100, "no_straight_on", 1, 1), (101, "no_straight_on", 1, 0)]
+    assert (out["valid"], out["invalid"]) == (2, 1)
+    assert {r["reason"] for r in out["audit"] if r["relation_id"] == 101 and r["mode"] == "bike"} == {
+        "unknown restriction value 'none'"}
+
+
 def test_bad_members_are_never_partially_expanded(tmp_path):
     turns, out, issues = _check(_file(tmp_path, [
-        ({"restriction": "no_entry"}, [11, 99], [13]),
+        ({"restriction": "no_entry"}, [99], [13]),
         ({"restriction": "no_exit"}, [11], [13, 13]),
         ({"restriction": "no_entry"}, [11, 12], [13, 14]),
         ({"restriction": "no_exit"}, [11, 12], [13, 14]),

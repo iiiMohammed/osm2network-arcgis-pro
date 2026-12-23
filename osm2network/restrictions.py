@@ -11,9 +11,11 @@ def _problem(tags, members, frm, via, to):
               and not k.endswith(":conditional")]
     if not values and not any(k.endswith(":conditional") and k.startswith("restriction:") for k in tags):
         return "missing restriction value"
-    for value in values:
-        if value not in rules.RESTRICTION_VALUES:
-            return "unknown restriction value '%s'" % value
+    # An unusable value for one vehicle type (restriction:hgv=none) leaves the others valid.
+    known = [v for v in values if v in rules.RESTRICTION_VALUES]
+    if values and not known:
+        return "unknown restriction value '%s'" % values[0]
+    values = known
     if any(t != "way" for t, _, role in members if role in ("from", "to")):
         return "'from' and 'to' must be ways"
     if not frm or not to:
@@ -54,6 +56,9 @@ def normalize(relations, way_ids, audit=None):
 
     Validate all members before expanding. At most one side may be plural.
     Missing roads can mean a clipped extract or a way excluded by the road filter.
+    Each approach of a no_entry (exit of a no_exit) is a movement of its own, so a
+    missing one leaves the rest in force, as in OSRM (restriction_parser.cpp makes
+    one restriction per pair and extraction_containers.cpp drops the unusable ones).
     """
     counts = {"total": 0, "via_node": 0, "via_way": 0, "invalid": 0, "outside": 0,
               "conditional": 0, "inapplicable": 0}
@@ -72,11 +77,14 @@ def normalize(relations, way_ids, audit=None):
         original = (rid, tags, frm, via, to)
         problem = _problem(tags, members, frm, via, to)
         missing = [w for w in (*frm, *to, *via_ways) if w not in way_ids]
+        starts = [w for w in frm if w in way_ids]
+        ends = [w for w in to if w in way_ids]
+        partial = missing and starts and ends and all(w in way_ids for w in via_ways)
         conditional = [k for k in tags if k.startswith("restriction:") and k.endswith(":conditional")]
         if conditional:
             counts["conditional"] += 1
             record(audit, original, "conditional", "unsupported", "conditional rules ignored: " + ", ".join(conditional))
-        if problem or missing:
+        if problem or (missing and not partial):
             status = "invalid" if problem else "outside"
             counts[status] += 1
             reason = problem or "missing routable way(s): " + ", ".join(map(str, missing))
@@ -90,7 +98,14 @@ def normalize(relations, way_ids, audit=None):
                 record(audit, original, mode, "not_applicable", reason)
             continue
         middle = via_nodes[0] if via_nodes else via_ways
-        for start in frm:
-            for end in to:
+        if partial:
+            for start in frm:
+                for end in to:
+                    absent = [w for w in (start, end) if w not in way_ids]
+                    for mode in ("car", "bike") if absent else ():
+                        record(audit, (rid, tags, start, middle, end), mode, "outside",
+                               "missing routable way(s): " + ", ".join(map(str, absent)))
+        for start in starts:
+            for end in ends:
                 normalized.append((rid, tags, start, middle, end))
     return normalized, counts

@@ -250,3 +250,23 @@ def test_ferry_detection_and_default_speed():
     assert rules.is_ferry(tags)
     for profile in rules.SPEED_PROFILES:
         assert rules.car_speed(tags, profile, area="urban") == rules.FERRY_SPEED == 5.0
+
+
+@pytest.mark.parametrize("value,direction", [("yes", "FT"), ("-1", "TF"), ("no", "B")])
+@pytest.mark.parametrize("oneway", [None, "yes", "-1"])
+def test_oneway_bicycle_overrides_oneway(value, direction, oneway):
+    tags = {"highway": "residential", "oneway:bicycle": value}
+    if oneway:
+        tags["oneway"] = oneway
+    assert rules.oneway(tags, for_bike=True) == direction
+    assert rules.oneway(tags) == {None: "B", "yes": "FT", "-1": "TF"}[oneway]
+
+
+@pytest.mark.parametrize("value,passes", [
+    ("emergency", (False, False, False)), ("military", (False, False, False)),
+    ("bus", (False, True, False)), ("psv", (False, True, False)), ("taxi", (False, True, False))])
+def test_gates_for_other_vehicles_are_closed(value, passes):
+    assert rules.barrier_access({"barrier": "gate", "access": value}) == (passes, (False, False, False))
+    assert rules.barrier_access({"barrier": "gate", "motor_vehicle": value})[0] == (False, True, True)
+    # a more specific tag still opens the gate
+    assert rules.barrier_access({"barrier": "gate", "access": value, "foot": "yes"})[0][1]

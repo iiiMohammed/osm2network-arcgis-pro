@@ -141,7 +141,7 @@ def read_osm(path, log=print, extra_tags=()):
     return ways, ids, lons, lats
 
 
-def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rules.DEFAULT_PROFILE,
+def build_edges(ways, ids, lons, lats, min_length=0.001, split_at=(), profile=rules.DEFAULT_PROFILE,
                 urban_density=rules.URBAN_DENSITY_DEFAULT, *, barriers=()):
     """Yield Edge objects, split at shared nodes (and at split_at node ids), with per-mode times.
 
@@ -152,6 +152,9 @@ def build_edges(ways, ids, lons, lats, min_length=0.01, split_at=(), profile=rul
     A ferry carries every allowed mode at the same speed for the full crossing.
     Pass barriers to split at their nodes, apportion control delays on the
     approaching edges and set the corresponding residual junction costs.
+    min_length is the default XY tolerance of a geodatabase (1 mm). One step of an OSM
+    longitude (1e-7 degrees) is under 1 cm away from the equator, and dropping such an
+    edge would cut the road.
     """
     measured = rules.uses_density(profile)
     use_density = (urban_density or measured) and len(ids)
@@ -928,15 +931,28 @@ def build_turns(edges, restrictions, log=print, *, audit=None, strict=False, clo
                     conflict = True
                     R.record(audit, rel, mode, "conflict", "conflicting mandatory and prohibited movements")
                     continue
-                new_pairs = {(p[0], p[-1]) for p, _ in moves}
+                # Two turns cannot have the same first and last edges, for example the
+                # U-turns at both ends of one edge. Leave out the second one only.
+                new_pairs, distinct, clashes = set(), [], []
+                for p, ns in moves:
+                    pair = (p[0], p[-1])
+                    if (pair in pairs or pair in new_pairs) and (tuple(p), tuple(ns)) not in seen:
+                        clashes.append((p, ns))
+                        continue
+                    new_pairs.add(pair)
+                    distinct.append((p, ns))
                 outer = {e for pair in new_pairs for e in pair}
                 inner = {e for p, _ in moves for e in p[1:-1]}
-                if (len(new_pairs) != len(moves) or outer & inner or outer & interior or inner & exterior
-                        or any((p[0], p[-1]) in pairs and (tuple(p), tuple(ns)) not in seen for p, ns in moves)):
+                if not distinct or outer & inner or outer & interior or inner & exterior:
                     conflict = True
                     R.record(audit, rel, mode, "conflict", "conflicting interior or exterior edges")
                     continue
-                for p, ns in moves:
+                for p, ns in clashes:
+                    omissions.add("same first and last edges as another turn")
+                    if audit is not None:
+                        R.record(audit, rel, mode, "unsupported", "same first and last edges as another turn",
+                                 _movement_id(p, ns))
+                for p, ns in distinct:
                     add(p, ns, rid, value, mode)
                     if audit is not None:
                         R.record(audit, rel, mode, "generated", value, _movement_id(p, ns))
@@ -953,7 +969,7 @@ def build_turns(edges, restrictions, log=print, *, audit=None, strict=False, clo
             "%d invalid, redundant or inapplicable); %d turn features"
             % (via_type, converted, skipped, too_long, conflicts, skipped - too_long - conflicts, len(turns) - initial))
         if omissions:
-            log("Mandatory turns have unsupported deviations: " + ", ".join(sorted(omissions)))
+            log("Some restrictions have unsupported movements: " + ", ".join(sorted(omissions)))
     log("turns: %d restricted turns from %d approach/exit pairs" % (len(turns), len(node_rels) + len(way_rels)))
     return turns
 

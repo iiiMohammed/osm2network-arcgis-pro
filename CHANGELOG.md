@@ -21,6 +21,42 @@ All notable changes are listed here. The format follows
 - Preview and upgrade support the new fields and modes while preserving the original
   travel modes and checking custom evaluators before replacement.
 
+## [0.6.1] - 2026-12-23
+
+### Fixed
+- Publishing keeps following a job when a status check fails briefly, such as an HTTP 502.
+  It deletes the uploaded service definition or suite configuration file only after the job
+  is known to have ended. Otherwise it keeps the upload and reports the job ID, the job
+  status URL and the upload ID.
+- When the server refuses a publication request, for example with HTTP 403, the uploaded file
+  is deleted and no longer reported as used by a job that may still be running. If the delete
+  fails, for example because the token expired, the message names the upload and its URL.
+- The report no longer calls the network source verified from its name and `byReference`
+  alone. It shows the dataset and database location in the server manifest and warns when
+  that location differs from the publisher's or cannot be compared. A different owner in
+  the same database is an error.
+- A `no_entry` relation with a missing approach, or a `no_exit` relation with a missing exit,
+  keeps its other movements. Before, one road outside the extract or not routable dropped
+  the whole relation. The report lists the missing movement.
+- Two mandatory turns at the two ends of one road segment both apply. Version 0.6.0 dropped the
+  second one, because ArcGIS cannot store U-turns at both ends of one edge. Now only that
+  U-turn is left out and reported.
+- A turn restriction stays in force for cars and bicycles when only the value for another
+  vehicle type is unknown, such as `restriction:hgv=none`.
+- **Update OSM Network Dataset** refreshes networks made by version 0.1.x again. Before, it
+  emptied the roads and then failed because they lack newer fields such as `car_prv`.
+- The **In place** update of an enterprise geodatabase saves the deleted and the new rows
+  together. Before, a failure after the delete left the tables empty.
+- Updating a network leaves the traffic tables of another network in the same geodatabase alone.
+- Bicycles follow `oneway:bicycle=yes` and `oneway:bicycle=-1`.
+- Gates tagged `access=emergency`, `military`, `bus`, `psv` or `taxi` are closed to cars and
+  bicycles, as roads with these values already were. Walkers can pass those for buses and taxis.
+- Two connected nodes less than 1 cm apart no longer interrupt the road.
+- **Copy the Geodatabase to the Data Store Folder** accepts a network path below the
+  registered root when the copy goes into a subfolder.
+- Service validation accepts the numeric informative message types of network analysis
+  services. Warnings and errors still fail the check.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added
@@ -309,7 +345,8 @@ First release.
   check and update, and GitHub Actions CI.
 
 [Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.7.0...HEAD
-[0.7.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.0...v0.7.0
+[0.7.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.1...v0.7.0
+[0.6.1]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.3.0...v0.4.0

@@ -13,6 +13,7 @@ anywhere: the readiness checks that mirror the task's own checks, the
 relative path of the network in its data store, and a small REST client for
 the task. Standard library only.
 """
+import http.client
 import json
 import os
 import uuid
@@ -123,6 +124,73 @@ class RestError(Exception):
     pass
 
 
+class RequestRejected(RestError):
+    """The server refused the request, so it did not act on it."""
+
+
+class JobEnded(RestError):
+    """The server reported that a job ended without success."""
+
+
+# HTTP or ArcGIS error codes that prove refusal. Others can also come from a gateway after the server
+# accepted the request: 408, 409, 429, every 5xx, and 404 from a site machine that is still starting.
+_REFUSED = {"400", "401", "403", "405", "413", "498", "499"}
+
+
+def _error_kind(code, req, answered):
+    """After a redirect the first request may have been accepted, so an error proves nothing about it.
+
+    urllib sets redirect_dict on a redirected request. The URL alone misses a redirect to the same URL.
+    """
+    redirected = hasattr(req, "redirect_dict") or req.full_url != answered
+    return RequestRejected if str(code) in _REFUSED and not redirected else RestError
+
+
+MAX_FAILED_POLLS = 12  # consecutive
+_RUNNING = {"esriJobNew", "esriJobSubmitted", "esriJobWaiting", "esriJobExecuting", "esriJobCancelling", "esriJobDeleting"}
+_ENDED = {"esriJobFailed", "esriJobCancelled", "esriJobTimedOut", "esriJobDeleted"}
+
+
+def wait_for_job(post, url, log=None, poll=10, max_minutes=180, sleep=None):
+    """Follow a geoprocessing job until the server reports how it ended.
+
+    A gateway or network failure says nothing about the job, so up to
+    MAX_FAILED_POLLS - 1 consecutive polls may fail. JobEnded means the job is
+    over. Any other RestError leaves its state unknown: it may still be running.
+    """
+    job = url.rsplit("/", 1)[-1]
+    seen = failed = 0
+    reason = "no final status after %s minutes" % max_minutes
+    deadline = time.time() + max_minutes * 60
+    for _ in range(max(1, int(max_minutes * 60 / poll))):
+        try:
+            out = post(url, {"f": "json", "returnMessages": "true"})
+            status = out.get("jobStatus")
+            if status != "esriJobSucceeded" and status not in _RUNNING | _ENDED:
+                raise RestError("Unexpected job status: %s" % status)
+            failed = 0
+        except RestError as exc:
+            failed += 1
+            if failed >= MAX_FAILED_POLLS:
+                reason = "%d status checks failed in a row, the last with: %s" % (failed, exc)
+                break
+        else:
+            if log:
+                messages = out.get("messages", [])
+                for m in messages[seen:]:
+                    log("%s: %s" % (m.get("type", "").replace("esriJobMessageType", ""), m.get("description", "")))
+                seen = len(messages)
+            if status == "esriJobSucceeded":
+                return out
+            if status in _ENDED:
+                raise JobEnded("Publication job %s ended with %s. Check server logs." % (job, status))
+        if time.time() > deadline:
+            break
+        (sleep or time.sleep)(poll)
+    raise RestError("Publication job %s may still be running (%s). Check its status at %s and the target "
+                    "service folder before retrying." % (job, reason, url))
+
+
 def endpoint(value):
     """Never put credentials, tokens or untrusted query strings into a service URL."""
     parts = urllib.parse.urlsplit(value)
@@ -158,16 +226,19 @@ class Client:
         try:
             with self._open(req, timeout=timeout) as resp:
                 out = json.load(resp)
+                answered = getattr(resp, "url", req.full_url)
         except urllib.error.HTTPError as e:
-            raise RestError("HTTP %s from %s" % (e.code, req.full_url)) from None
-        except (OSError, ValueError):
+            raise _error_kind(e.code, req, e.filename)("HTTP %s from %s" % (e.code, req.full_url)) from None
+        except (OSError, ValueError, http.client.HTTPException):
             raise RestError("No valid JSON response from " + req.full_url) from None
         if not isinstance(out, dict):
             raise RestError("Unexpected answer from " + req.full_url)
         if "error" in out or out.get("status") in ("failed", "failure", "error"):
-            err = out.get("error") or out
-            message = "Invalid token" if err.get("code") == 498 else "Check permissions and server logs."
-            raise RestError("ArcGIS error %s at %s. %s" % (err.get("code", ""), req.full_url, message))
+            err = out["error"] if isinstance(out.get("error"), dict) else out
+            code = str(err.get("code", ""))
+            message = "Invalid token" if code == "498" else "Check permissions and server logs."
+            kind = _error_kind(code, req, answered)
+            raise kind("ArcGIS error %s at %s. %s" % (code, req.full_url, message))
         return out
 
     def get_manifest(self, url):
@@ -229,24 +300,11 @@ class Client:
             raise RestError("The publishing task did not return a job ID.")
         return out["jobId"]
 
-    def wait(self, job_id, log=print, poll=10, max_minutes=180, sleep=time.sleep):
-        url = "%s/jobs/%s" % (self.task_url(), job_id)
-        seen = 0
-        deadline = time.time() + max_minutes * 60
-        while True:
-            out = self._post(url, {"f": "json", "returnMessages": "true"})
-            msgs = out.get("messages", [])
-            for m in msgs[seen:]:
-                log("%s: %s" % (m.get("type", "").replace("esriJobMessageType", ""), m.get("description", "")))
-            seen = len(msgs)
-            status = out.get("jobStatus", "")
-            if status == "esriJobSucceeded":
-                return out
-            if status in ("esriJobFailed", "esriJobCancelled", "esriJobTimedOut"):
-                raise RestError("Publish Routing Services ended with " + status)
-            if time.time() > deadline:
-                raise RestError("Gave up waiting for job %s; check it in the server's job directory." % job_id)
-            sleep(poll)
+    def job_url(self, job_id):
+        return "%s/jobs/%s" % (self.task_url(), job_id)
+
+    def wait(self, job_id, log=print, poll=10, max_minutes=180, sleep=None):
+        return wait_for_job(self._post, self.job_url(job_id), log, poll, max_minutes, sleep)
 
 
 def portal_steps(network_path, datastore_hint, service_folder):
