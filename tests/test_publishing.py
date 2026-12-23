@@ -1,10 +1,12 @@
 """Publishing contracts, with a deterministic server and no live data."""
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib
 import io
 import json
 from pathlib import Path
 import runpy
 import sys
+import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
 import urllib.error
@@ -248,6 +250,68 @@ def test_upload_after_server_error(ops, tmp_path, suite, submit, poll, deleted):
     assert sum(url.endswith("/jobs/j01") for url in posted) == (12 if poll else 0)
     if deleted:
         assert caught.type is R.RequestRejected and "HTTP %s" % submit in str(caught.value)
+
+
+@pytest.mark.parametrize("answer", [b"", b'{"error": {"code": 403}}'])
+@pytest.mark.parametrize("same_url", [False, True])
+def test_redirected_refusal_is_not_proof(answer, same_url):
+    """urllib repeats a redirected POST as a GET, even at the same URL. Its error says nothing about the POST."""
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, status, body=b"", **headers):
+            self.send_response(status)
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.reply(303, Location=self.path if same_url else "/jobs/j01")
+
+        def do_GET(self):
+            self.reply(200 if answer else 405, answer)
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            client = Client(None, SERVER)
+            client.server_url = "http://127.0.0.1:%d" % server.server_port
+            with pytest.raises(R.RestError) as caught:
+                client.submit({})
+        finally:
+            server.shutdown()
+    assert caught.type is R.RestError
+
+
+@pytest.mark.parametrize("inventory", [{"error": {"code": 498}}, {"error": "denied"}, {"items": ["upload"]}])
+def test_failed_cleanup_names_upload_and_keeps_first_error(tmp_path, inventory):
+    """An expired token refuses the submission and then the cleanup."""
+    def opener(req, timeout):
+        answer = {"item": {"itemID": "sd123"}} if req.full_url.endswith("/uploads/upload") else inventory
+        return io.BytesIO(json.dumps(answer).encode())
+
+    client = Client(PORTAL, SERVER, opener)
+    client.token = "T"
+    package = tmp_path / "test.sd"
+    package.write_text("{}")
+    logged = []
+    with pytest.raises(R.RequestRejected, match="HTTP 401"):
+        with P.uploaded(client, str(package), logged.append) as upload:
+            P.run_job(upload, Mock(side_effect=R.RequestRejected("HTTP 401")), None, None, logged.append)
+    line, = logged
+    assert "sd123" in line and SERVER + "/admin/uploads" in line and "running" not in line
+
+
+@pytest.mark.parametrize("answer", [{"error": "denied"}, {"error": ["denied"]}])
+def test_error_that_is_not_an_object(answer):
+    client = Client(PORTAL, SERVER, lambda req, timeout: io.BytesIO(json.dumps(answer).encode()))
+    with pytest.raises(R.RestError) as caught:
+        client.submit({})
+    assert caught.type is R.RestError
 
 
 def test_refused_status_check_never_releases_upload():
