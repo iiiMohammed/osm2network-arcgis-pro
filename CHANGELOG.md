@@ -18,6 +18,11 @@ All notable changes are listed here. The format follows
   alone. It shows the dataset and database location in the server manifest and warns when
   that location differs from the publisher's or cannot be compared. A different owner in
   the same database is an error.
+- A `no_entry` relation with a missing approach, or a `no_exit` relation with a missing exit,
+  keeps its other movements. Before, one road outside the extract or not routable dropped
+  the whole relation. The report lists the missing movement.
+- A turn restriction stays in force for cars and bicycles when only the value for another
+  vehicle type is unknown, such as `restriction:hgv=none`.
 - **Copy the Geodatabase to the Data Store Folder** accepts a network path below the
   registered root when the copy goes into a subfolder.
 - Service validation accepts the numeric informative message types of network analysis
