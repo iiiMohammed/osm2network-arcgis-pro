@@ -293,6 +293,10 @@ add 0 s. For U-turns the toolbox uses the fixed 20 s `u_turn_penalty`. Each cate
 the same delay across all road classes. Walking and cycling have no turn delays.
 Driving Distance minimises length, so turn delays do not affect its distance cost.
 
+Known limit: ArcGIS applies these delays at [every transition between two adjacent edges](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/turn-category-evaluator.html).
+Where a road is split at a sharp bend with no other road, driving through the bend therefore
+costs a left or right turn delay. In the Riyadh test extract this concerns about 1% of the junctions.
+
 Set **Driving Side** in Create or Build for the whole network. The default is **Right**.
 For **Left**, the toolbox swaps left and right delay values because a right turn crosses
 oncoming traffic. Straight movements and U-turns keep their delays. The
