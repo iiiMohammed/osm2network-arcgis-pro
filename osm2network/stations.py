@@ -215,23 +215,27 @@ def _link_entrances(entrances, stations, relations):
     return out
 
 
+def read_places(path, rd, log=lambda *_: None):
+    """(places, stations, stop_area relations): every place in the file and the stations that count."""
+    nodes, areas = _read_places(path, rd)
+    places = nodes + _drop_repeated(nodes, areas)
+    relations = ()
+    if any(p.kind == "entrance" or p.kind == "station" and p.types != (BUS,) for p in places):
+        relations = list(rd.read_relations(path, lambda t: t.get("public_transport") == "stop_area"))
+    stations = _drop_parts([p for p in places if p.kind == "station"], relations)
+    parts = sum(p.kind == "station" for p in places) - len(stations)
+    if parts:
+        log("%d metro stations outside every stop_area relation are parts of a station within %d m and are "
+            "left out" % (parts, MAX_PART_M))
+    return places, stations, relations
+
+
 def read_stations(path, types=TYPES, log=print):
     """Read the stations, entrances and stops of the given types. Returns a list of Place."""
     unknown = set(types) - set(TYPES)
     if unknown:
         raise ValueError("Unknown station type: " + ", ".join(sorted(unknown)))
-    rd = _reader(path)
-    nodes, areas = _read_places(path, rd)
-    areas = _drop_repeated(nodes, areas)
-    places = nodes + areas
-    relations = ()
-    if any(p.kind == "entrance" or METRO in p.types for p in places):
-        relations = list(rd.read_relations(path, lambda t: t.get("public_transport") == "stop_area"))
-    whole = _drop_parts([p for p in places if p.kind == "station"], relations)
-    parts = sum(p.kind == "station" for p in places) - len(whole)
-    if parts:
-        log("%d metro stations outside every stop_area relation are parts of a station within %d m and are "
-            "left out" % (parts, MAX_PART_M))
+    places, whole, relations = read_places(path, _reader(path), log)
     entrances = [p for p in places if p.kind == "entrance"]
     others = whole + [p for p in places if p.kind == "stop"]
     entrances = _link_entrances(entrances, whole, relations)

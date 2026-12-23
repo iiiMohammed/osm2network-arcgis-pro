@@ -278,6 +278,38 @@ TOOLS = {
             '    r"C:\\GIS\\Riyadh\\riyadh.osm.pbf", r"C:\\GIS\\Riyadh\\Riyadh.gdb\\Stations", ["Metro", "Train"])\n',
         )],
     },
+    "ImportOSMTransitLines": {
+        "summary": "Writes the metro, train, tram and bus lines of an OpenStreetMap file, with their stops in "
+                   "travel order.",
+        "usage": [
+            "Each direction of a line is one feature, from its type=route relation. master_id is the same "
+            "for the directions of one line.",
+            "Output Line Stops has one point per line and stop, and stop_order counts from 1. The station "
+            "field holds the same key as in the result of Import OSM Stations, so stations shared by "
+            "several lines can be found with it.",
+            "Lines have no times. OpenStreetMap has the course of a line, not its timetable.",
+            "The result is as complete as OpenStreetMap. Many bus lines have streets but no stops; the "
+            "messages say how many. ways_missing and stops_missing count what lies outside the file.",
+            "No network dataset or extension is needed. Use the original extract: one that was filtered "
+            "to roads has no lines.",
+        ],
+        "tags": ["public transport", "metro", "train", "bus", "line", "route", "OpenStreetMap"],
+        "params": {
+            "in_osm_file": _OSM_FILE,
+            "out_lines": ("The line feature class to write (WGS 84). An existing one is replaced.", None),
+            "out_line_stops": ("The point feature class for the stops of each line (WGS 84). An existing one is "
+                               "replaced.", None),
+            "station_types": _TYPES,
+        },
+        "examples": [(
+            "ImportOSMTransitLines example (stand-alone script)",
+            "Writes the metro lines of an extract and their stops.",
+            _IMPORT +
+            'gdb = r"C:\\GIS\\Riyadh\\Riyadh.gdb"\n'
+            'arcpy.osm2network.ImportOSMTransitLines(\n'
+            '    r"C:\\GIS\\Riyadh\\riyadh.osm.pbf", gdb + r"\\Metro_Lines", gdb + r"\\Metro_Stops", ["Metro"])\n',
+        )],
+    },
     "FindNearestStations": {
         "summary": "Finds the nearest stations of each origin on foot, by car or by bicycle, and saves the "
                    "routes to them.",

@@ -289,6 +289,12 @@ Each route ends at the best entrance of the station, or at the bus stop. Check `
 `end_gap` in the result: a large value means that OpenStreetMap has no road or path there. The
 rules are in the [data model](data-model.md#stations).
 
+### Show the lines of the stations
+
+Run **Stations** > **Import OSM Transit Lines** on the same OSM file. It writes each direction of a
+line, and the stops of each line in travel order. Join its stops to the stations with the `station`
+field to see which lines serve a station. The lines have no times.
+
 ## Step 8. Update the network with newer data
 
 Open **Update OSM Network Dataset**. Select **Network Dataset to Update** and a **New OSM File**

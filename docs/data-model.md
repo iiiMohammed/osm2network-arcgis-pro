@@ -431,6 +431,21 @@ missing and widens the turn source as needed without reducing its existing capac
   Stations mapped as multipolygon relations, and platforms without a `highway=bus_stop` or
   `railway=tram_stop`, are not read.
 
+**Import OSM Transit Lines** writes one line per
+[`type=route`](https://wiki.openstreetmap.org/wiki/Buses) relation, which is one direction of a line,
+and one point per stop of a line:
+
+- **Types.** `route=subway`, `train`, `light_rail`, `tram`, `monorail`, `funicular`, `bus` and
+  `trolleybus`. [`route=railway`](https://wiki.openstreetmap.org/wiki/Tag:route%3Drailway) is the
+  track, not a service, and is not read.
+- **Order.** `stop_order` is the order of the stops in the relation, which is the travel order. A
+  stop listed both as a stopping point and as a platform counts once.
+- **Getting on and off.** `can_board` and `can_alight` are 0 for the roles `stop_exit_only` and
+  `stop_entry_only`, usually the last and first stop.
+- **Station.** The `station` key comes from the stop's `stop_area` relation, or else is the nearest
+  station of the same type within 200 m. A stop without a station keeps its own key.
+- **Cut lines.** `ways_missing` and `stops_missing` count the members outside the file.
+
 **Find Nearest Stations** solves a Closest Facility analysis to these points. An origin's nearest
 points can all be entrances of one station, so the analysis asks for enough points to always
 include the requested number of stations, and keeps the best entrance of each. `minutes` ends at

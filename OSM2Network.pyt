@@ -16,10 +16,10 @@ if _HERE not in sys.path:
 
 import osm2network  # noqa: E402
 from osm2network import publishing as pub, service_checks  # noqa: E402
-from osm2network import arcgis_ops, edges, quality, routing_services, rules, stations, template, traffic  # noqa: E402
+from osm2network import arcgis_ops, edges, lines, quality, routing_services, rules, stations, template, traffic  # noqa: E402
 
 # Pick up code edits without restarting Pro (Refresh the toolbox in Catalog).
-for _m in (rules, edges, quality, stations, traffic, template, routing_services, pub, service_checks, arcgis_ops):
+for _m in (rules, edges, quality, stations, lines, traffic, template, routing_services, pub, service_checks, arcgis_ops):
     importlib.reload(_m)
 
 
@@ -98,7 +98,7 @@ class Toolbox(object):
                             "Cycling travel modes from OpenStreetMap data. Version %s."
                             % osm2network.__version__)
         self.tools = [CreateOSMNetworkDataset, UpdateOSMNetworkDataset, CheckOSMNetwork, CheckOSMDataQuality,
-                      ImportOSMStations, FindNearestStations,
+                      ImportOSMStations, ImportOSMTransitLines, FindNearestStations,
                       DownloadOSMExtract, ImportOSMRoads, AddOSMAttributeIndexes,
                       BuildOSMNetworkDataset, PublishOSMRoutingServices]
 
@@ -508,6 +508,26 @@ class ImportOSMStations(object):
     def execute(self, parameters, messages):
         p = parameters
         arcgis_ops.import_stations(p[0].valueAsText, p[1].valueAsText, p[2].values or stations.TYPES)
+
+
+class ImportOSMTransitLines(object):
+    def __init__(self):
+        self.label = "Import OSM Transit Lines"
+        self.description = ("Reads metro, train, tram and bus lines from an OSM file and writes them with their "
+                            "stops in travel order. There are no timetables in OSM.")
+        self.category = "Stations"
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        osm = _osm_file_param()
+        out = _param("out_lines", "Output Lines", "DEFeatureClass", direction="Output")
+        stops = _param("out_line_stops", "Output Line Stops", "DEFeatureClass", direction="Output")
+        types = _station_types_param()
+        return [osm, out, stops, types]
+
+    def execute(self, parameters, messages):
+        p = parameters
+        arcgis_ops.import_lines(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText, p[3].values or stations.TYPES)
 
 
 class FindNearestStations(object):

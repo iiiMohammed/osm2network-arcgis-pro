@@ -20,6 +20,7 @@ from . import publishing as P
 from . import service_checks
 from . import routing_services as R
 from . import rules
+from . import lines as L
 from . import stations as S
 from . import template as T
 
@@ -1089,17 +1090,45 @@ def import_stations(osm_file, out_stations, types=S.TYPES):
     places = S.read_stations(osm_file, types, log=_msg)
     if not places:
         raise arcpy.ExecuteError("No stations of the chosen types found in " + osm_file)
-    folder, name = os.path.split(out_stations)
-    if arcpy.Exists(out_stations):
-        arcpy.management.Delete(out_stations)
-    arcpy.management.CreateFeatureclass(folder, name, "POINT", spatial_reference=arcpy.SpatialReference(4326))
-    _add_fields(out_stations, S.FIELDS)
+    _new_points_or_lines(out_stations, "POINT", S.FIELDS)
     with arcpy.da.InsertCursor(out_stations, ["SHAPE@XY"] + S.FIELD_NAMES) as cur:
         for p in places:
             cur.insertRow([(p.lon, p.lat)] + list(p.values))
     _msg("%d points written to %s; routes can end at %d of them"
          % (len(places), out_stations, sum(p.access_pt for p in places)))
     return len(places)
+
+
+def _new_points_or_lines(path, shape_type, fields):
+    """Create a WGS 84 feature class, replacing an existing one."""
+    folder, name = os.path.split(path)
+    if arcpy.Exists(path):
+        arcpy.management.Delete(path)
+    arcpy.management.CreateFeatureclass(folder, name, shape_type, spatial_reference=arcpy.SpatialReference(4326))
+    _add_fields(path, fields)
+
+
+def import_lines(osm_file, out_lines, out_stops, types=S.TYPES):
+    """Write the transit lines of an OSM file and their stops in travel order. Returns the number of lines."""
+    _progress("Reading transit lines and their stops")
+    found = L.read_lines(osm_file, types, log=_msg)
+    if not found:
+        raise arcpy.ExecuteError("No transit lines of the chosen types found in " + osm_file)
+    wgs84 = arcpy.SpatialReference(4326)
+    _new_points_or_lines(out_lines, "POLYLINE", L.LINE_FIELDS)
+    with arcpy.da.InsertCursor(out_lines, [f[0] for f in L.LINE_FIELDS] + ["SHAPE@"]) as cur:
+        for line in found:
+            shape = arcpy.Polyline(arcpy.Array([arcpy.Array([arcpy.Point(*p) for p in part]) for part in line.parts]),
+                                   wgs84) if line.parts else None
+            cur.insertRow(line.values + (shape,))
+    _new_points_or_lines(out_stops, "POINT", L.STOP_FIELDS)
+    with arcpy.da.InsertCursor(out_stops, [f[0] for f in L.STOP_FIELDS] + ["SHAPE@XY"]) as cur:
+        for line in found:
+            for stop, values in line.stop_values:
+                cur.insertRow(values + ((stop.lon, stop.lat),))
+    _msg("%d lines written to %s and %d stops to %s"
+         % (len(found), out_lines, sum(len(n.stops) for n in found), out_stops))
+    return len(found)
 
 
 ROUTE_FIELDS = [

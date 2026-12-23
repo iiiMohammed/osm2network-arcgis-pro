@@ -38,6 +38,7 @@ Comment on an issue to say you are working on it.
 | `osm2network/pbf.py`, `osmxml.py` | OSM file readers (standard library only) | no |
 | `osm2network/rules.py` | OSM tags to access, direction and speed | no |
 | `osm2network/edges.py` | Splits ways into network edges, travel times | no |
+| `osm2network/lines.py` | Transit lines and their stop order from OSM route relations | no |
 | `osm2network/stations.py` | Stations, entrances and stops from OSM tags | no |
 | `osm2network/template.py` | Adds costs, restrictions and travel modes to Pro's network template | no |
 | `tests/` | Offline unit tests (pytest) | no |
