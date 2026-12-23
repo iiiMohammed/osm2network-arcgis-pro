@@ -14,7 +14,10 @@ The transit network is built in its own geodatabase. The road network is only re
 Connect Public Transit Data Model To Streets adds vertices to the streets it is given.
 
 Each test ride runs without a change in the timetable. Leaving at its departure time, the
-network must arrive no later than the timetable does. Results go to
+network must arrive no later than the timetable does, and no earlier than gtfs.fastest says
+is possible. The template is changed first so that walking inside a station takes time
+(gtfs.charge_connectors). Warning 001059 is expected from the connect tool when stations
+have entrances (Esri's tool page). Results go to
 <work_folder>/transit_result.json. Exit code 0 means pass.
 """
 import datetime
@@ -95,7 +98,12 @@ def main(osm_file, feed, template, work, day, count=60):
     try:
         arcpy.env.workspace = fds
         before = set(arcpy.ListDatasets(feature_type="Network") or [])
-        tool("create_network", arcpy.na.CreateNetworkDatasetFromTemplate, template, fds)
+        with open(template, encoding="utf-8") as f:
+            xml = gtfs.charge_connectors(f.read())
+        charged = os.path.join(work, "transit_template.xml")
+        with open(charged, "w", encoding="utf-8") as f:
+            f.write(xml)
+        tool("create_network", arcpy.na.CreateNetworkDatasetFromTemplate, charged, fds)
         nd = os.path.join(fds, (set(arcpy.ListDatasets(feature_type="Network")) - before).pop())
         tool("build", arcpy.na.BuildNetwork, nd)
         # Pro's own export of the result is the base for a tool that needs no Esri file
@@ -109,7 +117,7 @@ def main(osm_file, feed, template, work, day, count=60):
         midnight = datetime.datetime.combine(day, datetime.time())
         out["rides"] = []
         t = time.time()
-        for ride in rides:
+        for ride, least in zip(rides, gtfs.fastest(feed, day, rides)):
             leave, arrive = ride[2:]
             minutes = solve(nd, mode, ride, midnight + datetime.timedelta(seconds=leave))
             walk = solve(nd, mode, ride, None)    # without a time of day the lines are closed
@@ -118,18 +126,21 @@ def main(osm_file, feed, template, work, day, count=60):
                                  "leave": str(datetime.timedelta(seconds=leave)), "timetable_min": round(planned, 2),
                                  "network_min": None if minutes is None else round(minutes, 2),
                                  "walk_min": None if walk is None else round(walk, 2),
+                                 "least_min": round(least, 2),
+                                 "too_fast": minutes is not None and minutes < least - TOLERANCE_MIN,
                                  "ok": minutes is not None and minutes <= planned + TOLERANCE_MIN})
         out["seconds"]["solve"] = round(time.time() - t, 1)
     finally:
         arcpy.CheckInExtension("Network")
     passed = sum(r["ok"] for r in out["rides"])
     faster = sum(r["ok"] and (r["walk_min"] is None or r["network_min"] < r["walk_min"]) for r in out["rides"])
-    out.update(passed=passed, tried=len(out["rides"]), faster_than_walking=faster)
+    too_fast = sum(r["too_fast"] for r in out["rides"])
+    out.update(passed=passed, tried=len(out["rides"]), faster_than_walking=faster, too_fast=too_fast)
     # walking everywhere would also be "no later" on short rides, so lines must win most of them
-    out["ok"] = bool(rides) and passed == len(rides) and faster > len(rides) / 2
+    out["ok"] = bool(rides) and passed == len(rides) and not too_fast and faster > len(rides) / 2
     with open(os.path.join(work, "transit_result.json"), "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1, ensure_ascii=False)
-    print("%d of %d rides arrive on time, %d faster than walking" % (passed, len(rides), faster))
+    print("%d of %d rides arrive on time, %d faster than walking, %d too fast" % (passed, len(rides), faster, too_fast))
     return 0 if out["ok"] else 1
 
 

@@ -109,3 +109,44 @@ def test_direct_rides(tmp_path):
     assert [(a["stop_id"], b["stop_id"], t0, t1) for a, b, t0, t1 in rides] == [
         ("S1", "FAR", 28800, 32400), ("X", "FAR", 28800, 32400)]
     assert gtfs.direct_rides(source, datetime.date(2027, 1, 10), 10) == []       # leaves after midnight
+
+
+def test_fastest_uses_the_timetable_and_never_beats_it(tmp_path):
+    path = feed(tmp_path)
+    rides = gtfs.direct_rides(path, MONDAY, 10)
+    got = gtfs.fastest(path, MONDAY, rides)
+    for ride, minutes in zip(rides, got):
+        assert 0 < minutes <= (ride[3] - ride[2]) / 60.0
+    assert any(m == (r[3] - r[2]) / 60.0 for r, m in zip(rides, got))
+
+
+def test_fastest_walks_a_short_way(tmp_path):
+    path = feed(tmp_path)
+    stops = {r["stop_id"]: r for r in gtfs.Feed(path).rows("stops")}
+    # 0.001 degrees of latitude is about 111 m; at 5 km/h that is 1.33 minutes
+    assert gtfs.fastest(path, MONDAY, [(stops["S1"], stops["E"], 0, 0)]) == [pytest.approx(1.33, abs=0.01)]
+
+
+def assignment(name, source, number):
+    return ("<NetworkAssignment xsi:type='typens:NetworkAssignment'><IsDefault>false</IsDefault><ID>%d</ID>"
+            "<NetworkAttributeName>%s</NetworkAttributeName><NetworkSourceName>%s</NetworkSourceName>"
+            "<Data>walk</Data></NetworkAssignment>" % (number, name, source))
+
+
+def template(*extra):
+    body = [assignment(n, "Streets", i) for i, n in enumerate(["WalkTime"] * 2 + ["PublicTransitTime"] * 2)]
+    return "<X><NetworkAssignments>" + "".join(body + list(extra)) + "</NetworkAssignments></X>"
+
+
+def test_charge_connectors_copies_the_walking_time_of_streets():
+    out = gtfs.charge_connectors(template(assignment("Length", "StopConnectors", 9)))
+    for name in ("WalkTime", "PublicTransitTime"):
+        assert out.count(assignment(name, "StopConnectors", -1)) == 2
+    assert out.count("<NetworkSourceName>Streets<") == 4
+
+
+@pytest.mark.parametrize("xml", ["<X></X>", "<X><NetworkAssignments></NetworkAssignments></X>",
+                                 template(assignment("WalkTime", "StopConnectors", 9))])
+def test_charge_connectors_refuses_another_template(xml):
+    with pytest.raises(ValueError):
+        gtfs.charge_connectors(xml)

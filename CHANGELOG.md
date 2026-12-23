@@ -9,7 +9,8 @@ All notable changes are listed here. The format follows
 ### Added
 - Groundwork for public transit, not yet a tool: `osm2network/gtfs.py` checks a GTFS timetable
   and clips it to one area, and `tests/arcgis/transit_trial.py` builds a separate transit
-  network in ArcGIS Pro and compares it with the timetable.
+  network in ArcGIS Pro and compares it with the timetable. Walking inside stations takes
+  time there; Esri's tutorial template makes it free.
 
 ## [0.6.1] - 2026-12-23
 

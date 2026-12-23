@@ -11,14 +11,18 @@ left out: Esri's tool does not use the first three, and uses shapes only for dra
 
 GTFS reference: https://gtfs.org/documentation/schedule/reference/
 """
+import bisect
 import collections
 import csv
 import datetime
 import io
 import os
+import re
 import zipfile
 
-__all__ = ["FeedError", "Feed", "seconds", "clip", "check", "direct_rides"]
+import numpy as np
+
+__all__ = ["FeedError", "Feed", "seconds", "clip", "check", "direct_rides", "fastest", "charge_connectors"]
 
 REQUIRED = ("agency", "stops", "routes", "trips", "stop_times")
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -241,3 +245,79 @@ def direct_rides(source, day, count, start=0, end=86400):
                 rides.append((stops[a["stop_id"]], stops[b["stop_id"]], leave, seconds(b["arrival_time"])))
     step = max(1, len(rides) // count) if count else 1
     return rides[::step][:count]
+
+
+def fastest(source, day, rides, walk_kmh=5.0):
+    """Shortest possible minutes for each ride of direct_rides, to find a network that is too fast.
+
+    A connection scan over the timetable of the date: any number of changes, no time to
+    change, and walking in a straight line between any two stops. A real network has longer
+    walks, so a shorter time than this means that it moves people for free somewhere.
+    """
+    feed = Feed(source)
+    services = _services_on(feed, day)
+    trips = {r["trip_id"] for r in feed.rows("trips") if r["service_id"] in services}
+    located = [r for r in feed.rows("stops") if (r.get("stop_lat") or "").strip() and (r.get("stop_lon") or "").strip()]
+    index = {r["stop_id"]: i for i, r in enumerate(located)}
+    lat = np.radians([float(r["stop_lat"]) for r in located])
+    lon = np.radians([float(r["stop_lon"]) for r in located])
+    speed = walk_kmh / 3.6
+
+    def walk(i):
+        h = (np.sin((lat - lat[i]) / 2) ** 2
+             + np.cos(lat) * np.cos(lat[i]) * np.sin((lon - lon[i]) / 2) ** 2)
+        # the polar radius is the shortest, so the distance is never too long
+        return 2 * 6356752.0 * np.arcsin(np.sqrt(h)) / speed
+
+    times = collections.defaultdict(list)
+    for r in feed.rows("stop_times"):
+        if r["trip_id"] in trips and r["stop_id"] in index:
+            times[r["trip_id"]].append((int(r["stop_sequence"]), index[r["stop_id"]],
+                                        seconds(r["arrival_time"]), seconds(r["departure_time"])))
+    hops = []
+    for trip, v in times.items():
+        v = sorted(x for x in v if x[2] is not None and x[3] is not None)
+        hops += [(a[3], a[0], b[2], a[1], b[1], trip) for a, b in zip(v, v[1:])]
+    hops.sort(key=lambda h: h[:3])
+    leaves = [h[0] for h in hops]
+    result = []
+    for start, end, leave, _ in rides:
+        goal = index[end["stop_id"]]
+        best = leave + walk(index[start["stop_id"]])
+        aboard = set()
+        for depart, _, arrive, a, b, trip in hops[bisect.bisect_left(leaves, leave):]:
+            if depart > best[goal]:
+                break
+            if trip in aboard or best[a] <= depart:
+                aboard.add(trip)
+                if arrive < best[b]:
+                    best = np.minimum(best, arrive + walk(b))
+        result.append((best[goal] - leave) / 60.0)
+    return result
+
+
+def charge_connectors(xml):
+    """Make StopConnectors cost walking time in Esri's transit network template.
+
+    Esri's TransitNetworkTemplate.xml gives them no time, so a route crosses a station for
+    free, even between entrances hundreds of meters apart. Esri's transit data model page
+    says walk time may be added to them. This copies what the template does on Streets.
+    """
+    costs = ("WalkTime", "PublicTransitTime")
+    blocks = re.findall(r"<NetworkAssignment\b.*?</NetworkAssignment>", xml, flags=re.S)
+    of = {(name, source): [b for b in blocks if "<NetworkAttributeName>%s<" % name in b
+                           and "<NetworkSourceName>%s<" % source in b]
+          for name in costs for source in ("Streets", "StopConnectors")}
+    if any(of[name, "StopConnectors"] for name in costs):
+        raise ValueError("The template already sets a time on StopConnectors")
+    added = []
+    for name in costs:
+        if len(of[name, "Streets"]) != 2:
+            raise ValueError("The template has no %s for both directions of Streets" % name)
+        added += [re.sub(r"<ID>-?\d+</ID>", "<ID>-1</ID>", b.replace("<NetworkSourceName>Streets<",
+                                                                    "<NetworkSourceName>StopConnectors<"), count=1)
+                  for b in of[name, "Streets"]]
+    end = "</NetworkAssignments>"
+    if xml.count(end) != 1:
+        raise ValueError("Not a network dataset template")
+    return xml.replace(end, "".join(added) + end)
