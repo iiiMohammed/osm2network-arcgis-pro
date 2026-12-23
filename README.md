@@ -264,7 +264,7 @@ How the tools work inside is in [docs/how-it-works.md](docs/how-it-works.md).
   not use live traffic or evaluate time-dependent access (`access:conditional`, `opening_hours`).
 - [Car speeds](docs/data-model.md#speeds) are estimates. Generic starts from 80% of a parsed
   speed limit or an OSRM road class default. For `maxspeed=none`, Generic starts at 112 km/h.
-  Saudi Arabia uses measured speeds by road class and area, even on tagged roads. Both
+  Saudi Arabia uses measured speeds by road class, even on tagged roads. Both
   profiles apply surface and track type caps and store the parsed limit in `maxspeed_kph`
   when available.
 - Roads connect at shared OSM nodes. The toolbox does not use elevation or `layer` to connect
@@ -309,8 +309,8 @@ Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the
 
 OSM2Network is an independent implementation for ArcGIS Pro. Generic uses defaults from
 [OSRM](https://github.com/Project-OSRM/osrm-backend). Saudi Arabia uses
-[OpenStreetMapSpeeds](https://github.com/OpenStreetMapSpeeds/schema) measurements and
-[Valhalla](https://github.com/valhalla/valhalla) road density classes. See [NOTICE](NOTICE).
+[OpenStreetMapSpeeds](https://github.com/OpenStreetMapSpeeds/schema) measurements. Urban areas and
+road classes follow [Valhalla](https://github.com/valhalla/valhalla). See [NOTICE](NOTICE).
 
 Map data in the screenshots and in the test extract is © OpenStreetMap contributors, available
 under the [Open Database License](https://www.openstreetmap.org/copyright). Networks you build

@@ -32,12 +32,12 @@ _KEEP = ("Keep only the largest connected network for each travel mode. When che
          "Boolean. True (default) closes, per travel mode, the roads outside its largest strongly "
          "connected network. False keeps every road as tagged.")
 _PROFILE = ("Generic uses 80% of the tagged speed limit or a default speed per road class from OSRM. "
-            "Saudi Arabia estimates speed from OpenStreetMapSpeeds measurements by road class and "
-            "area, even where a speed limit is tagged. Both profiles keep the limit in maxspeed_kph.",
+            "Saudi Arabia estimates speed from OpenStreetMapSpeeds measurements by road "
+            "class, even where a speed limit is tagged. Both profiles keep the limit in maxspeed_kph.",
             'String. Choose "Generic" (default) or "Saudi Arabia".')
 _URBAN = ("In Generic, lower the default speed of roads without a maxspeed tag in urban areas. "
           "For example, urban primary roads use 76% of the class default. Uncheck to use the "
-          "class default everywhere. Saudi Arabia always uses rural, suburban and urban speeds.",
+          "class default everywhere. Saudi Arabia does not use it.",
           "Boolean. True (default) reduces speeds on untagged urban roads in Generic. "
           "False disables this adjustment. Saudi Arabia ignores this setting.")
 _TRAFFIC = ("Typical time-of-day traffic for the Driving travel mode, from a CSV that you supply. Leave it "

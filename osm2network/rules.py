@@ -11,11 +11,11 @@ import re
 #   table; a tagged maxspeed gives speed_reduction (0.8) x maxspeed, maxspeed=none 140 km/h
 #   (maxspeed_table "none"). Untagged roads in urban areas are slower (URBAN_FACTORS).
 # - "Saudi Arabia": OpenStreetMapSpeeds (github.com/OpenStreetMapSpeeds/schema,
-#   default_speeds.json, MIT), speeds measured from public GPS traces, using area classes
-#   from Valhalla (src/mjolnir/speed_assigner.h, SpeedAssigner::FromConfig): the rural,
-#   suburban or urban table by the road density of the edge's first node, then by road
-#   class, link type (signposted exit or turning link) and roundabout; the speed replaces
-#   any tagged maxspeed.
+#   default_speeds.json, MIT), speeds measured from public GPS traces: the "rural" table by
+#   road class, link type (signposted exit or turning link) and roundabout, everywhere. The
+#   speed replaces any tagged maxspeed. The suburban and urban tables are not used: against
+#   GPS drives in Al Khobar and Riyadh they gave times about 50% too long
+#   (docs/quality-and-benchmark.md, "Check travel times against GPS tracks").
 OSRM_SPEEDS = {
     "motorway": 90, "motorway_link": 45, "trunk": 85, "trunk_link": 40, "primary": 65, "primary_link": 30,
     "secondary": 55, "secondary_link": 25, "tertiary": 40, "tertiary_link": 20, "unclassified": 25,
@@ -30,38 +30,20 @@ VALHALLA_CLASS = {
     "secondary": 3, "secondary_link": 3, "tertiary": 4, "tertiary_link": 4, "unclassified": 5,
     "residential": 6, "living_street": 6, "service": 7,
 }
-# speed_assigner.h: suburban above kMinSuburbanDensity (5), urban above kMaxSuburbanDensity (10)
-URBAN_DENSITY = 8           # kMaxRuralDensity: Generic urban factors above this
-SUBURBAN_DENSITY = 5
-URBAN_SPEEDS_DENSITY = 10
+URBAN_DENSITY = 8           # speed_assigner.h kMaxRuralDensity: Generic urban factors above this
 # a link with signposting is an exit (Valhalla sets the sign flag from destination tags)
 SIGN_TAGS = ("destination", "destination:ref", "destination:street", "destination:ref:to", "junction:ref")
-# OpenStreetMapSpeeds default_speeds.json: the world entry (no country) and Saudi Arabia (SA).
+# OpenStreetMapSpeeds default_speeds.json, "rural" tables: the world entry (no country) and
+# Saudi Arabia (SA).
 # Arrays: way = motorway..service (8), link_* = motorway..tertiary (5), roundabout (8).
 # The toolbox uses the world value for each missing entry in the SA table.
 MEASURED_SPEEDS = {
-    "": {
-        "rural": {"way": [99, 62, 51, 44, 33, 23, 16, 8], "link_exiting": [48, 42, 41, 39, 36],
-                  "link_turning": [47, 31, 33, 28, 24], "roundabout": [46, 31, 24, 23, 22, 22, 17, 11],
-                  "driveway": 11, "alley": 8, "parking_aisle": 11, "drive-through": 8},
-        "suburban": {"way": [93, 46, 36, 32, 28, 20, 16, 9], "link_exiting": [61, 44, 38, 35, 29],
-                     "link_turning": [56, 33, 26, 22, 20], "roundabout": [28, 26, 22, 21, 21, 20, 18, 13],
-                     "driveway": 11, "alley": 9, "parking_aisle": 11, "drive-through": 8},
-        "urban": {"way": [85, 35, 27, 25, 23, 17, 15, 10], "link_exiting": [62, 34, 33, 30, 23],
-                  "link_turning": [60, 24, 19, 17, 17], "roundabout": [24, 21, 19, 19, 19, 19, 16, 13],
-                  "driveway": 11, "alley": 10, "parking_aisle": 11, "drive-through": 9},
-    },
-    "SA": {
-        "rural": {"way": [113, 85, 66, 47, 34, 27, 17, 14], "link_exiting": [55, 68, 66, 52, 58],
-                  "link_turning": [53, 39, 48, 45, 37], "roundabout": [36, 34, 32, 32, 31, 25, 18, 15],
-                  "driveway": 8, "alley": 14, "parking_aisle": 12, "drive-through": None},
-        "suburban": {"way": [85, 57, 44, 34, 31, 22, 17, 14], "link_exiting": [70, 55, 49, 62, 57],
-                     "link_turning": [60, 32, 36, 30, 28], "roundabout": [23, 29, 28, 25, 24, 22, 19, 12],
-                     "driveway": 12, "alley": 12, "parking_aisle": 12, "drive-through": None},
-        "urban": {"way": [72, 40, 30, 28, 25, 19, 16, 13], "link_exiting": [62, 57, 31, 37, 42],
-                  "link_turning": [56, 47, 22, 21, 21], "roundabout": [27, 26, 25, 22, 21, 20, 19, 14],
-                  "driveway": None, "alley": 12, "parking_aisle": 16, "drive-through": None},
-    },
+    "": {"way": [99, 62, 51, 44, 33, 23, 16, 8], "link_exiting": [48, 42, 41, 39, 36],
+         "link_turning": [47, 31, 33, 28, 24], "roundabout": [46, 31, 24, 23, 22, 22, 17, 11],
+         "driveway": 11, "alley": 8, "parking_aisle": 11, "drive-through": 8},
+    "SA": {"way": [113, 85, 66, 47, 34, 27, 17, 14], "link_exiting": [55, 68, 66, 52, 58],
+           "link_turning": [53, 39, 48, 45, 37], "roundabout": [36, 34, 32, 32, 31, 25, 18, 15],
+           "driveway": 8, "alley": 14, "parking_aisle": 12, "drive-through": None},
 }
 # profile name -> OpenStreetMapSpeeds country code, or None for the OSRM profile
 SPEED_PROFILES = {"Generic": None, "Saudi Arabia": "SA"}
@@ -349,24 +331,19 @@ def modes(tags):
     return access(tags)[0]
 
 
-def area(profile, density):
-    """Area class of a node for a profile from its relative road density (density.py).
-
-    Generic: "urban" above URBAN_DENSITY (Valhalla kMaxRuralDensity), else "rural".
-    Measured profiles: "rural", "suburban" or "urban" (Valhalla FromConfig). None gives "rural".
-    """
-    if density is None:
-        return "rural"
-    if SPEED_PROFILES.get(profile) is None:
-        return "urban" if density > URBAN_DENSITY else "rural"
-    if density > URBAN_SPEEDS_DENSITY:
-        return "urban"
-    return "suburban" if density > SUBURBAN_DENSITY else "rural"
+def uses_density(profile):
+    """True when road density changes the speeds of a profile (Generic only)."""
+    return SPEED_PROFILES.get(profile) is None
 
 
-def _measured(country, division, key, idx=None):
+def area(density):
+    """Area class of a node from its relative road density (density.py): "urban" or "rural"."""
+    return "urban" if density is not None and density > URBAN_DENSITY else "rural"
+
+
+def _measured(country, key, idx=None):
     for code in (country, ""):
-        v = MEASURED_SPEEDS.get(code, {}).get(division, {}).get(key)
+        v = MEASURED_SPEEDS.get(code, {}).get(key)
         if v is not None and idx is not None:
             v = v[idx] if idx < len(v) else None
         if v is not None:
@@ -375,11 +352,11 @@ def _measured(country, division, key, idx=None):
 
 
 def car_speed(tags, profile=DEFAULT_PROFILE, *, area="rural"):
-    """Car speed in km/h for a way in an area class ("rural", "suburban", "urban", see area()).
+    """Car speed in km/h for a way in a "rural" or "urban" area (see area(); Generic only).
 
     Generic (OSRM): a tagged maxspeed gives 0.8 x maxspeed; untagged ways get the class
     default, times URBAN_FACTORS in urban areas. Measured profiles: the OpenStreetMapSpeeds
-    table for the area. Generic halves speeds for slow service roads. Both profiles apply
+    table, whatever the area. Generic halves speeds for slow service roads. Both profiles apply
     OSRM surface and tracktype caps.
     """
     hw = tags.get("highway")
@@ -402,29 +379,23 @@ def car_speed(tags, profile=DEFAULT_PROFILE, *, area="rural"):
         if hw == "service" and tags.get("service") in SLOW_SERVICE:
             speed *= SLOW_SERVICE_FACTOR
     else:
-        division = area if area in ("rural", "suburban", "urban") else "rural"
         rc = VALHALLA_CLASS[hw]
         service = (tags.get("service") or "").replace("drive_through", "drive-through")
         speed = None
         if hw == "service" and service in ("driveway", "alley", "parking_aisle", "drive-through"):
-            speed = _measured(country, division, service)
+            speed = _measured(country, service)
         elif hw.endswith("_link"):
             kind = "link_exiting" if any(tags.get(k) for k in SIGN_TAGS) else "link_turning"
-            speed = _measured(country, division, kind, rc)
+            speed = _measured(country, kind, rc)
         elif tags.get("junction") in ("roundabout", "circular"):
-            speed = _measured(country, division, "roundabout", rc)
+            speed = _measured(country, "roundabout", rc)
         if speed is None:
-            speed = _measured(country, division, "way", rc)
+            speed = _measured(country, "way", rc)
     caps = [c for c in (SURFACE_SPEEDS.get(tags.get("surface")), TRACKTYPE_SPEEDS.get(tags.get("tracktype")))
             if c]
     if caps:
         speed = min(speed, *caps)
     return round(speed, 2) or speed  # keep even very low positive tagged speeds routable
-
-
-def uses_density(profile):
-    """True when a profile's speeds depend on road density even for tagged roads."""
-    return SPEED_PROFILES.get(profile) is not None
 
 
 def unpaved(tags):

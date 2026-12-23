@@ -41,11 +41,11 @@
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The road feature class that was written.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="speed_profile" displayname="Car Speed Profile" type="Optional" direction="Input" datatype="String" expression="{speed_profile}">
-        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Generic uses 80% of the tagged speed limit or a default speed per road class from OSRM. Saudi Arabia estimates speed from OpenStreetMapSpeeds measurements by road class and area, even where a speed limit is tagged. Both profiles keep the limit in maxspeed_kph.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Generic uses 80% of the tagged speed limit or a default speed per road class from OSRM. Saudi Arabia estimates speed from OpenStreetMapSpeeds measurements by road class, even where a speed limit is tagged. Both profiles keep the limit in maxspeed_kph.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;String. Choose "Generic" (default) or "Saudi Arabia".&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="urban_density" displayname="Slow Untagged Roads in Urban Areas" type="Optional" direction="Input" datatype="Boolean" expression="{urban_density}">
-        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;In Generic, lower the default speed of roads without a maxspeed tag in urban areas. For example, urban primary roads use 76% of the class default. Uncheck to use the class default everywhere. Saudi Arabia always uses rural, suburban and urban speeds.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;In Generic, lower the default speed of roads without a maxspeed tag in urban areas. For example, urban primary roads use 76% of the class default. Uncheck to use the class default everywhere. Saudi Arabia does not use it.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Boolean. True (default) reduces speeds on untagged urban roads in Generic. False disables this adjustment. Saudi Arabia ignores this setting.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
     </parameters>

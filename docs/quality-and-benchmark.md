@@ -161,6 +161,49 @@ repository. The Google Maps Platform terms forbid caching results and using them
 validate other map data (§3.2.3). An internal comparison may publish only aggregate results with
 a method others can repeat (§3.2.4).
 
+## Check travel times against GPS tracks
+
+The OD benchmark shows that times changed, not that they are right. To test them, record drives as
+GPX (a point every second, with its time) and compare:
+
+```bash
+python tools/gps_check.py --osm city.osm.pbf drives/*.gpx
+```
+
+1. Each track is split at gaps of more than 5 seconds and cut into windows of 1.2 km driven.
+2. The ends of a window are placed on a road within 18 m that runs in the driving direction (30°).
+3. The fastest network route between them is found. The window counts only when that route is as long as
+   the drive, within 5%, so both took the same roads. Windows with 5 minutes or more standing are left out.
+4. For every speed profile, the time on that route is added up with the same turn, signal and gate
+   delays as the network dataset, and compared with the driven time, stops included.
+
+The table gives network time divided by driven time (1.00 is perfect, 1.50 is 50% too long), a 95%
+interval from resampling whole tracks, the mean error per window and the share within 25%. The tool
+does not apply turn restrictions. The distances and limits are choices of this check, not values
+from a standard. GPS tracks show where people live and work: keep them out of this repository.
+
+### Results for the Saudi Arabia profile
+
+Public [OpenStreetMap GPS traces](https://wiki.openstreetmap.org/wiki/API_v0.6#Retrieving_GPS_points)
+from 2022 to 2026, on the pinned benchmark extracts, 1.2 km windows:
+
+| City | Data | Profile | Network / driven time | 95% interval | Mean error |
+|---|---|---|---|---|---|
+| Al Khobar-Dammam-Dhahran | 104 windows, 123 km, 1.6 h | Saudi Arabia up to 0.6.1 (tables by density) | 1.53 | 1.36-1.70 | 59% |
+| | | **Saudi Arabia now (`rural` table)** | **1.04** | 0.94-1.14 | 24% |
+| | | Generic | 1.19 | 1.10-1.28 | 33% |
+| Riyadh | 125 windows, 145 km, 2.1 h | Saudi Arabia up to 0.6.1 (tables by density) | 1.53 | 1.36-1.83 | 62% |
+| | | **Saudi Arabia now (`rural` table)** | **0.96** | 0.88-1.10 | 28% |
+| | | Generic | 1.03 | 0.94-1.08 | 26% |
+
+The values explain why **Saudi Arabia** uses the `rural` table everywhere. Limits of this evidence:
+
+- The data is 3.7 hours from a few drivers, about seven cars in each city, so one driver weighs heavily.
+- The windows cover short parts of trips in two cities. Other cities and long trips are untested.
+- The table was chosen with the same drives, so a new set of drives is the real test.
+- The OpenStreetMapSpeeds values already include some waiting at signals, and the network adds a
+  signal delay on top. In this sample that changed the ratio by about 0.01.
+
 ## Where it runs
 
 | Where | Data | Gate |
