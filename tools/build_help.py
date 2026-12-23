@@ -28,7 +28,8 @@ DATATYPES = {
     "DEFile": "File", "DEWorkspace": "Workspace", "DEFolder": "Folder",
     "DEFeatureClass": "Feature Class", "DENetworkDataset": "Network Dataset",
     "GPString": "String", "GPStringHidden": "String Hidden", "GPBoolean": "Boolean",
-    "GPLong": "Long", "GPSpatialReference": "Spatial Reference",
+    "GPLong": "Long", "GPDouble": "Double", "GPFeatureLayer": "Feature Layer",
+    "GPSpatialReference": "Spatial Reference",
 }
 
 

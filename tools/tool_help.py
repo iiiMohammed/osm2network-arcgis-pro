@@ -57,6 +57,9 @@ _SIDE = ("The side of the road that traffic keeps to. Right (the default) for mo
          "of right and left turns are swapped, because the turn across oncoming traffic is then the "
          "right turn.",
          "String. Right (default) or Left.")
+_TYPES = ("The kinds of transport to include. Metro, Train, Light rail and tram (also monorail) and Bus; "
+          "all of them by default. A station of two kinds is kept when one of them is chosen.",
+          'List of strings, for example ["Metro", "Train"]. Default: all.')
 _GDB = ("An existing geodatabase to write to: a file geodatabase (create one in the Catalog pane: "
         "right-click a folder > New > File Geodatabase) or an enterprise geodatabase connection "
         "(.sde) whose user can create feature datasets. In an enterprise geodatabase the feature "
@@ -241,6 +244,78 @@ TOOLS = {
             'arcpy.osm2network.CheckOSMDataQuality(\n'
             '    r"C:\\GIS\\AlKhobar\\alkhobar.osm.pbf",\n'
             '    r"C:\\GIS\\AlKhobar\\AlKhobar.gdb\\OSM_Issues", r"C:\\GIS\\AlKhobar\\quality.md")\n',
+        )],
+    },
+    "ImportOSMStations": {
+        "summary": "Writes the metro, train, tram and bus stations of an OpenStreetMap file, with their "
+                   "entrances and bus stops, as points.",
+        "usage": [
+            "The points are the destinations for Find Nearest Stations. You can also use them with any "
+            "Network Analyst tool: select access_pt = 1 for the points that a route should end at.",
+            "A station with mapped entrances is reached at the entrances, because its own point can lie "
+            "on an underground platform. A station without them is reached at its own point.",
+            "An entrance belongs to the station in its public_transport=stop_area relation. Without a "
+            "relation it belongs to the nearest station of a fitting kind within 300 m. The link and "
+            "station_m fields show which rule was used and how far the station is.",
+            "Entrances that are exits only, and stations tagged as disused or abandoned, are left out. "
+            "A station mapped both as an area and as a node inside it counts once.",
+            "The result is as complete as OpenStreetMap: many cities miss bus stops. Lines and "
+            "timetables are not read.",
+            "No network dataset or extension is needed. An extract that was filtered to roads has no "
+            "stations; use the original one.",
+        ],
+        "tags": ["public transport", "metro", "train", "bus", "station", "OpenStreetMap"],
+        "params": {
+            "in_osm_file": _OSM_FILE,
+            "out_stations": ("The point feature class to write (WGS 84). An existing one is replaced.", None),
+            "station_types": _TYPES,
+        },
+        "examples": [(
+            "ImportOSMStations example (stand-alone script)",
+            "Writes the metro and train stations of an extract.",
+            _IMPORT +
+            'arcpy.osm2network.ImportOSMStations(\n'
+            '    r"C:\\GIS\\Riyadh\\riyadh.osm.pbf", r"C:\\GIS\\Riyadh\\Riyadh.gdb\\Stations", ["Metro", "Train"])\n',
+        )],
+    },
+    "FindNearestStations": {
+        "summary": "Finds the nearest stations of each origin on foot, by car or by bicycle, and saves the "
+                   "routes to them.",
+        "usage": [
+            "The nearest station is the one with the shortest travel time on the network, not in a "
+            "straight line. Each station appears once per origin, with its best entrance.",
+            "By car, the route ends on the road nearest to the entrance or stop. The tool does not look "
+            "for parking.",
+            "origin_gap and end_gap give the straight distance between the route and the origin or the "
+            "station. A large value means that OpenStreetMap has no road or path there, and that part "
+            "is not in the travel time.",
+            "The travel time ends at the entrance or stop. Walking inside the station and waiting are "
+            "not included.",
+            "Requires the Network Analyst extension.",
+        ],
+        "tags": ["public transport", "nearest station", "closest facility", "walking", "access"],
+        "params": {
+            "in_network": ("A network dataset made by this toolbox.", None),
+            "in_origins": ("The points to start from, such as homes, schools or districts. Selected features "
+                           "or a layer filter limit the points used.", None),
+            "in_stations": ("The points written by Import OSM Stations.", None),
+            "out_routes": ("The line feature class to write. An existing one is replaced. origin_id holds the "
+                           "ObjectID of the origin and rank is 1 for the nearest station.", None),
+            "travel_mode": ("How people get to the station: Walking (default), Driving or Cycling.",
+                            'String. "Walking" (default), "Driving" or "Cycling".'),
+            "station_count": ("How many different stations to find for each origin (1 to 100). Default: 1.", None),
+            "max_minutes": ("Leave out stations that take longer to reach than this many minutes. Empty "
+                            "(the default) sets no limit.", None),
+            "station_types": _TYPES,
+        },
+        "examples": [(
+            "FindNearestStations example (stand-alone script)",
+            "Finds the 3 nearest metro stations within a 20-minute walk of each home.",
+            _IMPORT + 'arcpy.CheckOutExtension("Network")\n'
+            'gdb = r"C:\\GIS\\Riyadh\\Riyadh.gdb"\n'
+            'arcpy.osm2network.FindNearestStations(\n'
+            '    gdb + r"\\OSM\\OSM_ND", gdb + r"\\Homes", gdb + r"\\Stations", gdb + r"\\ToMetro",\n'
+            '    "Walking", 3, 20, ["Metro"])\n',
         )],
     },
     "DownloadOSMExtract": {

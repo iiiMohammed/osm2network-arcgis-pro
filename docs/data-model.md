@@ -402,6 +402,36 @@ if the extract needs more slots. Older two-edge networks still accept two-edge t
 An [upgrade](user-guide.md#preview-and-apply-an-upgrade) adds the `edge_count` field if
 missing and widens the turn source as needed without reducing its existing capacity.
 
+## Stations
+
+**Import OSM Stations** writes one point per station, entrance and stop:
+
+| Kind | OSM tags |
+|---|---|
+| `station` | [`railway=station`](https://wiki.openstreetmap.org/wiki/Tag:railway%3Dstation), `railway=halt` or `amenity=bus_station`, as a node or an area (its centre) |
+| `entrance` | [`railway=subway_entrance`](https://wiki.openstreetmap.org/wiki/Tag:railway%3Dsubway_entrance) and [`railway=train_station_entrance`](https://wiki.openstreetmap.org/wiki/Tag:railway%3Dtrain_station_entrance) |
+| `stop` | `railway=tram_stop` and [`highway=bus_stop`](https://wiki.openstreetmap.org/wiki/Tag:highway%3Dbus_stop) |
+
+- **Types.** [`station=*`](https://wiki.openstreetmap.org/wiki/Key:station) or tags such as
+  `subway=yes` give the type. A railway station without them is a train station, as the wiki says.
+- **Where routes end.** `access_pt` is 1 for the points a route can end at. A station with
+  entrances is reached only at them, because its node may lie on an underground platform
+  ([Metro Mapping](https://wiki.openstreetmap.org/wiki/Metro_Mapping)).
+- **Which station an entrance belongs to.** The one in its `public_transport=stop_area` relation.
+  Without a relation, the nearest station of a fitting type within 300 m, the distance used by the
+  [metro validator](https://github.com/mapsme/subways) that the wiki links to. `link` shows the
+  rule and `station_m` the distance.
+- **Left out.** Entrances for leaving only (`entrance=exit` or the role `exit_only`), stations with
+  `disused=yes` or `abandoned=yes`, and station areas that hold a node of the same station.
+  Stations mapped as multipolygon relations, and platforms without a `highway=bus_stop` or
+  `railway=tram_stop`, are not read.
+
+**Find Nearest Stations** solves a Closest Facility analysis to these points. An origin's nearest
+points can all be entrances of one station, so the analysis asks for enough points to always
+include the requested number of stations, and keeps the best entrance of each. `minutes` ends at
+the entrance or stop: walking inside the station and waiting are not included. `origin_gap` and
+`end_gap` are the straight distances that the route does not cover.
+
 ## Not included (yet)
 
 - Conditional turn restrictions. Signal delays do not depend on

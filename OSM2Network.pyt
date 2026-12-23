@@ -16,10 +16,10 @@ if _HERE not in sys.path:
 
 import osm2network  # noqa: E402
 from osm2network import publishing as pub, service_checks  # noqa: E402
-from osm2network import arcgis_ops, edges, quality, routing_services, rules, template, traffic  # noqa: E402
+from osm2network import arcgis_ops, edges, quality, routing_services, rules, stations, template, traffic  # noqa: E402
 
 # Pick up code edits without restarting Pro (Refresh the toolbox in Catalog).
-for _m in (rules, edges, quality, traffic, template, routing_services, pub, service_checks, arcgis_ops):
+for _m in (rules, edges, quality, stations, traffic, template, routing_services, pub, service_checks, arcgis_ops):
     importlib.reload(_m)
 
 
@@ -81,6 +81,15 @@ def _time_zone_param():
     return p
 
 
+def _station_types_param():
+    p = _param("station_types", "Station Types", "GPString", required=False)
+    p.multiValue = True
+    p.filter.type = "ValueList"
+    p.filter.list = list(stations.TYPES)
+    p.values = list(stations.TYPES)
+    return p
+
+
 class Toolbox(object):
     def __init__(self):
         self.label = "OSM2Network"
@@ -89,6 +98,7 @@ class Toolbox(object):
                             "Cycling travel modes from OpenStreetMap data. Version %s."
                             % osm2network.__version__)
         self.tools = [CreateOSMNetworkDataset, UpdateOSMNetworkDataset, CheckOSMNetwork, CheckOSMDataQuality,
+                      ImportOSMStations, FindNearestStations,
                       DownloadOSMExtract, ImportOSMRoads, AddOSMAttributeIndexes,
                       BuildOSMNetworkDataset, PublishOSMRoutingServices]
 
@@ -479,3 +489,60 @@ class CheckOSMDataQuality(object):
     def execute(self, parameters, messages):
         p = parameters
         arcgis_ops.quality_report(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText)
+
+
+class ImportOSMStations(object):
+    def __init__(self):
+        self.label = "Import OSM Stations"
+        self.description = ("Reads metro, train, tram and bus stations, their entrances and bus stops from an "
+                            "OSM file and writes them as points. Use them with Find Nearest Stations.")
+        self.category = "Stations"
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        osm = _osm_file_param()
+        out = _param("out_stations", "Output Stations", "DEFeatureClass", direction="Output")
+        types = _station_types_param()
+        return [osm, out, types]
+
+    def execute(self, parameters, messages):
+        p = parameters
+        arcgis_ops.import_stations(p[0].valueAsText, p[1].valueAsText, p[2].values or stations.TYPES)
+
+
+class FindNearestStations(object):
+    def __init__(self):
+        self.label = "Find Nearest Stations"
+        self.description = ("Finds the nearest metro, train, tram or bus stations of each origin on an OSM "
+                            "network, on foot, by car or by bicycle, and saves the routes to them. A station "
+                            "with mapped entrances is reached at its best entrance.")
+        self.category = "Stations"
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        nd = _param("in_network", "Input Network Dataset", "DENetworkDataset")
+        origins = _param("in_origins", "Input Origins", "GPFeatureLayer")
+        origins.filter.list = ["Point"]
+        st = _param("in_stations", "Input Stations", "GPFeatureLayer")
+        st.filter.list = ["Point"]
+        out = _param("out_routes", "Output Routes", "DEFeatureClass", direction="Output")
+        mode = _param("travel_mode", "Travel Mode", "GPString", required=False)
+        mode.filter.type = "ValueList"
+        mode.filter.list = ["Walking", "Driving", "Cycling"]
+        mode.value = "Walking"
+        n = _param("station_count", "Stations per Origin", "GPLong", required=False)
+        n.filter.type = "Range"
+        n.filter.list = [1, 100]
+        n.value = 1
+        cut = _param("max_minutes", "Maximum Travel Time (minutes)", "GPDouble", required=False)
+        types = _station_types_param()
+        return [nd, origins, st, out, mode, n, cut, types]
+
+    def isLicensed(self):
+        return arcpy.CheckExtension("Network") == "Available"
+
+    def execute(self, parameters, messages):
+        p = parameters
+        arcgis_ops.nearest_stations(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText, p[3].valueAsText,
+                                    p[4].valueAsText or "Walking", int(p[5].value or 1), p[6].value,
+                                    p[7].values or stations.TYPES)

@@ -20,6 +20,7 @@ from . import publishing as P
 from . import service_checks
 from . import routing_services as R
 from . import rules
+from . import stations as S
 from . import template as T
 
 DEFAULT_FDS = "OSM"
@@ -1076,6 +1077,140 @@ def check_network(nd, pairs=50, seed=42, out_routes=None, modes=TRAVEL_MODES):
         return results
     finally:
         arcpy.CheckInExtension("Network")
+
+
+# ---------------------------------------------------------------------------
+# Access to stations
+# ---------------------------------------------------------------------------
+
+def import_stations(osm_file, out_stations, types=S.TYPES):
+    """Write the stations, entrances and stops of an OSM file as WGS 84 points. Returns their number."""
+    _progress("Reading stations, entrances and stops")
+    places = S.read_stations(osm_file, types, log=_msg)
+    if not places:
+        raise arcpy.ExecuteError("No stations of the chosen types found in " + osm_file)
+    folder, name = os.path.split(out_stations)
+    if arcpy.Exists(out_stations):
+        arcpy.management.Delete(out_stations)
+    arcpy.management.CreateFeatureclass(folder, name, "POINT", spatial_reference=arcpy.SpatialReference(4326))
+    _add_fields(out_stations, S.FIELDS)
+    with arcpy.da.InsertCursor(out_stations, ["SHAPE@XY"] + S.FIELD_NAMES) as cur:
+        for p in places:
+            cur.insertRow([(p.lon, p.lat)] + list(p.values))
+    _msg("%d points written to %s; routes can end at %d of them"
+         % (len(places), out_stations, sum(p.access_pt for p in places)))
+    return len(places)
+
+
+ROUTE_FIELDS = [
+    ("origin_id", "LONG", None, "ObjectID of the origin"),
+    ("rank", "SHORT", None, "Rank (1 = nearest)"),
+    ("station", "TEXT", 32, "Station key (OSM element and id)"),
+    ("name", "TEXT", 255, "Station name"),
+    ("name_ar", "TEXT", 255, "Station name (Arabic)"),
+    ("name_en", "TEXT", 255, "Station name (English)"),
+    ("types", "TEXT", 64, "Types"),
+    ("kind", "TEXT", 16, "Where the route ends (station, entrance or stop)"),
+    ("ref", "TEXT", 64, "Reference of the entrance or stop"),
+    ("mode", "TEXT", 64, "Travel mode"),
+    ("minutes", "DOUBLE", None, "Travel time (min)"),
+    ("meters", "DOUBLE", None, "Distance (m)"),
+    ("origin_gap", "DOUBLE", None, "Straight distance from the origin to the route (m)"),
+    ("end_gap", "DOUBLE", None, "Straight distance from the route to the station point (m)"),
+]
+
+
+def _access_points(stations, types):
+    """{ObjectID: (point, attributes)} of the station points that routes can end at."""
+    fields = ["station", "name", "name_ar", "name_en", "types", "kind", "ref"]
+    have = {f.name.lower() for f in arcpy.ListFields(stations)}
+    if not have.issuperset(fields + ["access_pt"]):
+        raise arcpy.ExecuteError("Input Stations must be made by Import OSM Stations")
+    wanted = set(types)
+    with arcpy.da.SearchCursor(stations, ["OID@", "SHAPE@"] + fields, "access_pt = 1") as cur:
+        return {row[0]: (row[1], row[2:]) for row in cur
+                if row[1] is not None and wanted & set(row[6].split("; "))}
+
+
+def nearest_stations(nd, origins, stations, out_routes, mode="Walking", count=1, max_minutes=None, types=S.TYPES):
+    """Solve the routes from each origin to its nearest stations. Returns (origins reached, origins).
+
+    Closest Facility finds the nearest access points, and a station can have many entrances.
+    So the solve asks for enough points to include `count` stations and keeps the best
+    entrance of each.
+    """
+    _check_na()
+    try:
+        points = _access_points(stations, types)
+        if not points:
+            raise arcpy.ExecuteError("Input Stations has no point of the chosen types that a route can end at")
+        with arcpy.da.SearchCursor(origins, ["OID@", "SHAPE@"]) as cur:
+            starts = {oid: shp for oid, shp in cur if shp is not None}
+        if not starts:
+            raise arcpy.ExecuteError("Input Origins has no points")
+        modes = arcpy.nax.GetTravelModes(nd)
+        if mode not in modes:
+            raise arcpy.ExecuteError("The network has no travel mode named " + mode)
+        cf = arcpy.nax.ClosestFacility(nd)
+        cf.travelMode = modes[mode]
+        cf.travelDirection = arcpy.nax.TravelDirection.ToFacility
+        cf.timeUnits = arcpy.nax.TimeUnits.Minutes
+        cf.routeShapeType = arcpy.nax.RouteShapeType.TrueShape
+        cf.defaultTargetFacilityCount = S.facilities_needed([a[0] for _, a in points.values()], count)
+        if max_minutes is not None:
+            cf.defaultImpedanceCutoff = max_minutes
+        for kind, rows in ((arcpy.nax.ClosestFacilityInputDataType.Facilities, {k: v[0] for k, v in points.items()}),
+                           (arcpy.nax.ClosestFacilityInputDataType.Incidents, starts)):
+            with cf.insertCursor(kind, ["Name", "ID", "SHAPE@"]) as cur:
+                for oid, shape in rows.items():
+                    cur.insertRow([str(oid), str(oid), shape])
+        _progress("Finding the %d nearest stations of %d origins (%s)" % (count, len(starts), mode))
+        res = cf.solve()
+        for _, text in res.solverMessages(arcpy.nax.MessageSeverity.Warning):
+            arcpy.AddWarning(text)
+        found = {}
+        if res.solveSucceeded:
+            with res.searchCursor(arcpy.nax.ClosestFacilityOutputDataType.Routes,
+                                  ["IncidentID", "FacilityID", "FacilityRank", "Total_Minutes", "Total_Kilometers",
+                                   "SHAPE@"]) as cur:
+                for origin, facility, rank, minutes, km, shape in cur:
+                    found.setdefault(int(origin), []).append((rank, int(facility), minutes, km, shape))
+        rows = []
+        for origin, routes in found.items():
+            seen = set()
+            for _, facility, minutes, km, shape in sorted(routes, key=lambda r: r[:2]):
+                point, attributes = points[facility]
+                if attributes[0] in seen or len(seen) == count:
+                    continue
+                seen.add(attributes[0])
+                rows.append((origin, len(seen)) + tuple(attributes) + (
+                    mode, minutes, km * 1000.0, _gap(starts[origin], shape, "firstPoint"),
+                    _gap(point, shape, "lastPoint"), shape))
+        folder, name = os.path.split(out_routes)
+        if arcpy.Exists(out_routes):
+            arcpy.management.Delete(out_routes)
+        arcpy.management.CreateFeatureclass(folder, name, "POLYLINE",
+                                            spatial_reference=arcpy.Describe(nd).spatialReference)
+        _add_fields(out_routes, ROUTE_FIELDS)
+        with arcpy.da.InsertCursor(out_routes, [f[0] for f in ROUTE_FIELDS] + ["SHAPE@"]) as cur:
+            for row in rows:
+                cur.insertRow(row)
+        _msg("%d of %d origins reach a station; %d routes written to %s"
+             % (len(found), len(starts), len(rows), out_routes))
+        if len(found) < len(starts):
+            arcpy.AddWarning("%d origins reach no station%s" % (
+                len(starts) - len(found), "" if max_minutes is None else " within %g minutes" % max_minutes))
+        return len(found), len(starts)
+    finally:
+        arcpy.CheckInExtension("Network")
+
+
+def _gap(point, line, end):
+    """Straight distance in meters between a point and one end of a route."""
+    if line is None or line.pointCount == 0:
+        return None
+    tip = arcpy.PointGeometry(getattr(line, end), line.spatialReference).projectAs(point.spatialReference)
+    return point.angleAndDistanceTo(tip, "GEODESIC")[1]
 
 
 # ---------------------------------------------------------------------------

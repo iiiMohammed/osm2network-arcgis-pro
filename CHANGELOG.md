@@ -7,6 +7,10 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Import OSM Stations** writes metro, train, tram and bus stations, their entrances and bus
+  stops as points. **Find Nearest Stations** finds the nearest ones of each origin on foot, by
+  car or by bicycle and saves the routes. A station with mapped entrances is reached at its
+  best entrance, and counts once even if it is mapped twice.
 - Groundwork for public transit, not yet a tool: `osm2network/gtfs.py` checks a GTFS timetable
   and clips it to one area, and `tests/arcgis/transit_trial.py` builds a separate transit
   network in ArcGIS Pro and compares it with the timetable. Walking inside stations takes

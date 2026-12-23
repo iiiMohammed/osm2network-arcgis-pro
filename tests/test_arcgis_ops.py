@@ -260,3 +260,42 @@ def test_rebuild_empties_only_its_own_traffic_table(ops, monkeypatch, traffic):
     ops._replace_without_network("nd", "city.gdb", ["roads"], [], "roads", traffic)
     emptied = [c.args[0] for c in ops.arcpy.management.TruncateTable.call_args_list]
     assert emptied == ["roads"] + ([os.path.join("city.gdb", ops.T.TRAFFIC_JOIN_TABLE)] if traffic else [])
+
+
+def _nearest(ops, routes, count=1, types=("Metro",)):
+    """Run nearest_stations with solver output `routes`; returns (solver, inserted rows)."""
+    api = ops.arcpy
+    points = [(1, "p1", "node/1", "A", None, None, "Metro", "entrance", "1"),
+              (2, "p2", "node/1", "A", None, None, "Metro", "entrance", "2"),
+              (3, "p3", "node/9", "B", None, None, "Metro; Train", "station", None),
+              (4, "p4", "node/7", None, None, None, "Bus", "stop", None)]
+    api.ListFields.return_value = [SimpleNamespace(name=n) for n in ops.S.FIELD_NAMES]
+    cursors = [MagicMock(), MagicMock()]
+    cursors[0].__enter__.return_value = points
+    cursors[1].__enter__.return_value = [(10, "o10"), (11, "o11")]
+    api.da.SearchCursor.side_effect = cursors
+    api.CheckExtension.return_value = "Available"
+    api.nax.GetTravelModes.return_value = {"Walking": "walk"}
+    solver = api.nax.ClosestFacility.return_value
+    solver.solve.return_value.solverMessages.return_value = []
+    solver.solve.return_value.searchCursor.return_value.__enter__.return_value = routes
+    ops._gap = lambda *_: 0.0
+    result = ops.nearest_stations("nd", "origins", "stations", "gdb/out", count=count, types=types)
+    cursor = api.da.InsertCursor.return_value.__enter__.return_value
+    return solver, [c.args[0] for c in cursor.insertRow.call_args_list], result
+
+
+def test_nearest_stations_keeps_the_best_entrance_of_each_station(ops):
+    routes = [("10", "2", 1, 3.0, 0.25, "r1"), ("10", "1", 2, 4.0, 0.33, "r2"), ("10", "3", 3, 9.0, 0.75, "r3")]
+    solver, rows, result = _nearest(ops, routes, count=2)
+    assert solver.defaultTargetFacilityCount == 3  # both entrances of A, then B
+    assert [(r[0], r[1], r[2], r[8], r[10], r[11]) for r in rows] == [
+        (10, 1, "node/1", "2", 3.0, 250.0), (10, 2, "node/9", None, 9.0, 750.0)]
+    assert result == (1, 2)
+    assert "1 origins reach no station" in ops.arcpy.AddWarning.call_args.args[0]
+
+
+def test_nearest_stations_ignores_other_types(ops):
+    solver, _, _ = _nearest(ops, [])
+    loaded = [c.args[0][0] for c in solver.insertCursor.return_value.__enter__.return_value.insertRow.call_args_list]
+    assert loaded == ["1", "2", "3", "10", "11"]

@@ -278,6 +278,17 @@ print(result.solveSucceeded)
 **As a service:** share the network dataset as a routing service on ArcGIS Enterprise. Follow
 Esri's documentation for your Enterprise version.
 
+### Find the nearest station
+
+1. Run **Stations** > **Import OSM Stations** on the same OSM file. Use the original extract: one
+   that was filtered to roads has no stations.
+2. Run **Stations** > **Find Nearest Stations** with the network, your origin points and the
+   stations. Choose the travel mode, how many stations to find and, if you like, a time limit.
+
+Each route ends at the best entrance of the station, or at the bus stop. Check `origin_gap` and
+`end_gap` in the result: a large value means that OpenStreetMap has no road or path there. The
+rules are in the [data model](data-model.md#stations).
+
 ## Step 8. Update the network with newer data
 
 Open **Update OSM Network Dataset**. Select **Network Dataset to Update** and a **New OSM File**
