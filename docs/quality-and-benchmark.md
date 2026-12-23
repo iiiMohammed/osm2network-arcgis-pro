@@ -55,6 +55,9 @@ Each measure is reported per road class too. It then checks connectivity and roa
   (several only for `no_exit`), one `via` node or one or more `via` ways. Import and quality
   use the same checks for membership, direction and continuity. The report distinguishes a
   malformed relation from one with missing routable ways (which can also reflect road filtering).
+  A `no_entry` or `no_exit` that lacks only some of its approaches or exits counts as valid; the
+  missing movements are listed as issues. An unknown value makes a relation malformed only when
+  no other value in it is usable.
   Conditional rules are reported separately. The report checks the full edge set before the
   largest-component filter. Mode access, filtering and ArcGIS linkage can affect the final turns.
 - **Suspect one-way roads**: 200 random driving trips of 0.5 to 5 km (straight line) are timed in

@@ -367,7 +367,8 @@ The toolbox reads [OSM restriction relations](https://wiki.openstreetmap.org/wik
 with one `via` node or a chain of `via` ways. Normally each relation has one
 `from` and one `to` way. A `no_entry` may have several approaches and a `no_exit`
 may have several exits. The importer checks membership before expanding each legal
-pair into movements. It builds turn features in `Roads_Turns` after splitting the roads.
+pair into movements. When one approach or exit is missing from the extract or is not
+routable, the other pairs still apply. It builds turn features in `Roads_Turns` after splitting the roads.
 
 - A `no_*` rule prohibits the specified movement. At a node, a `no_u_turn` can start and end
   on the same edge. Across a median, the turn includes all connecting edges in travel order.
