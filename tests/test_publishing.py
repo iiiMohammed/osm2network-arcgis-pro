@@ -193,6 +193,71 @@ def test_upload_after_failed_submission(error, deleted):
     assert c.deleted is deleted and any("Kept" in line for line in logged) is not deleted
 
 
+def http_error(url, code, final_url=None):
+    return urllib.error.HTTPError(final_url or url, code, "Refused", {}, None)
+
+
+class Redirected(io.BytesIO):
+    url = SERVER + "/rest/services/jobs/j01"
+
+
+@pytest.mark.parametrize("submit,poll,deleted", [
+    (403, None, True), (401, None, True), (404, None, True),
+    (408, None, False), (409, None, False), (429, None, False), (502, None, False), (504, None, False),
+    ("redirect", None, False), ("json redirect", None, False),
+    (None, 401, False), (None, 403, False), (None, 404, False), (None, "json", False)])
+@pytest.mark.parametrize("suite", [False, True])
+def test_upload_after_server_error(ops, tmp_path, suite, submit, poll, deleted):
+    """Only a refused submission proves that no job reads the upload. A refused status check does not."""
+    site = SlowSite(RUNNING)
+    denied = {"error": {"code": 403}}
+    posted = []
+
+    def opener(req, timeout):
+        url = req.full_url
+        posted.append(url)
+        if url.endswith("/uploads/upload"):
+            return io.BytesIO(json.dumps({"item": {"itemID": "upload"}}).encode())
+        if url.endswith("/submitJob"):
+            if submit == "redirect":
+                raise http_error(url, 403, Redirected.url)
+            if submit == "json redirect":
+                return Redirected(json.dumps(denied).encode())
+            if submit:
+                raise http_error(url, submit)
+            return io.BytesIO(json.dumps({"jobId": "j01"}).encode())
+        if url.endswith("/jobs/j01"):
+            if poll != "json":
+                raise http_error(url, poll)
+            return io.BytesIO(json.dumps(denied).encode())
+        return io.BytesIO(json.dumps(site._post(url, {})).encode())
+
+    client = Client(PORTAL, SERVER, opener)
+    client.token = "T"
+    package = tmp_path / ("suite.json" if suite else "test.sd")
+    package.write_text("{}")
+    logged = []
+    with pytest.raises(R.RestError) as caught:
+        if suite:
+            ops._publish_suite(client, {}, str(package), logged.append)
+        else:
+            P.publish_map(client, str(package), "demo", NAME, True, log=logged.append)
+    assert site.deleted is deleted
+    assert any("may still be running" in line for line in logged) is not deleted
+    assert sum(url.endswith("/submitJob") for url in posted) == 1
+    assert sum(url.endswith("/jobs/j01") for url in posted) == (12 if poll else 0)
+    if deleted:
+        assert caught.type is R.RequestRejected and "HTTP %s" % submit in str(caught.value)
+
+
+def test_refused_status_check_never_releases_upload():
+    """The guarantee holds even if a wait function lets a client error through."""
+    upload = P.Upload("upload")
+    with pytest.raises(R.RequestRejected):
+        P.run_job(upload, lambda: "j01", lambda job: "/jobs/" + job, Mock(side_effect=R.RequestRejected("403")), Mock())
+    assert upload.job == "/jobs/j01"
+
+
 def entry(name="city.owner.OSM_ND", server="DATABASE=city", publisher="DATABASE=city", reference=True):
     return {"databases": [{"byReference": reference, "onServerConnectionString": server,
                            "onPremiseConnectionString": publisher, "datasets": [{"onServerName": name}]}]}

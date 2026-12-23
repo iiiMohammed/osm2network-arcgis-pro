@@ -125,11 +125,21 @@ class RestError(Exception):
 
 
 class RequestRejected(RestError):
-    """ArcGIS answered with a client error, so it did not act on the request."""
+    """The server refused the request, so it did not act on it."""
 
 
 class JobEnded(RestError):
     """The server reported that a job ended without success."""
+
+
+# HTTP or ArcGIS error codes that prove refusal. Others, such as 408, 409, 429 and every 5xx, can
+# also come from a gateway or a retry after the server accepted the request.
+_REFUSED = {"400", "401", "403", "404", "405", "413", "498", "499"}
+
+
+def _error_kind(code, asked, answered):
+    """After a redirect the first request may have been accepted, so an error proves nothing about it."""
+    return RequestRejected if str(code) in _REFUSED and asked == answered else RestError
 
 
 MAX_FAILED_POLLS = 12  # consecutive
@@ -212,8 +222,9 @@ class Client:
         try:
             with self._open(req, timeout=timeout) as resp:
                 out = json.load(resp)
+                answered = getattr(resp, "url", req.full_url)
         except urllib.error.HTTPError as e:
-            raise RestError("HTTP %s from %s" % (e.code, req.full_url)) from None
+            raise _error_kind(e.code, req.full_url, e.filename)("HTTP %s from %s" % (e.code, req.full_url)) from None
         except (OSError, ValueError, http.client.HTTPException):
             raise RestError("No valid JSON response from " + req.full_url) from None
         if not isinstance(out, dict):
@@ -222,7 +233,7 @@ class Client:
             err = out.get("error") or out
             code = str(err.get("code", ""))
             message = "Invalid token" if code == "498" else "Check permissions and server logs."
-            kind = RequestRejected if len(code) == 3 and code.startswith("4") else RestError
+            kind = _error_kind(code, req.full_url, answered)
             raise kind("ArcGIS error %s at %s. %s" % (code, req.full_url, message))
         return out
 

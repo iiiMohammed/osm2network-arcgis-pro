@@ -196,10 +196,14 @@ def run_job(upload, submit, job_url, wait, log):
     upload.job = "the server's publication jobs"  # A lost answer to submitJob can hide a running job.
     try:
         job = submit()
-        upload.job = job_url(job)
-        log("Publication job " + job)
+    except RequestRejected:
+        upload.job = None
+        raise
+    upload.job = job_url(job)
+    log("Publication job " + job)
+    try:
         wait(job)
-    except (RequestRejected, JobEnded):
+    except JobEnded:  # A refused status check says nothing about the job.
         upload.job = None
         raise
     upload.job = None
