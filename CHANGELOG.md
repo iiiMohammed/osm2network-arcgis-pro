@@ -23,6 +23,9 @@ All notable changes are listed here. The format follows
 - A `no_entry` relation with a missing approach, or a `no_exit` relation with a missing exit,
   keeps its other movements. Before, one road outside the extract or not routable dropped
   the whole relation. The report lists the missing movement.
+- Two mandatory turns at the two ends of one road segment both apply. Version 0.6.0 dropped the
+  second one, because ArcGIS cannot store U-turns at both ends of one edge. Now only that
+  U-turn is left out and reported.
 - A turn restriction stays in force for cars and bicycles when only the value for another
   vehicle type is unknown, such as `restriction:hgv=none`.
 - **Update OSM Network Dataset** refreshes networks made by version 0.1.x again. Before, it
