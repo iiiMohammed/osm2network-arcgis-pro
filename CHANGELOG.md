@@ -11,6 +11,9 @@ All notable changes are listed here. The format follows
   It deletes the uploaded service definition or suite configuration file only after the job
   is known to have ended. Otherwise it keeps the upload and reports the job ID, the job
   status URL and the upload ID.
+- When the server refuses a publication request, for example with HTTP 403, the uploaded file
+  is deleted and no longer reported as used by a job that may still be running. If the delete
+  fails, for example because the token expired, the message names the upload and its URL.
 - The report no longer calls the network source verified from its name and `byReference`
   alone. It shows the dataset and database location in the server manifest and warns when
   that location differs from the publisher's or cannot be compared. A different owner in

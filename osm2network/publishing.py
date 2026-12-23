@@ -186,8 +186,8 @@ def uploaded(client, path, log):
                 inventory = client._post(url, {})
                 if any(i.get("itemID") == item for i in inventory["items"]):
                     client._post(url + "/" + item + "/delete", {})
-            except (RestError, KeyError, TypeError, OSError):
-                log("Could not confirm temporary upload cleanup. Check the server upload inventory.")
+            except (RestError, KeyError, TypeError, AttributeError, OSError):
+                log("Could not confirm that upload %s was deleted. Check %s and delete it if it is still there." % (item, url))
 
 
 def run_job(upload, submit, job_url, wait, log):
@@ -196,10 +196,14 @@ def run_job(upload, submit, job_url, wait, log):
     upload.job = "the server's publication jobs"  # A lost answer to submitJob can hide a running job.
     try:
         job = submit()
-        upload.job = job_url(job)
-        log("Publication job " + job)
+    except RequestRejected:
+        upload.job = None
+        raise
+    upload.job = job_url(job)
+    log("Publication job " + job)
+    try:
         wait(job)
-    except (RequestRejected, JobEnded):
+    except JobEnded:  # A refused status check says nothing about the job.
         upload.job = None
         raise
     upload.job = None

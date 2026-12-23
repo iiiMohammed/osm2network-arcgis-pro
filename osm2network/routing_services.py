@@ -125,11 +125,25 @@ class RestError(Exception):
 
 
 class RequestRejected(RestError):
-    """ArcGIS answered with a client error, so it did not act on the request."""
+    """The server refused the request, so it did not act on it."""
 
 
 class JobEnded(RestError):
     """The server reported that a job ended without success."""
+
+
+# HTTP or ArcGIS error codes that prove refusal. Others can also come from a gateway after the server
+# accepted the request: 408, 409, 429, every 5xx, and 404 from a site machine that is still starting.
+_REFUSED = {"400", "401", "403", "405", "413", "498", "499"}
+
+
+def _error_kind(code, req, answered):
+    """After a redirect the first request may have been accepted, so an error proves nothing about it.
+
+    urllib sets redirect_dict on a redirected request. The URL alone misses a redirect to the same URL.
+    """
+    redirected = hasattr(req, "redirect_dict") or req.full_url != answered
+    return RequestRejected if str(code) in _REFUSED and not redirected else RestError
 
 
 MAX_FAILED_POLLS = 12  # consecutive
@@ -212,17 +226,18 @@ class Client:
         try:
             with self._open(req, timeout=timeout) as resp:
                 out = json.load(resp)
+                answered = getattr(resp, "url", req.full_url)
         except urllib.error.HTTPError as e:
-            raise RestError("HTTP %s from %s" % (e.code, req.full_url)) from None
+            raise _error_kind(e.code, req, e.filename)("HTTP %s from %s" % (e.code, req.full_url)) from None
         except (OSError, ValueError, http.client.HTTPException):
             raise RestError("No valid JSON response from " + req.full_url) from None
         if not isinstance(out, dict):
             raise RestError("Unexpected answer from " + req.full_url)
         if "error" in out or out.get("status") in ("failed", "failure", "error"):
-            err = out.get("error") or out
+            err = out["error"] if isinstance(out.get("error"), dict) else out
             code = str(err.get("code", ""))
             message = "Invalid token" if code == "498" else "Check permissions and server logs."
-            kind = RequestRejected if len(code) == 3 and code.startswith("4") else RestError
+            kind = _error_kind(code, req, answered)
             raise kind("ArcGIS error %s at %s. %s" % (code, req.full_url, message))
         return out
 
