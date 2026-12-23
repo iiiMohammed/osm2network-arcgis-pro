@@ -115,6 +115,7 @@ def test_fastest_uses_the_timetable_and_never_beats_it(tmp_path):
     path = feed(tmp_path)
     rides = gtfs.direct_rides(path, MONDAY, 10)
     got = gtfs.fastest(path, MONDAY, rides)
+    assert all(type(m) is float for m in got)   # numpy numbers do not go into a JSON report
     for ride, minutes in zip(rides, got):
         assert 0 < minutes <= (ride[3] - ride[2]) / 60.0
     assert any(m == (r[3] - r[2]) / 60.0 for r, m in zip(rides, got))

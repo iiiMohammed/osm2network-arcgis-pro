@@ -292,7 +292,7 @@ def fastest(source, day, rides, walk_kmh=5.0):
                 aboard.add(trip)
                 if arrive < best[b]:
                     best = np.minimum(best, arrive + walk(b))
-        result.append((best[goal] - leave) / 60.0)
+        result.append(float(best[goal] - leave) / 60.0)
     return result
 
 
