@@ -68,11 +68,31 @@ def test_tracks_other_types_and_empty_relations_are_left_out(tmp_path):
 
 def test_parts_outside_the_file_are_counted(tmp_path):
     path = write(tmp_path, [(1, 0, {}), (2, 500, {})], [(10, [1, 2], TRACK)], [
-        (20, [member("node", 1, "stop"), member("node", 99, "stop"), member("way", 10), member("way", 98)], ROUTE)])
+        (20, [member("node", 1, "stop"), member("node", 99, "stop"), member("way", 10), member("way", 98)],
+         dict(ROUTE, **{"from": "Start"}))])
     line = read(path)[20]
     assert (len(line.stops), line.stops_missing, line.ways_missing) == (1, 1, 1)
+    values = dict(zip([f[0] for f in L.LINE_FIELDS], line.values))
+    assert (values["from_stop"], values["to_stop"]) == ("Start", None)
 
 
 def test_ways_with_a_gap_stay_apart():
     assert L._join([[1, 2], [3, 2], [5, 6]]) == [[1, 2, 3], [5, 6]]
     assert L._join([[2, 1], [2, 3]]) == [[1, 2, 3]]
+
+
+def _at(east, north):
+    return 46.7 + east / 101150.0, 24.7 + north / 111195.0
+
+
+def test_stops_are_ordered_along_the_line_and_shared_by_direction():
+    lines = {"1a": [_at(0, 0), _at(1000, 0), _at(1000, 1000)], "1b": [_at(1000, 1010), _at(990, 10), _at(0, 10)],
+             "2a": [_at(-500, 5), _at(1500, 5)]}
+    stops = {"end": _at(1010, 900) + ("1a",), "start": _at(50, -8) + ("1a",), "mid": _at(600, -8) + ("1a",),
+             "back": _at(600, 18) + ("1b",), "far": _at(500, 200) + ("1a",), "unknown": _at(0, 0) + ("9",)}
+    order, lost = L.order_stops(lines, stops)
+    assert [r[0] for r in order["1a"]] == ["start", "mid", "end"]
+    assert [r[0] for r in order["1b"]] == ["back"]
+    assert [r[0] for r in order["2a"]] == ["start", "mid"]  # the same direction only
+    assert abs(order["1a"][2][1] - 1900) < 3 and abs(order["1a"][2][2] - 10) < 1
+    assert lost == ["far", "unknown"]
