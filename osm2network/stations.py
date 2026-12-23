@@ -29,6 +29,10 @@ _ENTRANCE = {"subway_entrance": (METRO, LIGHT), "train_station_entrance": (TRAIN
 # distance, as in the metro validator that the OSM wiki links to (MAX_DISTANCE_TO_ENTRANCES,
 # https://github.com/mapsme/subways/blob/master/subway_structure.py).
 MAX_ENTRANCE_M = 300.0
+# A metro station outside every stop_area relation is a part of a station that has one within this
+# distance. In Riyadh (OSM of 2026-12-20) many entrance buildings are tagged railway=station:
+# all lie within 200 m of the real station, and two real stations are at least 450 m apart.
+MAX_PART_M = 200.0
 _CLOSED = ("disused", "abandoned")
 
 # (name, arcpy field type, length, alias)
@@ -162,6 +166,21 @@ def _drop_repeated(nodes, areas):
     return kept
 
 
+def _drop_parts(stations, relations):
+    """Leave out metro stations that are only a part, such as an entrance building, of another one.
+
+    A metro station's stop_area relation has "one and only one" station object
+    (https://wiki.openstreetmap.org/wiki/Metro_Mapping), and entrances are mapped apart from it. So
+    another metro station object right beside it, outside every relation, is taken as a part of it.
+    """
+    members = {m[:2] for _, _, found in relations for m in found}
+    metro = [s for s in stations if METRO in s.types]
+    whole = [s for s in metro if (s.osm_type, s.osm_id) in members]
+    parts = {s.key for s in metro if (s.osm_type, s.osm_id) not in members and any(
+        abs(w.lat - s.lat) < 0.01 and haversine(s.lon, s.lat, w.lon, w.lat) <= MAX_PART_M for w in whole)}
+    return [s for s in stations if s.key not in parts]
+
+
 def _link_entrances(entrances, stations, relations):
     """Give each entrance its station: from a stop_area relation, or else the nearest one.
 
@@ -204,10 +223,17 @@ def read_stations(path, types=TYPES, log=print):
     nodes, areas = _read_places(path, rd)
     areas = _drop_repeated(nodes, areas)
     places = nodes + areas
+    relations = ()
+    if any(p.kind == "entrance" or METRO in p.types for p in places):
+        relations = list(rd.read_relations(path, lambda t: t.get("public_transport") == "stop_area"))
+    whole = _drop_parts([p for p in places if p.kind == "station"], relations)
+    parts = sum(p.kind == "station" for p in places) - len(whole)
+    if parts:
+        log("%d metro stations outside every stop_area relation are parts of a station within %d m and are "
+            "left out" % (parts, MAX_PART_M))
     entrances = [p for p in places if p.kind == "entrance"]
-    others = [p for p in places if p.kind != "entrance"]
-    relations = rd.read_relations(path, lambda t: t.get("public_transport") == "stop_area") if entrances else ()
-    entrances = _link_entrances(entrances, [p for p in others if p.kind == "station"], relations)
+    others = whole + [p for p in places if p.kind == "stop"]
+    entrances = _link_entrances(entrances, whole, relations)
     found = [p for p in others + entrances if set(p.types) & set(types)]
     for t in types:
         mine = [p for p in found if t in p.types]

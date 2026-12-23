@@ -127,3 +127,23 @@ def test_type_filter_keeps_the_links(tmp_path):
     ("aaabbc", 1, 1), ("aaabbc", 2, 4), ("aaabbc", 3, 6), ("aaabbc", 9, 6), ("", 1, 0), ("abc", 2, 2)])
 def test_facilities_needed(keys, count, expected):
     assert S.facilities_needed(list(keys), count) == expected
+
+
+def test_entrance_building_tagged_as_station_is_a_part_of_the_station(tmp_path):
+    path = write(tmp_path, [(1, 0, METRO), (2, 60, dict(METRO, name="A north")), (3, 65, ENTRANCE),
+                            (4, 260, dict(METRO, name="B"))],
+                 relations=[(9, [("node", 1, "")], AREA)])
+    got = read(path)
+    assert set(got) == {("node", 1), ("node", 3), ("node", 4)}
+    assert got["node", 3].key == "node/1"
+
+
+def test_near_metro_stations_are_kept_without_a_stop_area(tmp_path):
+    path = write(tmp_path, [(1, 0, METRO), (2, 60, dict(METRO, name="B"))])
+    assert len(read(path)) == 2
+
+
+def test_two_stations_with_a_stop_area_each_are_kept(tmp_path):
+    path = write(tmp_path, [(1, 0, METRO), (2, 60, dict(METRO, name="B"))],
+                 relations=[(8, [("node", 1, "")], AREA), (9, [("node", 2, "")], AREA)])
+    assert len(read(path)) == 2

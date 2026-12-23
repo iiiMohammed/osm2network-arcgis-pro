@@ -421,6 +421,11 @@ missing and widens the turn source as needed without reducing its existing capac
   Without a relation, the nearest station of a fitting type within 300 m, the distance used by the
   [metro validator](https://github.com/mapsme/subways) that the wiki links to. `link` shows the
   rule and `station_m` the distance.
+- **One station, many objects.** In some cities each entrance building is also tagged as a metro
+  station. A metro station outside every `stop_area` relation is left out when a metro station that
+  has one lies within 200 m: such a relation has
+  [one station object only](https://wiki.openstreetmap.org/wiki/Metro_Mapping). The distance was measured in Riyadh, where all such parts are within
+  200 m and real stations at least 450 m apart. The tool reports how many it leaves out.
 - **Left out.** Entrances for leaving only (`entrance=exit` or the role `exit_only`), stations with
   `disused=yes` or `abandoned=yes`, and station areas that hold a node of the same station.
   Stations mapped as multipolygon relations, and platforms without a `highway=bus_stop` or
