@@ -40,6 +40,7 @@ AREA = {"type": "public_transport", "public_transport": "stop_area"}
     ({"railway": "station", "station": "subway"}, "station", ("Metro",)),
     ({"railway": "station", "subway": "yes", "train": "yes"}, "station", ("Metro", "Train")),
     ({"railway": "station", "station": "subway;light_rail"}, "station", ("Metro", "Light rail and tram")),
+    ({"railway": "station", "station": "subway", "subway": "yes", "train": "yes"}, "station", ("Metro",)),
     ({"railway": "station", "station": "monorail"}, "station", ("Light rail and tram",)),
     ({"railway": "station", "bus": "yes"}, "station", ("Train", "Bus")),
     ({"railway": "tram_stop"}, "stop", ("Light rail and tram",)),

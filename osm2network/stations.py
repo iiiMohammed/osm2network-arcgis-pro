@@ -90,7 +90,8 @@ def _classify(tags):
     railway = tags.get("railway")
     if railway in ("station", "halt"):
         found = {_STATION.get(v.strip()) for v in tags.get("station", "").split(";")}
-        found |= {t for k, t in _STATION.items() if tags.get(k) == "yes"}
+        if not found - {None}:  # Riyadh has metro stations with station=subway and train=yes
+            found |= {t for k, t in _STATION.items() if tags.get(k) == "yes"}
         if tags.get("bus") == "yes" or tags.get("amenity") == "bus_station":
             found.add(BUS)
         if not found - {None, BUS}:

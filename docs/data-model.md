@@ -412,8 +412,8 @@ missing and widens the turn source as needed without reducing its existing capac
 | `entrance` | [`railway=subway_entrance`](https://wiki.openstreetmap.org/wiki/Tag:railway%3Dsubway_entrance) and [`railway=train_station_entrance`](https://wiki.openstreetmap.org/wiki/Tag:railway%3Dtrain_station_entrance) |
 | `stop` | `railway=tram_stop` and [`highway=bus_stop`](https://wiki.openstreetmap.org/wiki/Tag:highway%3Dbus_stop) |
 
-- **Types.** [`station=*`](https://wiki.openstreetmap.org/wiki/Key:station) or tags such as
-  `subway=yes` give the type. A railway station without them is a train station, as the wiki says.
+- **Types.** [`station=*`](https://wiki.openstreetmap.org/wiki/Key:station) gives the type;
+  without it, tags such as `subway=yes` do. A railway station without them is a train station, as the wiki says.
 - **Where routes end.** `access_pt` is 1 for the points a route can end at. A station with
   entrances is reached only at them, because its node may lie on an underground platform
   ([Metro Mapping](https://wiki.openstreetmap.org/wiki/Metro_Mapping)).

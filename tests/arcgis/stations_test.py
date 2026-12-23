@@ -147,37 +147,47 @@ def against_matrix(work, osm, count=3):
     out = [{"case": "import", "pass": True, "create_s": round(create_s, 1), "import_s": round(time.time() - t, 1),
             "messages": arcpy.GetMessages().splitlines()}]
     print("\n".join(out[0]["messages"]))
-    with arcpy.da.SearchCursor(stations, ["OID@", "SHAPE@", "station"], "access_pt = 1") as cur:
-        points = {}
-        for oid, shape, key in cur:
+    with arcpy.da.SearchCursor(stations, ["OID@", "SHAPE@", "station", "types"], "access_pt = 1") as cur:
+        points, metro = {}, {}
+        for oid, shape, key, types in cur:
             points[oid], STATION[oid] = shape, key
+            if "Metro" in types:
+                metro[oid] = shape
     roads = os.path.join(gdb, "OSM", "Roads")
     for mode, field in (("Walking", "foot_ok"), ("Driving", "car_ok"), ("Cycling", "bike_ok")):
         with arcpy.da.SearchCursor(roads, ["SHAPE@"], field + " = 1") as cur:
             middles = [s.positionAlongLine(0.5, True).firstPoint for (s,) in cur]
         picked = random.Random(42).sample(middles, min(100, len(middles)))
         origins = make_points(gdb, "O_" + mode, [(p.X, p.Y) for p in picked], arcpy.Describe(roads).spatialReference)
-        routes = os.path.join(gdb, "N_" + mode)
-        t = time.time()
-        tb.FindNearestStations(nd, origins, stations, routes, mode, count)
-        secs = time.time() - t
         with arcpy.da.SearchCursor(origins, ["OID@", "SHAPE@"]) as cur:
-            expected = smallest_times(nd, mode, dict(cur), points, count)
-        got = {}
-        rows = read_routes(routes)
-        for r in rows:
-            got.setdefault(r["origin_id"], []).append((r["minutes"], r["station"]))
-        bad = [o for o in set(expected) | set(got)
-               if len(got.get(o, ())) != len(expected.get(o, ()))
-               or len({k for _, k in got.get(o, ())}) != len(got.get(o, ()))
-               or any(abs(a[0] - b[0]) > 0.02 for a, b in zip(got.get(o, ()), expected.get(o, ())))]
-        gaps = sorted(r["end_gap"] for r in rows)
-        out.append({"case": mode, "pass": not bad and bool(expected), "origins": len(picked), "reached": len(got),
-                    "differ": len(bad), "examples": [(o, got.get(o), expected.get(o)) for o in bad[:3]],
-                    "tool_s": round(secs, 1), "access_points": len(points), "stations": len(set(STATION.values())),
-                    "end_gap_median_m": gaps[len(gaps) // 2] if gaps else None,
-                    "end_gap_over_100_m": sum(g > 100 for g in gaps), "routes": len(gaps)})
+            shapes = dict(cur)
+        for label, types, wanted in ((mode, None, points), (mode + " Metro", ["Metro"], metro)):
+            if not wanted:
+                continue
+            routes = os.path.join(gdb, "N_" + label.replace(" ", "_"))
+            t = time.time()
+            tb.FindNearestStations(nd, origins, stations, routes, mode, count, None, types)
+            secs = time.time() - t
+            expected = smallest_times(nd, mode, shapes, wanted, count)
+            out.append(compare(label, read_routes(routes), expected, len(picked), secs, wanted))
     return out
+
+
+def compare(label, rows, expected, origins, secs, points):
+    """One result: the tool's routes against the smallest times of the matrix."""
+    got = {}
+    for r in rows:
+        got.setdefault(r["origin_id"], []).append((r["minutes"], r["station"]))
+    bad = [o for o in set(expected) | set(got)
+           if len(got.get(o, ())) != len(expected.get(o, ()))
+           or len({k for _, k in got.get(o, ())}) != len(got.get(o, ()))
+           or any(abs(a[0] - b[0]) > 0.02 for a, b in zip(got.get(o, ()), expected.get(o, ())))]
+    gaps = sorted(r["end_gap"] for r in rows)
+    return {"case": label, "pass": not bad and bool(expected), "origins": origins, "reached": len(got),
+            "differ": len(bad), "examples": [(o, got.get(o), expected.get(o)) for o in bad[:3]],
+            "tool_s": round(secs, 1), "access_points": len(points), "stations": len({STATION[o] for o in points}),
+            "end_gap_median_m": gaps[len(gaps) // 2] if gaps else None,
+            "end_gap_over_100_m": sum(g > 100 for g in gaps), "routes": len(gaps)}
 
 
 def main(work, osm=None):
