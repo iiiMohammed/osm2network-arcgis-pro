@@ -42,3 +42,9 @@ def test_a_layer_without_a_class_field():
     m = F.suggest(rows)
     assert F.check(rows, m)[0][0] == "highway"
     assert F.tags(rows[0], m, "residential") == {"name": "A", "highway": "residential"}
+
+
+def test_a_footbridge_class_is_a_bridge():
+    rows = [{"CLASS": "Footbridge"}, {"CLASS": "جسر مشاة"}]
+    m = F.suggest(rows)
+    assert [F.tags(r, m) for r in rows] == [{"highway": "footway", "bridge": "yes"}] * 2

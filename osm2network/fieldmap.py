@@ -29,15 +29,17 @@ KEYS = {
     "lanes": ("lanes", "lanecount", "numlanes", "عددالمسارات", "المسارات"),
     "access": ("access", "restriction"),
 }
-CLASSES = sorted(rules.OSRM_SPEEDS) + ["footway", "pedestrian", "path", "steps", "cycleway", "track", "crossing"]
+CLASSES = sorted(rules.OSRM_SPEEDS) + ["footway", "pedestrian", "path", "steps", "cycleway", "track", "crossing",
+                                          "footbridge"]
 # common words -> highway value; a suggestion for the user to confirm, not a rule
 CLASS_WORDS = {
     "freeway": "motorway", "expressway": "motorway", "highway": "trunk", "arterial": "primary",
     "majorarterial": "primary", "minorarterial": "secondary", "main": "primary", "collector": "tertiary",
-    "local": "residential", "alley": "service", "ramp": "motorway_link", "footbridge": "footway",
+    "local": "residential", "alley": "service", "ramp": "motorway_link",
+    "footbridge": "footbridge", "pedestrianbridge": "footbridge",
     "sidewalk": "footway", "stairs": "steps", "سريع": "motorway", "شرياني": "primary", "رئيسي": "primary",
     "فرعي": "tertiary", "تجميعي": "tertiary", "محلي": "residential", "سكني": "residential", "خدمه": "service",
-    "جسرمشاه": "footway", "ممرمشاه": "footway", "خطمشاه": "crossing",
+    "جسرمشاه": "footbridge", "ممرمشاه": "footway", "خطمشاه": "crossing",
 }
 # FT, TF, N and B follow the Oneway convention of Esri street data (N: closed both ways)
 ONEWAY = {"ft": "yes", "f": "yes", "yes": "yes", "y": "yes", "1": "yes", "true": "yes", "oneway": "yes", "نعم": "yes",
@@ -103,6 +105,8 @@ def tags(row, mapping, default_class=None):
             out[key] = v
     if out.get("highway") == "crossing":
         out.update(highway="footway", footway="crossing")
+    if out.get("highway") == "footbridge":
+        out.update(highway="footway", bridge="yes")
     if "highway" not in out and default_class:
         out["highway"] = default_class
     if "name" not in out:
