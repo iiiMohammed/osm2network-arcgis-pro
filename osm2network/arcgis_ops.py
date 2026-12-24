@@ -16,6 +16,7 @@ import arcpy
 import numpy as np
 
 from . import edges as E
+from . import od_matrix
 from . import publishing as P
 from . import service_checks
 from . import routing_services as R
@@ -1626,3 +1627,56 @@ def _fill_traffic_join(nd, roads):
         raise
     _msg("Traffic: %d edge directions use the daily profiles (EdgeFCID %d)" % (n, fcid))
     return n
+
+
+def _points(layer, label):
+    """([(OID, x, y), ...], WKT of the coordinate system) of a point layer, honouring its selection."""
+    sr = arcpy.Describe(layer).spatialReference
+    if not sr or sr.name == "Unknown":
+        raise arcpy.ExecuteError("%s have no coordinate system." % label)
+    with arcpy.da.SearchCursor(layer, ["OID@", "SHAPE@XY"]) as cur:
+        rows = [(oid, xy) for oid, xy in cur]
+    points = [(oid, xy[0], xy[1]) for oid, xy in rows if xy and None not in xy]
+    if len(points) < len(rows):
+        arcpy.AddWarning("%s: %d without a location left out." % (label, len(rows) - len(points)))
+    if not points:
+        raise arcpy.ExecuteError("%s have no points." % label)
+    return points, sr.exportToString()
+
+
+def solve_od_matrix(nd, origins, destinations, out_table, mode=od_matrix.DEFAULT_MODE,
+                    workers=od_matrix.DEFAULT_WORKERS, cutoff=None, destination_count=None):
+    """Write the exact cost of every origin-destination pair to a table. Returns the number of pairs."""
+    _check_na()
+    try:
+        network = arcpy.Describe(nd).catalogPath
+        if mode not in arcpy.nax.GetTravelModes(network):
+            raise arcpy.ExecuteError("The network has no travel mode named %s." % mode)
+        if arcpy.Exists(out_table) and not arcpy.env.overwriteOutput:
+            raise arcpy.ExecuteError("The output table already exists: " + out_table)
+        start, start_sr = _points(origins, "Origins")
+        end, end_sr = _points(destinations, "Destinations")
+        count = od_matrix.worker_count(workers, len(start))
+        job = {"network": network, "mode": mode, "origins": start, "origins_sr": start_sr, "destinations": end,
+               "destinations_sr": end_sr, "cutoff": cutoff, "destination_count": destination_count}
+        _progress("Solving %d x %d pairs in %d processes" % (len(start), len(end), count))
+        t = time.time()
+        try:
+            parts, notes = od_matrix.run_parts(job, count, lambda: bool(getattr(arcpy.env, "isCancelled", False)))
+        except RuntimeError as ex:
+            raise arcpy.ExecuteError(str(ex)) from ex
+        for note in notes[:20]:
+            arcpy.AddWarning(note)
+        if len(notes) > 20:
+            arcpy.AddWarning("%d more solver messages." % (len(notes) - 20))
+        table = od_matrix.merge(parts, start)
+        if not len(table):
+            raise arcpy.ExecuteError("No origin reaches a destination.")
+        _msg("%d of %d pairs solved (%.1f s)" % (len(table), len(start) * len(end), time.time() - t))
+        if arcpy.Exists(out_table):
+            arcpy.management.Delete(out_table)
+        arcpy.da.NumPyArrayToTable(table, out_table)
+        _msg("Table written to " + out_table)
+        return len(table)
+    finally:
+        arcpy.CheckInExtension("Network")

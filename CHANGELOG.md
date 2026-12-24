@@ -14,6 +14,8 @@ All notable changes are listed here. The format follows
   speeds in an existing network. **Generic** is unchanged.
 
 ### Added
+- **Solve OD Cost Matrix in Parallel** finds the exact time and distance between all origins and
+  destinations. It shares the origins between processes and gives the results of one solve.
 - `tools/gps_check.py` compares the travel times of both speed profiles with your own GPX tracks.
 
 ### Fixed
