@@ -1,0 +1,150 @@
+"""Merge Streets With OSM without ArcGIS Pro: the dialog, the tables and the written file."""
+import importlib
+import os
+from pathlib import Path
+import runpy
+import sys
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
+
+import pytest
+
+import osm2network
+from osm2network import edges as E, fieldmap as F
+
+ROOT = Path(__file__).resolve().parents[1]
+AMS = str(ROOT / "tests" / "data" / "amsterdam-centre-roads.osm.pbf")
+DOMAIN = {1: "Local street", 2: "Main road", 3: "Unknown"}
+
+
+class Parameter(SimpleNamespace):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs, value=None, values=None, altered=False, hasBeenValidated=False, error=None,
+                         filter=SimpleNamespace(), filters=[SimpleNamespace() for _ in range(3)])
+
+    @property
+    def valueAsText(self):
+        return None if self.value is None else str(self.value)
+
+    def setErrorMessage(self, message):
+        self.error = message
+
+
+@pytest.fixture
+def dialog(monkeypatch):
+    ops = SimpleNamespace(suggest_streets=Mock(return_value=([["highway", "CLASS"]], [["highway", "A", "primary"]])),
+                          has_fields=lambda layer, fields: "GONE" not in fields, merge_streets=Mock())
+    with monkeypatch.context() as patch:
+        patch.setitem(sys.modules, "arcpy", SimpleNamespace(Parameter=Parameter))
+        patch.setattr(osm2network, "arcgis_ops", ops, raising=False)
+        patch.setattr(importlib, "reload", lambda module: module)
+        tool = runpy.run_path(str(ROOT / "OSM2Network.pyt"))["MergeStreetsWithOSM"]()
+    return tool, tool.getParameterInfo(), ops
+
+
+def test_dialog_proposes_the_mapping_and_keeps_the_choices_of_the_user(dialog):
+    tool, p, ops = dialog
+    tool.updateParameters(p)
+    ops.suggest_streets.assert_not_called()
+    p[1].value, p[1].altered = "layer", True
+    tool.updateParameters(p)
+    assert p[3].values == [["highway", "CLASS"]] and p[4].values == [["highway", "A", "primary"]]
+    # the user changes a value, then takes another field
+    p[1].hasBeenValidated, p[3].altered = True, True
+    p[4].values = [["highway", "A", "trunk"]]
+    ops.suggest_streets.return_value = ([], [["highway", "A", "primary"], ["highway", "B", "tertiary"]])
+    tool.updateParameters(p)
+    assert ops.suggest_streets.call_args.args == ("layer", {"highway": "CLASS"})
+    assert p[4].values == [["highway", "A", "trunk"], ["highway", "B", "tertiary"]]
+    # another layer without the mapped fields starts again
+    p[1].hasBeenValidated, p[3].values = False, [["highway", "GONE"]]
+    ops.suggest_streets.return_value = ([["name", "N"]], [])
+    tool.updateParameters(p)
+    assert p[3].values == [["name", "N"]]
+
+
+def test_dialog_never_writes_over_the_input(dialog):
+    tool, p, ops = dialog
+    for out, wrong in (("a.osm.pbf", True), ("b.osm", True), ("b.osm.pbf", False)):
+        p[0].value, p[2].value, p[2].error = "a.osm.pbf", out, None
+        tool.updateMessages(p)
+        assert bool(p[2].error) is wrong
+    p[1].value, p[3].values = "layer", [["name", SimpleNamespace(value="N")], [None, None]]
+    tool.execute(p, None)
+    ops.merge_streets.assert_called_once_with("a.osm.pbf", "layer", "b.osm.pbf", [["name", "N"]], None, "residential",
+                                              "user", None, None)
+
+
+@pytest.fixture
+def ops(monkeypatch):
+    api = MagicMock()
+    api.ExecuteError = type("ExecuteError", (Exception,), {})
+    monkeypatch.setitem(sys.modules, "arcpy", api)
+    spec = importlib.util.find_spec("osm2network.arcgis_ops")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Cursor(list):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+def test_streets_with_coded_values_reach_the_output_file(ops, tmp_path):
+    api = ops.arcpy
+    ways, ids, lons, lats = E.read_osm(AMS, log=lambda *_: None)
+    at = dict(zip(ids.tolist(), zip(lons, lats)))
+    x, y = at[next(w for w in ways if w[1].get("highway") == "residential")[2][0]]
+    point = lambda dx, dy: SimpleNamespace(X=x + dx, Y=y + dy)      # noqa: E731
+    rows = [{"ROADCLASS": 1, "STREETNAME": "New Street"}, {"ROADCLASS": 3, "STREETNAME": None},
+            {"ROADCLASS": 9, "STREETNAME": None}]
+    shapes = [[[point(0, 0), point(0.0004, 0.0011)]], None, [[point(5, 5), point(5.1, 5)]]]
+    fields = [SimpleNamespace(name="ROADCLASS", type="SmallInteger", domain="Kinds"),
+              SimpleNamespace(name="STREETNAME", type="String", domain="")]
+    api.ListFields.return_value = fields
+    api.da.ListSubtypes.return_value = {0: {"SubtypeField": "", "Name": "Streets"}}
+    api.da.ListDomains.return_value = [SimpleNamespace(name="Kinds", domainType="CodedValue", codedValues=DOMAIN)]
+    api.Describe.return_value.catalogPath = "x.gdb/Streets"
+
+    def search(_, names, **kwargs):
+        if "SHAPE@" in names:
+            return Cursor([(k, shape and Shape(shape)) + tuple(r[n] for n in names[2:])
+                           for k, (r, shape) in enumerate(zip(rows, shapes), 11)])
+        return Cursor([tuple(r[n] for n in names) for r in rows])
+
+    class Shape(list):
+        hasCurves = False
+
+    api.da.SearchCursor.side_effect = search
+    table, values = ops.suggest_streets("layer")
+    assert sorted(table) == [["highway", "ROADCLASS"], ["name", "STREETNAME"]]
+    assert ["highway", "Local street", "residential"] in values and ["highway", "Unknown", F.IGNORE] in values
+
+    out = str(tmp_path / "out.osm.pbf")
+    rep = ops.merge_streets(AMS, "layer", out, [["highway", "ROADCLASS"], ["name", "STREETNAME"]],
+                            [["highway", "Local street", "secondary"], ["highway", "Unknown", F.IGNORE]],
+                            out_streets="g.gdb/new", out_review="g.gdb/review")
+    assert os.path.exists(out) and rep["outside"] == 1
+    added = [w for w in E.read_osm(out, log=lambda *_: None)[0] if w[0] < 0]
+    assert added and all(w[1]["highway"] == "secondary" and w[1]["name"] == "New Street" for w in added)
+    warnings = " ".join(str(c.args[0]) for c in api.AddWarning.call_args_list)
+    assert "ROADCLASS = 9" in warnings and "ROADCLASS = 3" not in warnings
+
+
+def test_wrong_tables_are_refused():
+    for fields, values in (([["colour", "A"]], []), ([["name", "A"], ["name", "B"]], []),
+                           ([["oneway", "A"]], [["oneway", "x", "primary"]])):
+        with pytest.raises(ValueError):
+            F.from_tables(fields, values)
+
+
+def test_tables_give_the_mapping_back():
+    rows = [{"NAME": "a", "ONE_WAY": v} for v in ("FT", "TF", "?")]
+    mapping = F.suggest(rows)
+    back = F.from_tables(*F.to_tables(mapping))
+    assert [F.tags(r, back) for r in rows] == [F.tags(r, mapping) for r in rows]
+    assert F.check(rows, mapping) != F.check(rows, back)      # "?" is now ignored on purpose

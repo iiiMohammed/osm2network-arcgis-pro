@@ -7,6 +7,9 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Merge Streets With OSM** adds the streets of your own layer that OpenStreetMap does not have,
+  and your street names, to a copy of an OSM file. It proposes how your fields and values map to
+  OpenStreetMap, does not add streets twice, and writes the places to check as points.
 - **Import OSM Transit Lines** writes metro, train, tram and bus lines with their stops in
   travel order. There are no timetables in OSM, so lines have no times.
 - **Order Stops Along Lines** puts the stops of your own transit data in travel order, for data

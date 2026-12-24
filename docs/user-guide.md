@@ -49,6 +49,7 @@ separate workflows. See [Enterprise geodatabases](enterprise-geodatabases.md).
 | Tool | Network Analyst | ArcGIS Pro level, file geodatabase | ArcGIS Pro level, enterprise geodatabase |
 |---|---|---|---|
 | Check OSM Data Quality | no | Basic | Standard to save the problems in it |
+| Merge Streets With OSM | no | Basic | Standard to save the new streets and review points in it |
 | 1. Download OSM Extract | no | Basic | (writes a file) |
 | 2. Import OSM Roads | no | Basic | Standard |
 | 3. Add OSM Attribute Indexes | no | Basic | Basic |
@@ -298,6 +299,38 @@ field to see which lines serve a station. The lines have no times.
 If OpenStreetMap has no stops for your bus lines and you have the agency's lines and stops, run
 **Stations** > **Order Stops Along Lines** on them. Each direction must be one line, drawn in the
 direction of travel.
+
+### Add your own streets
+
+Does your city have newer streets, or better names, than OpenStreetMap? Merge them into the OSM
+file before you create or update the network.
+
+1. Run **Merge Streets With OSM**. Choose the OSM file, your street layer and a new output file.
+2. The tool fills in **Field Mapping** and **Value Mapping** with a proposal. For example it maps
+   your class field to `highway`, and your value `Arterial` to `primary`. Correct what is wrong and
+   choose `(ignore)` for values that say nothing.
+3. Give a feature class for **Output Review Points** and, if you like, **Output New Streets**, and
+   run the tool.
+4. Look at the review points with `priority` 1. The `advice` field says what to do. Fix your layer
+   and run the tool again until you are satisfied.
+5. Use the output file in **Create OSM Network Dataset** or **Update OSM Network Dataset**.
+
+How it decides:
+
+- A street in both sources keeps the OpenStreetMap line, class, direction and turn restrictions. It
+  takes your name and speed limit. The Saudi Arabia speed profile does not use speed limits.
+- A street only in your layer is added and joined to the streets it meets, but never to the middle
+  of a bridge, a tunnel, a motorway or a trunk road.
+- One line in the middle of a divided road stands for both sides. The U-turns of OpenStreetMap stay.
+- Without a direction field, a new street is open in both directions.
+
+The better your lines are drawn, the better the result. With lines within about 1 m of the true
+street, most routes match a complete network. Lines that are 3 m off, or that stop short of the
+junctions, leave more gaps to review.
+
+When you get newer OpenStreetMap data, run the tool again on the new file with the same layer. The
+merged file is derived from OpenStreetMap: if you publish it, the
+[ODbL](https://opendatacommons.org/licenses/odbl/) applies. Do not upload it to OpenStreetMap.
 
 ## Step 8. Update the network with newer data
 

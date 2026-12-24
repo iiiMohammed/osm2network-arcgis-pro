@@ -98,6 +98,7 @@ versioned after the first build; see [Enterprise geodatabases](docs/enterprise-g
 | Tool | Network Analyst | ArcGIS Pro level, file geodatabase | ArcGIS Pro level, enterprise geodatabase |
 |---|---|---|---|
 | Check OSM Data Quality | no | Basic | Standard to save the problems in it |
+| Merge Streets With OSM | no | Basic | Standard to save the new streets and review points in it |
 | 1. Download OSM Extract | no | Basic | (writes a file) |
 | 2. Import OSM Roads | no | Basic | Standard |
 | 3. Add OSM Attribute Indexes | no | Basic | Basic |
@@ -153,6 +154,7 @@ Esri licensing pages above and have not been run separately.
 | **Check OSM Network** | Solves random routes per travel mode and reports the success rate; can save the routes | yes |
 | **Publish OSM Routing Services** | Previews and publishes independent or Portal routing services, stages a .sd or validates an existing NAServer | yes |
 | **Check OSM Data Quality** | Reports name (Arabic and English), speed limit, lane and one-way coverage, islands, dead ends, near misses, crossings without a shared node, turn movements by mode, the effect of closed barriers and suspect one-way roads in an OSM file; can save the problems as points | no |
+| **Merge Streets With OSM** | Adds the streets of your own layer that OpenStreetMap does not have, and your street names, to a copy of an OSM file; writes the places to check as points | no |
 | **Stations** > **Import OSM Stations** | Writes metro, train, tram and bus stations, entrances and bus stops as points | no |
 | **Stations** > **Import OSM Transit Lines** | Writes metro, train, tram and bus lines with their stops in travel order (no times) | no |
 | **Stations** > **Order Stops Along Lines** | Puts the stops of your own transit data in travel order along its lines | no |

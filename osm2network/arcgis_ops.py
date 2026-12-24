@@ -16,6 +16,8 @@ import arcpy
 import numpy as np
 
 from . import edges as E
+from . import fieldmap as F
+from . import merge as M
 from . import publishing as P
 from . import service_checks
 from . import routing_services as R
@@ -1130,6 +1132,126 @@ def check_network(nd, pairs=50, seed=42, out_routes=None, modes=TRAVEL_MODES):
 # ---------------------------------------------------------------------------
 # Access to stations
 # ---------------------------------------------------------------------------
+
+def _labels(layer, fields):
+    """{field: {code: description}} from the coded value domains and subtypes of a layer."""
+    info = arcpy.Describe(layer)
+    out = {}
+    try:
+        subtypes = arcpy.da.ListSubtypes(layer)
+    except (RuntimeError, OSError, ValueError):       # not a geodatabase
+        return out
+    name = next(iter(subtypes.values()))["SubtypeField"] if subtypes else ""
+    if name:
+        out[name] = {code: s["Name"] for code, s in subtypes.items()}
+    wanted = {f.name: f.domain for f in arcpy.ListFields(layer) if f.name in fields and getattr(f, "domain", None)}
+    folder = os.path.dirname(getattr(info, "catalogPath", "") or "")
+    if wanted and folder:
+        if arcpy.Describe(folder).dataType == "FeatureDataset":
+            folder = os.path.dirname(folder)
+        coded = {d.name: d.codedValues for d in arcpy.da.ListDomains(folder) if d.domainType == "CodedValue"}
+        out.update({f: coded[d] for f, d in wanted.items() if d in coded})
+    return out
+
+
+_ATTRIBUTES = ("String", "Integer", "SmallInteger", "Double", "Single", "BigInteger")
+
+
+def has_fields(layer, fields):
+    """Whether the layer has every one of the fields (names or Field objects) and at least one is given."""
+    names = {f.name for f in arcpy.ListFields(layer)}
+    return bool(fields) and all(str(getattr(f, "value", f)) in names for f in fields)
+
+
+def suggest_streets(streets, fields=None, limit=20000):
+    """Tables for the Merge Streets With OSM tool: field mapping and value mapping, from up to `limit` features.
+
+    fields: a field mapping chosen by the user; only the values are suggested then.
+    """
+    names = [f.name for f in arcpy.ListFields(streets) if f.type in _ATTRIBUTES]
+    labels, rows = _labels(streets, names), []
+    if not names:
+        return [], []
+    with arcpy.da.SearchCursor(streets, names) as cur:
+        for row in cur:
+            rows.append(dict(zip(names, row)))
+            if len(rows) >= limit:
+                break
+    return F.to_tables(F.suggest(rows, labels, fields), labels)
+
+
+def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None, default_class="residential",
+                  names="user", out_streets=None, out_review=None):
+    """Write a copy of an OSM file that also has the user's streets. Returns the merge report."""
+    if field_table is None:
+        field_table, value_table = suggest_streets(streets)
+    used = sorted({str(f) for _, f in field_table})
+    labels = _labels(streets, used)
+    try:
+        mapping = F.from_tables(field_table, value_table or [], labels)
+    except ValueError as e:
+        raise arcpy.ExecuteError(str(e)) from None
+    _progress("Reading your streets")
+    source, wgs84 = arcpy.Describe(streets).spatialReference, arcpy.SpatialReference(4326)
+    if source is None or source.name == "Unknown":
+        raise arcpy.ExecuteError("Your streets have no coordinate system. Run Define Projection first.")
+    change = arcpy.ListTransformations(source, wgs84)
+    user, oids, rows, empty = [], [], [], 0
+    with arcpy.da.SearchCursor(streets, ["OID@", "SHAPE@"] + used, spatial_reference=wgs84,
+                               datum_transformation=change[0] if change else None) as cur:
+        for row in cur:
+            if row[1] is None:
+                empty += 1
+                continue
+            values = dict(zip(used, row[2:]))
+            rows.append(values)
+            tags = F.tags(values, mapping, default_class)
+            shape = row[1].densify("ANGLE", 1.0, 0.1) if getattr(row[1], "hasCurves", False) else row[1]
+            for part in shape:
+                user.append(([(p.X, p.Y) for p in part if p], tags))
+                oids.append(row[0])
+    if not user:
+        raise arcpy.ExecuteError("Your layer has no streets.")
+    if empty:
+        _msg("%d features without a shape were left out" % empty)
+    for key, field, value, count in sorted(F.check(rows, mapping), key=lambda r: -r[3])[:20]:
+        if field is not None:
+            arcpy.AddWarning("%s = %s has no OSM value for %s (%d features)" % (field, value, key, count))
+    del rows
+    _progress("Comparing your streets with OpenStreetMap")
+    try:
+        rep, added, issues = M.merge_file(osm_file, out_osm, user, M.Options(names=names), log=_msg)
+    except ValueError as e:
+        raise arcpy.ExecuteError(str(e)) from None
+    if rep["outside"]:
+        _msg("%d lines lie outside the area of the OSM file and were left out" % rep["outside"])
+    if rep.get("direction_ignored"):
+        arcpy.AddWarning("The directions in your layer contradict OSM on more than one in five one-way "
+                         "streets and were not used.")
+    if rep["not_connected"]:
+        arcpy.AddWarning("%d new streets are not connected to the network. See the review points." % rep["not_connected"])
+    if out_streets:
+        _new_points_or_lines(out_streets, "POLYLINE", _STREET_FIELDS)
+        with arcpy.da.InsertCursor(out_streets, [f[0] for f in _STREET_FIELDS] + ["SHAPE@"]) as cur:
+            for n, tags, coords in added:
+                line = arcpy.Polyline(arcpy.Array([arcpy.Point(*c) for c in coords]), wgs84)
+                cur.insertRow((oids[n], tags.get("highway"), (tags.get("name") or "")[:255], tags.get("oneway"), line))
+    if out_review:
+        _new_points_or_lines(out_review, "POINT", _REVIEW_FIELDS)
+        with arcpy.da.InsertCursor(out_review, [f[0] for f in _REVIEW_FIELDS] + ["SHAPE@XY"]) as cur:
+            for kind, priority, n, detail, place in issues:
+                cur.insertRow((priority, kind, None if n is None else oids[n], None if detail is None else str(detail),
+                               M.ADVICE.get(kind), place))
+    _msg("Wrote %s. Use it as the OSM file of Create or Update OSM Network Dataset." % out_osm)
+    return rep
+
+
+_STREET_FIELDS = [("line_oid", "LONG", None, "Your line (object ID)"), ("highway", "TEXT", 30, "OSM class"),
+                  ("name", "TEXT", 255, "Name"), ("oneway", "TEXT", 10, "One-way")]
+_REVIEW_FIELDS = [("priority", "SHORT", None, "Priority (1 first)"), ("issue", "TEXT", 80, "Issue"),
+                  ("line_oid", "LONG", None, "Your line (object ID)"), ("detail", "TEXT", 50, "Meters or OSM way"),
+                  ("advice", "TEXT", 255, "What to do")]
+
 
 def import_stations(osm_file, out_stations, types=S.TYPES):
     """Write the stations, entrances and stops of an OSM file as WGS 84 points. Returns their number."""

@@ -10,7 +10,7 @@ from collections import Counter
 
 from . import rules
 
-__all__ = ["KEYS", "suggest", "check", "tags"]
+__all__ = ["KEYS", "VALUES_LIST", "IGNORE", "suggest", "check", "tags", "to_tables", "from_tables"]
 
 # OSM key -> words that name it in a field name, best first
 KEYS = {
@@ -43,6 +43,7 @@ CLASS_WORDS = {
     "شريانيه": "primary", "شريان": "primary", "ثانوي": "secondary", "ثانويه": "secondary", "فرعيه": "tertiary",
     "تجميعيه": "tertiary", "مجمع": "tertiary", "محليه": "residential", "داخلي": "residential", "سكنيه": "residential",
     "سريعه": "motorway", "زقاق": "service", "major": "primary", "minor": "tertiary", "distributor": "secondary",
+    "regional": "primary", "اقليمي": "primary",
     "جسرمشاه": "footbridge", "ممرمشاه": "footway", "خطمشاه": "crossing",
 }
 # FT, TF, N and B follow the Oneway convention of Esri street data (N: closed both ways)
@@ -129,11 +130,12 @@ def _by_words(field, values, label):
     return "lanes" if words & {"lanes", "lane", "مسارات"} else None
 
 
-def suggest(rows, labels=None):
+def suggest(rows, labels=None, chosen=None):
     """Proposed mapping {"fields": {osm key: field}, "values": {osm key: {value: osm value or None}}}.
 
     labels: {field: {code: description}} for fields that hold codes, such as a coded value domain. The
     description says what a code means; the mapping still goes by the code.
+    chosen: {osm key: field} from the user. Then only the values are proposed.
     """
     labels = {f: {_text(c): str(d) for c, d in v.items()} for f, v in (labels or {}).items()}
     rows = list(rows)
@@ -147,9 +149,11 @@ def suggest(rows, labels=None):
         v = filled[f]
         return bool(v) and not (key == "ref" and len(v) >= 100 and len(set(v)) > 0.9 * len(v))
 
+    if chosen is not None:
+        out, used = {k: f for k, f in chosen.items() if f in fields}, set(fields)
     for rank in range(max(map(len, KEYS.values()))):
         for key, words in KEYS.items():
-            if key in out or rank >= len(words):
+            if chosen is not None or key in out or rank >= len(words):
                 continue
             hit = next((f for f in fields if f not in used and plain[f] == words[rank] and usable(key, f)), None)
             if hit:
@@ -190,7 +194,10 @@ def tags(row, mapping, default_class=None):
 
 
 def check(rows, mapping):
-    """Problems to show before merging: [(osm key, field, value, number of features)]."""
+    """Problems to show before merging: [(osm key, field, value, number of features)].
+
+    A value the user chose to ignore (from_tables) is not a problem.
+    """
     out = Counter()
     for row in rows:
         for key, field in mapping["fields"].items():
@@ -201,7 +208,8 @@ def check(rows, mapping):
             if v is None:
                 continue
             if key in CODED:
-                bad = mapping["values"].get(key, {}).get(v) is None
+                bad = v not in mapping["values"].get(key, {}) if mapping.get("confirmed") else \
+                    mapping["values"].get(key, {}).get(v) is None
             else:
                 bad = key == "maxspeed" and rules.parse_maxspeed(v) in (None, 0)
             if bad:
@@ -209,3 +217,48 @@ def check(rows, mapping):
     if "highway" not in mapping["fields"]:
         out[("highway", None, "no field gives the street class")] += 1
     return [k + (n,) for k, n in out.items()]
+
+
+IGNORE = "(ignore)"
+VALUES_LIST = CLASSES + ["yes", "no", "-1", IGNORE]     # what the value table of the tool offers
+
+
+def to_tables(mapping, labels=None):
+    """A mapping as the two tables of the tool: [[osm key, field]] and [[osm key, your value, osm value]].
+
+    A code with a description is shown by its description. from_tables() reads the tables back.
+    """
+    labels = labels or {}
+    fields = [[k, f] for k, f in mapping["fields"].items()]
+    values = []
+    for key, got in mapping["values"].items():
+        names = {_text(c): str(d) for c, d in labels.get(mapping["fields"][key], {}).items()}
+        for v, osm in got.items():
+            row = [key, names.get(v, v), osm or IGNORE]
+            if row not in values:
+                values.append(row)
+    return fields, values
+
+
+def from_tables(fields, values, labels=None):
+    """The mapping behind the two tables of the tool."""
+    labels, out = labels or {}, {"fields": {}, "values": {}, "confirmed": True}
+    for key, field in fields:
+        if key not in KEYS:
+            raise ValueError("%s is not one of the OSM keys: %s" % (key, ", ".join(KEYS)))
+        if key in out["fields"]:
+            raise ValueError("%s is mapped to two fields" % key)
+        out["fields"][key] = str(field)
+    for key, value, osm in values:
+        if key not in out["fields"]:
+            continue
+        got = None if osm in (None, "", IGNORE) else str(osm)
+        allowed = CLASSES if key == "highway" else ("yes", "no", "-1") if key == "oneway" else ("yes", "no")
+        if got is not None and got not in allowed:
+            raise ValueError("%s cannot be %s. Use one of: %s" % (key, got, ", ".join(allowed)))
+        out["values"].setdefault(key, {})[_text(value)] = got
+    for key, got in out["values"].items():
+        for code, name in labels.get(out["fields"][key], {}).items():
+            if _text(code) not in got and _text(name) in got:
+                got[_text(code)] = got[_text(name)]
+    return out

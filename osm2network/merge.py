@@ -17,7 +17,7 @@ from collections import Counter, defaultdict
 
 import numpy as np
 
-from . import rules
+from . import edges as E, osmwrite, rules
 
 CAR = set(rules.OSRM_SPEEDS)
 MAJOR = {"motorway", "trunk", "primary"}
@@ -1005,7 +1005,9 @@ def _missing_links(ways, doubt, lines, user, ids, node_xy, new_nodes, weld_node,
             gs = set(corners.meets.get(corners.vid[n][k], {}).get(n, ()))
             got.append((gs, {int(r) for g in gs for r in ids[corners.sp[g]]}))
         (g1, r1), (g2, r2) = got
-        return bool(g1 & g2) or any(x != y and reach(x, y, limit) for x in r1 for y in r2)
+        far = {(k, r): float(np.hypot(*(at(r) - lines[n][k]))) for k, rs in ((i, r1), (j, r2)) for r in rs}
+        return bool(g1 & g2) or any(
+            x != y and reach(x, y, limit - far[i, x] - far[j, y]) for x in r1 for y in r2)
 
     # a detour this much longer than the user's line is still the same street, from the drawing error
     slack = 4 * max(corners.sigma, 1.0) if opt.links else 4 * opt.match_m
@@ -1509,3 +1511,66 @@ def _taken_over(tags, new, names, rep):
         out["maxspeed"] = new["maxspeed"]
         rep["speeds"] += 1
     return out if out != tags else tags
+
+
+# what each issue means and what to do about it, for the review points
+ADVICE = {
+    "new streets not connected": "No car can reach this group of new streets. Extend a line to the street it should join.",
+    "end not connected": "The street ends on a known street, but no place to join it was found. Check the junction.",
+    "near miss": "The new street ends close to an OSM street. Extend it if the two meet.",
+    "OSM street ends near your street": "Extend your street, or the OSM street, if the two meet.",
+    "joined in your data, not in OSM": "OSM has a gap where your street goes through. Check it, and fix OSM if you are right.",
+    "not joined across a one-way or divided OSM road": "Your street crosses a divided road. Is there an opening in the median?",
+    "joins two sides in OSM, not in your data": "OSM has a link between the two sides of the road that you do not have.",
+    "one-way in OSM, two-way in your data": "The direction of OSM was kept.",
+    "two-way in OSM, one-way in your data": "The direction of OSM was kept.",
+    "direction taken from the other side of the road": "Your line has no direction. It runs against the side OSM has.",
+    "far from the OSM street, taken as the same": "No other line of yours is closer to that OSM street. Is it another street?",
+    "class differs": "The class of OSM was kept.",
+    "crosses a highway, not joined": "New streets never open a junction on a motorway or trunk road.",
+    "passes over or under": "Crossed without a junction, because one of the two is a bridge or a tunnel.",
+    "read as the centreline of a divided road": "One line of yours stands for both sides of the OSM road.",
+}
+
+
+def merge_file(source, target, user, options=None, log=print):
+    """Merge user streets into a copy of an OSM file.
+
+    user: [(coords, tags)] as in merge(). Returns (report, streets, issues): streets are the added ones as
+    [(user line, tags, coords)], issues are [(kind, priority, user line or None, detail or None, (lon, lat))].
+    """
+    ways, ids, lons, lats = E.read_osm(source, log=log, extra_tags=("bridge", "tunnel", "layer"))
+    if not ways or not len(ids):
+        raise ValueError("no routable roads found in " + source)
+    # a layer of a whole country against a city file: keep what is near the streets of the file
+    box = lons.min() - 0.01, lats.min() - 0.01, lons.max() + 0.01, lats.max() + 0.01
+    near = []
+    for n, (c, _) in enumerate(user):
+        a = np.asarray(c, float)
+        if not _usable(c) or (a.max(0) >= box[:2]).all() and (a.min(0) <= box[2:]).all():
+            near.append(n)
+    if not near:
+        raise ValueError("none of your streets lies in the area of " + source)
+    out, i, lo, la, rep = merge(ways, ids, lons, lats, [user[n] for n in near], options, log)
+    rep["outside"] = len(user) - len(near)
+    osmwrite.write(source, target, ways, out, [(int(n), x, y) for n, x, y in zip(i, lo, la) if n < 0])
+
+    def at(refs):
+        k = np.searchsorted(i, refs)
+        return list(zip(lo[k].tolist(), la[k].tolist()))
+
+    added = [w for w in out if w[0] < 0]
+    streets = [(near[n], tags, at(refs)) for n, (_, tags, refs) in zip(rep["new_ways"], added)]
+    place = {}
+    for w, _, refs in ways:
+        place.setdefault(w, refs[len(refs) // 2])
+    issues = []
+    for kind, n, detail, p in rep["issues"]:
+        if p is None and n is not None:
+            c = user[near[n]][0]
+            p = c[len(c) // 2]
+        elif p is None and detail in place:
+            p = at([place[detail]])[0]
+        if p is not None:
+            issues.append((kind, PRIORITY.get(kind, 2), None if n is None else near[n], detail, (float(p[0]), float(p[1]))))
+    return rep, streets, issues

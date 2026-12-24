@@ -449,3 +449,12 @@ def test_a_far_off_street_is_the_same_only_when_nothing_else_fits():
     # a second line beside a street that has its own line, and a local street beside a main road, are new
     assert sorted(rep["new_ways"]) == [12, 13]
     assert kinds(rep).count("far from the OSM street, taken as the same") >= 1
+
+
+def test_every_issue_has_advice():
+    import inspect
+    import re
+    text = inspect.getsource(M)
+    known = set(M.PRIORITY) | set(re.findall(r'(?:append|setdefault)\(\("([^"]+)", ', text))
+    assert known <= set(M.ADVICE)
+    assert all(text.count('"%s"' % kind) >= 2 for kind in M.ADVICE)

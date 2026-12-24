@@ -16,10 +16,12 @@ if _HERE not in sys.path:
 
 import osm2network  # noqa: E402
 from osm2network import publishing as pub, service_checks  # noqa: E402
+from osm2network import fieldmap, merge, osmwrite  # noqa: E402
 from osm2network import arcgis_ops, edges, lines, quality, routing_services, rules, stations, template, traffic  # noqa: E402
 
 # Pick up code edits without restarting Pro (Refresh the toolbox in Catalog).
-for _m in (rules, edges, quality, stations, lines, traffic, template, routing_services, pub, service_checks, arcgis_ops):
+for _m in (rules, edges, fieldmap, osmwrite, merge, quality, stations, lines, traffic, template, routing_services, pub,
+           service_checks, arcgis_ops):
     importlib.reload(_m)
 
 
@@ -104,7 +106,7 @@ class Toolbox(object):
                             "Cycling travel modes from OpenStreetMap data. Version %s."
                             % osm2network.__version__)
         self.tools = [CreateOSMNetworkDataset, UpdateOSMNetworkDataset, CheckOSMNetwork, CheckOSMDataQuality,
-                      ImportOSMStations, ImportOSMTransitLines, OrderStopsAlongLines,
+                      MergeStreetsWithOSM, ImportOSMStations, ImportOSMTransitLines, OrderStopsAlongLines,
                       FindNearestStations,
                       DownloadOSMExtract, ImportOSMRoads, AddOSMAttributeIndexes,
                       BuildOSMNetworkDataset, PublishOSMRoutingServices]
@@ -499,6 +501,79 @@ class CheckOSMDataQuality(object):
     def execute(self, parameters, messages):
         p = parameters
         arcgis_ops.quality_report(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText)
+
+
+class MergeStreetsWithOSM(object):
+    NAMES = {"Use my names": "user", "Keep OSM names": "osm"}
+
+    def __init__(self):
+        self.label = "Merge Streets With OSM"
+        self.description = ("Adds the streets of your own layer that OpenStreetMap does not have, and your street "
+                            "names, to a copy of an OSM file. Streets that both have are not added twice. Use the "
+                            "copy to create or update the network dataset.")
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        osm = _osm_file_param()
+        streets = _param("in_streets", "Your Streets", "GPFeatureLayer")
+        streets.filter.list = ["Polyline"]
+        out = _param("out_osm_file", "Output OSM File", "DEFile", direction="Output")
+        out.filter.list = ["pbf", "osm"]
+        fields = _param("field_map", "Field Mapping", "GPValueTable", required=False)
+        fields.parameterDependencies = [streets.name]
+        fields.columns = [["GPString", "OSM Key"], ["Field", "Your Field"]]
+        fields.filters[0].type = "ValueList"
+        fields.filters[0].list = list(fieldmap.KEYS)
+        values = _param("value_map", "Value Mapping", "GPValueTable", required=False)
+        values.columns = [["GPString", "OSM Key"], ["GPString", "Your Value"], ["GPString", "OSM Value"]]
+        values.filters[0].type = values.filters[2].type = "ValueList"
+        values.filters[0].list = list(fieldmap.CODED)
+        values.filters[2].list = list(fieldmap.VALUES_LIST)
+        cls = _param("default_class", "Class of Streets Without a Class", "GPString", required=False)
+        cls.filter.type = "ValueList"
+        cls.filter.list = list(fieldmap.CLASSES)
+        cls.value = "residential"
+        names = _param("street_names", "Street Names", "GPString", required=False)
+        names.filter.type = "ValueList"
+        names.filter.list = list(self.NAMES)
+        names.value = "Use my names"
+        new = _param("out_streets", "Output New Streets (optional)", "DEFeatureClass", direction="Output", required=False)
+        review = _param("out_review", "Output Review Points (optional)", "DEFeatureClass", direction="Output",
+                        required=False)
+        return [osm, streets, out, fields, values, cls, names, new, review]
+
+    def updateParameters(self, parameters):
+        streets, fields, values = parameters[1], parameters[3], parameters[4]
+        if not streets.value:
+            return
+        try:
+            fresh = streets.altered and not streets.hasBeenValidated
+            if fresh and not (fields.altered and arcgis_ops.has_fields(streets.value, [f for _, f in fields.values or []])):
+                fields.values, values.values = arcgis_ops.suggest_streets(streets.value)
+            elif fields.altered and not fields.hasBeenValidated and fields.values:
+                # another field for the class or direction: propose its values, keep what the user has set
+                chosen = {str(k): str(getattr(f, "value", f)) for k, f in fields.values if k and f}
+                got = arcgis_ops.suggest_streets(streets.value, chosen)[1]
+                mine = {(str(k), str(v)): o for k, v, o in values.values or []}
+                values.values = [[k, v, mine.get((k, v), o)] for k, v, o in got]
+        except (RuntimeError, OSError):
+            return      # the layer cannot be read yet; the check of the parameter says why
+
+    def updateMessages(self, parameters):
+        osm, out = parameters[0].valueAsText, parameters[2].valueAsText
+        if osm and out:
+            if os.path.abspath(osm) == os.path.abspath(out):
+                parameters[2].setErrorMessage("Choose another file. The input file is never changed.")
+            elif osm.lower().endswith(".pbf") != out.lower().endswith(".pbf"):
+                parameters[2].setErrorMessage("Use the type of the input file: .osm.pbf or .osm.")
+
+    def execute(self, parameters, messages):
+        p = parameters
+        fields = [[str(k), str(getattr(f, "value", f))] for k, f in p[3].values or [] if k and f]
+        values = [[str(k), str(v), str(o or "")] for k, v, o in p[4].values or [] if k]
+        arcgis_ops.merge_streets(p[0].valueAsText, p[1].value, p[2].valueAsText, fields or None, values or None,
+                                 p[5].valueAsText or "residential", self.NAMES.get(p[6].valueAsText, "user"),
+                                 p[7].valueAsText, p[8].valueAsText)
 
 
 class ImportOSMStations(object):
