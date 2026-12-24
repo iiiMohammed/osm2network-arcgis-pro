@@ -205,6 +205,7 @@ def main(work, source):
     same, nd, own = result["contents"], result["networks"], result["times"]
     checks = {
         "contents": not any(v for k, v in same.items() if "_" in k) and bool(same["parking"] and same["stations"]),
+        "every value was mapped": not any("has no OSM value" in m for m in result["merge_messages"]),
         "ways were cut": result["cut_ways"] > 0,
         "update equals create": nd["Updated"] == nd["Merged"] and not any(m["update_differs_from_create"] for m in own.values()),
         "own speeds": nd["Merged"]["own_speed"] > 0 and not nd["Merged"]["own_speed_wrong_time"],

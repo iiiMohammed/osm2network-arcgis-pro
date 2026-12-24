@@ -67,6 +67,15 @@ def test_dialog_proposes_the_mapping_and_keeps_the_choices_of_the_user(dialog):
     assert p[3].values == [["name", "N"]]
 
 
+def test_tables_given_by_a_script_keep_every_row(dialog):
+    tool, p, ops = dialog
+    p[1].value, p[1].altered, p[3].altered = "layer", True, True
+    p[3].values = [["highway", "CLASS"]]
+    p[4].values = [["highway", "A", "trunk"], ["highway", "Z", "crossing"], ["oneway", "R", "-1"]]
+    tool.updateParameters(p)
+    assert p[4].values == [["highway", "A", "trunk"], ["highway", "Z", "crossing"]]     # oneway has no field
+
+
 def test_dialog_explains_wrong_rows(dialog):
     tool, p, _ = dialog
     p[3].values = [["name", "A"], ["name", "B"]]
@@ -106,6 +115,18 @@ class Cursor(list):
 
     def __exit__(self, *_):
         return False
+
+
+def test_classes_that_appear_late_in_the_layer_are_proposed(ops):
+    api = ops.arcpy
+    rows = [("residential", "a")] * 5 + [("crossing", "b")]
+    api.ListFields.return_value = [SimpleNamespace(name=n, type="String", domain="") for n in ("CLASS", "TITLE")]
+    api.da.ListSubtypes.return_value = {}
+    api.da.SearchCursor.side_effect = lambda _, names: Cursor(
+        [tuple(dict(zip(("CLASS", "TITLE"), r))[n] for n in names) for r in rows])
+    for chosen in (None, {"highway": "CLASS"}):
+        values = ops.suggest_streets("layer", chosen, limit=3)[1]
+        assert sorted(values) == [["highway", "crossing", "crossing"], ["highway", "residential", "residential"]]
 
 
 def test_streets_with_coded_values_reach_the_output_file(ops, tmp_path):

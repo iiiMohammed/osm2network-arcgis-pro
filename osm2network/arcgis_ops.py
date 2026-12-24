@@ -1267,8 +1267,10 @@ def has_fields(layer, fields):
 
 
 def suggest_streets(streets, fields=None, limit=20000):
-    """Tables for the Merge Streets With OSM tool: field mapping and value mapping, from up to `limit` features.
+    """Tables for the Merge Streets With OSM tool: field mapping and value mapping.
 
+    The fields are chosen from the first `limit` features. The values of coded fields come from all features: a class
+    that only appears late in the layer would otherwise be missing.
     fields: a field mapping chosen by the user; only the values are suggested then.
     """
     names = [f.name for f in arcpy.ListFields(streets) if f.type in _ATTRIBUTES]
@@ -1280,7 +1282,14 @@ def suggest_streets(streets, fields=None, limit=20000):
             rows.append(dict(zip(names, row)))
             if len(rows) >= limit:
                 break
-    return F.to_tables(F.suggest(rows, labels, fields), labels)
+    mapping = F.suggest(rows, labels, fields)
+    coded = {k: f for k, f in mapping["fields"].items() if k in F.CODED}
+    if coded and len(rows) >= limit:
+        used = sorted(set(coded.values()))
+        with arcpy.da.SearchCursor(streets, used) as cur:
+            every = {tuple(row) for row in cur}
+        mapping["values"] = F.suggest([dict(zip(used, row)) for row in every], labels, coded)["values"]
+    return F.to_tables(mapping, labels)
 
 
 def _read_streets(streets, source, used, mapping, default_class, box, user, oids):
