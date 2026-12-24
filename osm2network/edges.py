@@ -15,7 +15,8 @@ from . import density, levels, osmxml, pbf, rules
 from . import restrictions as R
 
 __all__ = ["Edge", "Barrier", "Turn", "read_osm", "read_extras", "build_edges", "build_turns",
-           "assign_levels", "keep_largest_components", "FIELDS", "BARRIER_FIELDS", "TURN_FIELDS", "MAX_TURN_EDGES"]
+           "assign_levels", "keep_largest_components", "close_unreached_points",
+           "FIELDS", "BARRIER_FIELDS", "TURN_FIELDS", "MAX_TURN_EDGES"]
 
 # (name, arcpy field type, length, alias)
 _ACCESS_FIELDS = [
@@ -419,6 +420,26 @@ def keep_largest_components(edges, log=print, barriers=()):
         log("%s: kept %d edges in the largest connected network, closed %d outside it"
             % (mode, len(used) - len(out), len(out)))
     return edges
+
+
+def close_unreached_points(edges, barriers):
+    """Close each barrier point to the modes that no edge at the point allows.
+
+    Network Analyst can locate a stop on a junction unless the travel mode restricts it
+    (https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/locating-analysis-inputs.html).
+    A crossing or gate on a footpath would then hold a driving stop that no road reaches.
+    Call it after keep_largest_components. Returns the number of points changed per mode.
+    """
+    bidx = {n: k for k, (n, _, _, _) in enumerate(BARRIER_FIELDS)}
+    changed = {}
+    for mode, (ok_f, _, _) in _MODE_COLUMNS.items():
+        ok_i, open_i = FIELD_NAMES.index(ok_f), bidx[ok_f]
+        reached = {n for e in edges if e.values[ok_i] for n in e.ends or ()}
+        out = [b for b in barriers if b.values[open_i] and b.node not in reached]
+        for b in out:
+            b.values = b.values[:open_i] + (0,) + b.values[open_i + 1:]
+        changed[mode] = len(out)
+    return changed
 
 
 # ---------------------------------------------------------------------------

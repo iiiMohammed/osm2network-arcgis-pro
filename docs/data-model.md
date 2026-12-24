@@ -360,7 +360,7 @@ adds to `DriveTime` and, when enabled, `TravelTime`. A strict mode prohibits fla
 | Field | Meaning |
 |---|---|
 | `osm_id`, `barrier`, `osm_access` | OSM node id and tags (`osm_access` is the `access` tag; networks made by 0.1.x call this field `access`, which Oracle does not allow) |
-| `car_ok`, `foot_ok`, `bike_ok` | 1 when the mode may pass |
+| `car_ok`, `foot_ok`, `bike_ok` | 1 when the mode may pass and a road at the point allows it |
 | `control` | `traffic_signals`, `inferred_signals`, `stop`, `give_way`, `crossing`, `crossing_signals`, or empty |
 | `car_prv`, `foot_prv`, `bike_prv` | 1 at a private gate: passable, but avoided |
 | `delay_s` | Legacy junction delay in seconds, retained for older networks |
@@ -383,6 +383,11 @@ through.
 
 A barrier closed to a mode also cuts that mode's network when **Keep connected** is on, so the
 roads behind a locked gate are closed to that mode instead of becoming an unreachable island.
+
+A point is also closed to a mode when none of its roads allows that mode, for example a crossing on a
+footpath for cars. Stops are [not placed on junctions that the travel mode
+restricts](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/locating-analysis-inputs.html),
+so a driving stop does not land on a point that no driving road reaches.
 
 **Delays** (seconds) come with the **Car Speed Profile**:
 

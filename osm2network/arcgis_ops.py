@@ -289,6 +289,8 @@ def _make_edges(ways, ids, lons, lats, keep_connected, barriers=(), profile=rule
         edge_list = E.keep_largest_components(edge_list, log=_msg, barriers=barriers)
     if not edge_list:
         raise arcpy.ExecuteError("No network edges could be built from the OSM file")
+    _msg("Barrier points on roads a mode cannot use, closed to it: "
+         + ", ".join("%s=%d" % item for item in E.close_unreached_points(edge_list, barriers).items()))
     audit = E.assign_levels(edge_list, barriers=barriers)
     _msg("Endpoint connectivity: " + ", ".join("%s=%d" % item for item in audit.items()))
     if audit["ambiguous_nodes"] or audit["invalid_hint_edges"] or audit["orphan_barriers"]:
