@@ -655,7 +655,10 @@ class MergeStreetsWithOSM(object):
                 chosen = {str(k): str(getattr(f, "value", f)) for k, f in fields.values if k and f}
                 got = arcgis_ops.suggest_streets(streets.value, chosen)[1]
                 mine = {(str(k), str(v)): o for k, v, o in values.values or []}
-                values.values = [[k, v, mine.get((k, v), o)] for k, v, o in got]
+                known = {(k, v) for k, v, _ in got}
+                # a script sets both tables at once: never drop a row, also when the layer has no such value
+                values.values = [[k, v, mine.get((k, v), o)] for k, v, o in got] + [
+                    [k, v, o] for (k, v), o in mine.items() if k in chosen and (k, v) not in known]
         except (RuntimeError, OSError):
             return      # the layer cannot be read yet; the check of the parameter says why
 

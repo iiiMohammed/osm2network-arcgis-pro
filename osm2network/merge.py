@@ -787,13 +787,17 @@ def _merge(ways, ids, lons, lats, user, options, log):
         ins[int(own[g])].append((a_pos[g] + t, node))
         return node
 
+    open_to = {}        # id of car or foot -> the same without the streets that get no new junction
+
     def junction(p, maxd, ok):
         """OSM node to join at p: a street junction close by, else the nearest place on a street."""
         g, d, t = index.nearest(p[None], maxd, ok=ok)
         if g[0] < 0:
             return None
         if not joinable[g[0]]:
-            other, d2, t2 = index.nearest(p[None], min(maxd, d[0] + 5.0), ok=ok & joinable)
+            if id(ok) not in open_to:
+                open_to[id(ok)] = ok & joinable
+            other, d2, t2 = index.nearest(p[None], min(maxd, d[0] + 5.0), ok=open_to[id(ok)])
             if other[0] < 0:
                 return None      # the street that is really here must not get a junction
             g, d, t = other, d2, t2
@@ -808,13 +812,18 @@ def _merge(ways, ids, lons, lats, user, options, log):
         return attach(int(g[0]), float(t[0]))
 
     ground = foot & ~deck
-    ends_of_walks = np.unique(sp[foot & ~car])
+    ends_of_walks = defaultdict(list)       # by square of 1 m
+    for k in np.unique(sp[foot & ~car]).tolist():
+        ends_of_walks[math.floor(node_xy[k, 0]), math.floor(node_xy[k, 1])].append(k)
 
     def landing(p, maxd):
         """OSM node where a footbridge or a path meets the ways that people walk on, streets included."""
-        d = np.hypot(*(node_xy[ends_of_walks] - p).T) if len(ends_of_walks) else np.array([np.inf])
-        if d.min() <= 1.0:
-            return int(ids[ends_of_walks[d.argmin()]])
+        i, j = math.floor(p[0]), math.floor(p[1])
+        close_by = sorted(k for a in (-1, 0, 1) for b in (-1, 0, 1) for k in ends_of_walks.get((i + a, j + b), ()))
+        if close_by:
+            d = np.hypot(*(node_xy[close_by] - p).T)
+            if d.min() <= 1.0:
+                return int(ids[close_by[d.argmin()]])
         g, _, t = index.nearest(p[None], maxd, ok=ground)
         return attach(int(g[0]), float(t[0])) if g[0] >= 0 else None
 
