@@ -70,13 +70,15 @@ messages tell you what happened. For this example:
 | Streets that both sources have | 197 km |
 | New streets that were added | 24 km |
 | Streets that OpenStreetMap closes to cars, not added | 7 km |
-| Places to review | about 2,100, of which 62 have priority 1 |
+| Places to review | about 2,100, of which 64 have priority 1 |
 
 ## 6. Look at the review points
 
 Symbolize the points by `priority`. Start with priority 1: a route may be wrong there. The `advice`
 field says what to do. Priority 2 means that the two sources disagree and OpenStreetMap was kept.
 Priority 3 is for information.
+
+![Review points of the example by priority](images/merge-review-points.png)
 
 For each point decide who is right:
 
@@ -98,7 +100,7 @@ Driving times between 40 origins and 300 destinations, compared with the network
 | Network | Within 5% | More than 5% slower | More than 5% faster |
 |---|---|---|---|
 | Old map | 79.9% | 20.1% | 0.0% |
-| Merged | 87.5% | 2.7% | 9.8% |
+| Merged | 87.4% | 2.7% | 9.9% |
 
 The merge does not give exactly the original network, because the two sources disagree in places. The
 faster trips use short links that the road file has as a street and OpenStreetMap has not. Those are

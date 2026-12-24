@@ -491,3 +491,9 @@ def test_the_other_side_of_a_road_close_by_is_added():
     user = [([(0, 0), (200, 0)], ONE_WAY), ([(200, 2), (0, 2)], ONE_WAY)]
     _, (_, _, _, _, rep) = run(streets, user)
     assert rep["new"] == 1 and "opposite direction in OSM" not in kinds(rep)
+
+
+def test_a_new_street_that_only_touches_a_footpath_stays_whole():
+    streets = GRID + [(12, WALK, [(290, 101), (310, 101)])]
+    _, (_, _, _, _, rep) = run(streets, [([(200, 100), (400, 100)], {"highway": "residential"})])
+    assert rep["new"] == 1 and rep["closed_km"] == 0 and rep["new_km"] == pytest.approx(0.2, abs=0.01)

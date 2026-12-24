@@ -43,6 +43,7 @@ class Options(object):
     angle = 30.0        # degrees
     noise_m = 25.0      # a shorter difference beside a parallel OSM street is drawing noise
     walked_m = 2.5      # a street this close along a pedestrian street is that street
+    closed_m = 30.0     # a shorter part of a line is not closed to cars because of a way right there
     min_new_m = 8.0     # a shorter piece is never added on its own
     step_m = 5.0        # sampling along lines
     snap_m = 3.0        # a loose user line end this close to OSM is connected
@@ -646,7 +647,9 @@ def _merge(ways, ids, lons, lats, user, options, log):
         if not rough and user[n][1].get("highway", "residential") in LOCAL:
             # right on top: a cycle path beside a new street is further off, and in a rough layer who knows
             near |= index.nearest(q, 1.0, u, opt.angle, walked)[0] >= 0
-        return [(a, b) for a, b, on in _smooth(near.tolist(), len(q) * w, min(15.0, len(q) * w)) if on]
+        # a short part of a longer line may only cross the way or touch it
+        return [(a, b) for a, b, on in _smooth(near.tolist(), len(q) * w, min(10.0, len(q) * w))
+                if on and ((b - a) * w >= opt.closed_m or b - a > 0.5 * len(parts[n][0]))]
 
     for n in range(len(lines)):
         if n in twice:
@@ -939,8 +942,10 @@ def _merge(ways, ids, lons, lats, user, options, log):
     rep["issues"] = [(k, n, v, None if p is None else (p[0] / kx + lon0, p[1] / ky + lat0))
                      for k, n, v, p in rep["issues"]]
     rep["issues"].sort(key=lambda i: PRIORITY.get(i[0], 2))
-    log("user lines: %d, same street %.1f km, new %.1f km in %d pieces, renamed %d ways, to review %d"
-        % (len(user), rep["same_km"], rep["new_km"], rep["new"], rep["renamed"], len(rep["issues"])))
+    log("user lines: %d, same street %.1f km, new %.1f km in %d pieces, closed to cars in OSM %.1f km, "
+        "renamed %d ways, to review %d"
+        % (len(user), rep["same_km"], rep["new_km"], rep["new"], rep["closed_km"], rep["renamed"],
+           len(rep["issues"])))
     return out, ids, lons, lats, rep
 
 
