@@ -387,7 +387,8 @@ roads behind a locked gate are closed to that mode instead of becoming an unreac
 A point is also closed to a mode when none of its roads allows that mode, for example a crossing on a
 footpath for cars. Stops are [not placed on junctions that the travel mode
 restricts](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/locating-analysis-inputs.html),
-so a driving stop does not land on a point that no driving road reaches.
+so a driving stop does not land on a point that no driving road reaches. A stop farther from a usable
+road than the search tolerance is reported as unlocated.
 
 **Delays** (seconds) come with the **Car Speed Profile**:
 
