@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metadata xml:lang="en">
+  <Esri>
+    <CreaDate>20261219</CreaDate>
+    <CreaTime>00000000</CreaTime>
+    <ArcGISFormat>1.0</ArcGISFormat>
+    <SyncOnce>FALSE</SyncOnce>
+    <ModDate>20261219</ModDate>
+    <ModTime>00000000</ModTime>
+    <ArcGISProfile>ItemDescription</ArcGISProfile>
+  </Esri>
+  <tool name="ImportParking" displayname="Import Parking" toolboxalias="osm2network" xmlns="">
+    <arcToolboxHelpPath>c:\program files\arcgis\pro\Resources\Help\gp</arcToolboxHelpPath>
+    <parameters>
+      <param name="in_osm_file" displayname="Input OSM File" type="Required" direction="Input" datatype="File" expression="in_osm_file">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The OpenStreetMap file to read: an .osm.pbf extract (for example from Geofabrik) or an .osm XML file. Start with a city or a small region; a large country takes longer and needs several GB of memory.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The OpenStreetMap file to read: an .osm.pbf extract (for example from Geofabrik) or an .osm XML file. Start with a city or a small region; a large country takes longer and needs several GB of memory.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="out_parking" displayname="Output Parking" type="Required" direction="Output" datatype="Feature Class" expression="out_parking">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The point feature class to write (WGS 84). An existing one is replaced.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The point feature class to write (WGS 84). An existing one is replaced.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="in_parking" displayname="Your Parking Layer (optional)" type="Optional" direction="Input" datatype="Feature Layer" expression="{in_parking}">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Your parking places as points, lines or areas, in any coordinate system. For a car park with one way in, a point at the entrance is best.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Your parking places as points, lines or areas, in any coordinate system. For a car park with one way in, a point at the entrance is best.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="name_field" displayname="Name Field" type="Optional" direction="Input" datatype="Field" expression="{name_field}">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The field of your layer with the name of the parking place.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The field of your layer with the name of the parking place.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="capacity_field" displayname="Parking Spaces Field" type="Optional" direction="Input" datatype="Field" expression="{capacity_field}">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The field of your layer with the number of parking spaces.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The field of your layer with the number of parking spaces.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+    </parameters>
+    <summary>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Writes the parking places of an OpenStreetMap file and of your own layer as points that a car can reach and leave on foot.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</summary>
+    <usage>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;UL&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;The points are the parking places of Drive, Park and Walk. The network is not changed.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Give your own layer to add places that OpenStreetMap does not have. It can hold points, lines or areas. A place that both have is written once, with your name and number of spaces.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;A point lies where routes end: on a road inside the area, else at its mapped entrance, else on the nearest road within 50 m. The reached and gap_m fields show which rule was used and how far the place is.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Places that are private or have no road near them are written with usable = 0. Drive, Park and Walk leaves them out. Places for customers count as usable.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Use a definition query or a selection to leave out places of your layer, for example those for staff.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Use the OSM file that the network was made from, but not one that was filtered to roads: it has no parking places. No network dataset or extension is needed.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;/UL&gt;&lt;/DIV&gt;&lt;/DIV&gt;</usage>
+    <scriptExamples>
+      <scriptExample>
+        <title>ImportParking example (stand-alone script)</title>
+        <para>Writes the parking places of OpenStreetMap and of a city layer.</para>
+        <code>import arcpy
+arcpy.ImportToolbox(r"C:\GIS\osm2network-arcgis-pro\OSM2Network.pyt")
+arcpy.osm2network.ImportParking(
+    r"C:\GIS\City\city.osm.pbf", r"C:\GIS\City\City.gdb\Parking",
+    r"C:\GIS\City\City.gdb\CarParks", "NAME", "SPACES")
+</code>
+      </scriptExample>
+    </scriptExamples>
+  </tool>
+  <dataIdInfo>
+    <idCitation>
+      <resTitle>Import Parking</resTitle>
+    </idCitation>
+    <idPurp>Writes the parking places of an OpenStreetMap file and of your own layer as points that a car can reach and leave on foot.</idPurp>
+    <idCredit>OSM2Network contributors. Data (c) OpenStreetMap contributors, ODbL.</idCredit>
+    <searchKeys>
+      <keyword>parking</keyword>
+      <keyword>car park</keyword>
+      <keyword>park and ride</keyword>
+      <keyword>OpenStreetMap</keyword>
+      <keyword>own data</keyword>
+    </searchKeys>
+  </dataIdInfo>
+  <distInfo>
+    <distributor>
+      <distorFormat>
+        <formatName>ArcToolbox Tool</formatName>
+      </distorFormat>
+    </distributor>
+  </distInfo>
+  <mdHrLv>
+    <ScopeCd value="005" />
+  </mdHrLv>
+  <mdDateSt Sync="TRUE">20261219</mdDateSt>
+</metadata>

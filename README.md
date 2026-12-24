@@ -161,6 +161,8 @@ Esri licensing pages above and have not been run separately.
 | **Stations** > **Import OSM Transit Lines** | Writes metro, train, tram and bus lines with their stops in travel order (no times) | no |
 | **Stations** > **Order Stops Along Lines** | Puts the stops of your own transit data in travel order along its lines | no |
 | **Stations** > **Find Nearest Stations** | Finds the nearest stations of each origin on foot, by car or by bicycle and saves the routes | yes |
+| **Parking** > **Import Parking** | Writes the parking places of OSM and of your own layer as points that a car can reach and leave on foot | no |
+| **Parking** > **Drive, Park and Walk** | Finds for each trip the parking place with the shortest drive and walk together and saves both routes | yes |
 | **Step by step** > **1. Download OSM Extract** | Downloads an `.osm.pbf` file from a URL | no |
 | **Step by step** > **2. Import OSM Roads** | Reads the OSM file and writes a routable road feature class | no |
 | **Step by step** > **3. Add OSM Attribute Indexes** | Indexes the fields the network reads | no |

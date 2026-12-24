@@ -17,10 +17,11 @@ if _HERE not in sys.path:
 import osm2network  # noqa: E402
 from osm2network import publishing as pub, service_checks  # noqa: E402
 from osm2network import fieldmap, merge, osmwrite  # noqa: E402
-from osm2network import arcgis_ops, edges, lines, od_matrix, quality, routing_services, rules, stations, template, traffic  # noqa: E402
+from osm2network import arcgis_ops, edges, lines, od_matrix, parking, quality, routing_services, rules, stations  # noqa: E402
+from osm2network import template, traffic  # noqa: E402
 
 # Pick up code edits without restarting Pro (Refresh the toolbox in Catalog).
-for _m in (rules, edges, fieldmap, osmwrite, merge, quality, stations, lines, traffic, template, routing_services, pub,
+for _m in (rules, edges, fieldmap, osmwrite, merge, quality, stations, parking, lines, traffic, template, routing_services, pub,
            service_checks, od_matrix, arcgis_ops):
     importlib.reload(_m)
 
@@ -107,9 +108,70 @@ class Toolbox(object):
                             % osm2network.__version__)
         self.tools = [CreateOSMNetworkDataset, UpdateOSMNetworkDataset, CheckOSMNetwork, CheckOSMDataQuality,
                       MergeStreetsWithOSM, ImportOSMStations, ImportOSMTransitLines, OrderStopsAlongLines,
-                      FindNearestStations,
+                      FindNearestStations, ImportParking, DriveParkAndWalk,
                       DownloadOSMExtract, ImportOSMRoads, AddOSMAttributeIndexes,
                       BuildOSMNetworkDataset, PublishOSMRoutingServices, SolveODCostMatrix]
+
+
+class ImportParking(object):
+    def __init__(self):
+        self.label = "Import Parking"
+        self.description = ("Writes the parking places of an OSM file and of your own layer as points that a car can "
+                            "reach and leave on foot. Use them with Drive, Park and Walk.")
+        self.category = "Parking"
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        osm = _osm_file_param()
+        out = _param("out_parking", "Output Parking", "DEFeatureClass", direction="Output")
+        own = _param("in_parking", "Your Parking Layer (optional)", "GPFeatureLayer", required=False)
+        own.filter.list = ["Point", "Multipoint", "Polyline", "Polygon"]
+        name = _param("name_field", "Name Field", "Field", required=False)
+        spaces = _param("capacity_field", "Parking Spaces Field", "Field", required=False)
+        for field in (name, spaces):
+            field.parameterDependencies = [own.name]
+        spaces.filter.list = ["Short", "Long", "Float", "Double", "Text"]
+        return [osm, out, own, name, spaces]
+
+    def execute(self, parameters, messages):
+        arcgis_ops.import_parking(*[p.valueAsText for p in parameters])
+
+
+class DriveParkAndWalk(object):
+    def __init__(self):
+        self.label = "Drive, Park and Walk"
+        self.description = ("Finds for each trip the parking place with the shortest drive and walk together, and "
+                            "saves both routes.")
+        self.category = "Parking"
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        nd = _param("in_network", "Input Network Dataset", "DENetworkDataset")
+        origins = _param("in_origins", "Input Origins", "GPFeatureLayer")
+        destinations = _param("in_destinations", "Input Destinations", "GPFeatureLayer")
+        places = _param("in_parking", "Input Parking", "GPFeatureLayer")
+        for p in (origins, destinations, places):
+            p.filter.list = ["Point"]
+        out = _param("out_routes", "Output Routes", "DEFeatureClass", direction="Output")
+        walk = _param("max_walk", "Longest Walk (minutes)", "GPDouble", required=False)
+        walk.value = 10
+        n = _param("parking_count", "Parking Places per Trip", "GPLong", required=False)
+        n.filter.type = "Range"
+        n.filter.list = [1, 20]
+        n.value = 1
+        return [nd, origins, destinations, places, out, walk, n]
+
+    def isLicensed(self):
+        return arcpy.CheckExtension("Network") == "Available"
+
+    def updateMessages(self, parameters):
+        walk = parameters[5]
+        if walk.value is not None and walk.value <= 0:
+            walk.setErrorMessage("Enter a number above 0.")
+
+    def execute(self, parameters, messages):
+        p = parameters
+        arcgis_ops.park_and_walk(*[v.valueAsText for v in p[:5]], float(p[5].value or 10), int(p[6].value or 1))
 
 
 class DownloadOSMExtract(object):

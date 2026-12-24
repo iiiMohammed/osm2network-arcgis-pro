@@ -18,6 +18,7 @@ import numpy as np
 from . import edges as E
 from . import fieldmap as F
 from . import merge as M
+from . import parking as K
 from . import od_matrix
 from . import publishing as P
 from . import service_checks
@@ -1659,6 +1660,173 @@ def nearest_stations(nd, origins, stations, out_routes, mode="Walking", count=1,
             arcpy.AddWarning("%d origins reach no station%s" % (
                 len(starts) - len(reached), "" if max_minutes is None else " within %g minutes" % max_minutes))
         return len(reached), len(starts)
+    finally:
+        arcpy.CheckInExtension("Network")
+
+
+def _read_places(layer, name_field, capacity_field):
+    """The user's parking places as parking.Lot, in WGS 84. A selection or definition query of the layer counts."""
+    wgs84 = arcpy.SpatialReference(4326)
+    source = arcpy.Describe(layer).spatialReference
+    if source is None or source.name == "Unknown":
+        raise arcpy.ExecuteError("Your parking layer has no coordinate system. Run Define Projection first.")
+    change = arcpy.ListTransformations(source, wgs84)
+    used = [f for f in (name_field, capacity_field) if f]
+    lots = []
+    with arcpy.da.SearchCursor(layer, ["OID@", "SHAPE@"] + used, spatial_reference=wgs84,
+                               datum_transformation=change[0] if change else None) as cur:
+        for oid, shape, *values in cur:
+            if shape is None:
+                continue
+            if shape.type == "point":
+                part = [shape.firstPoint]
+            elif shape.type == "multipoint":
+                part = list(shape)[:1]
+            else:
+                shape = shape.densify("ANGLE", 1.0, 0.1) if getattr(shape, "hasCurves", False) else shape
+                part = list(shape.getPart(0)) if shape.partCount else []
+                part = part[:part.index(None)] if None in part else part      # the outer ring, without its holes
+            points = [(p.X, p.Y) for p in part if p]
+            if not points:
+                continue
+            values = dict(zip(used, values))
+            tags = {"name": values.get(name_field), "capacity": values.get(capacity_field)}
+            lots.append(K.Lot("yours/%d" % oid, "yours", points,
+                              {k: str(v) for k, v in tags.items() if v is not None and str(v).strip()}))
+    return lots
+
+
+def import_parking(osm_file, out_parking, own=None, name_field=None, capacity_field=None):
+    """Write the parking places of an OSM file and of the user's layer as WGS 84 points. Returns their number."""
+    _progress("Reading parking places")
+    osm = K.read_parking(osm_file, log=_msg)
+    mine = _read_places(own, name_field, capacity_field) if own else []
+    lots = K.combine(mine, osm, log=_msg) if own else osm
+    if not lots:
+        raise arcpy.ExecuteError("No parking places found. An extract that was filtered to roads has none; use the "
+                                 "original one or give your own layer.")
+    _progress("Finding the road of each parking place")
+    K.find_access(lots, K.read_roads(osm_file, log=_msg), log=_msg)
+    _new_points_or_lines(out_parking, "POINT", K.FIELDS)
+    with arcpy.da.InsertCursor(out_parking, ["SHAPE@XY"] + K.FIELD_NAMES) as cur:
+        for lot in lots:
+            cur.insertRow([(lot.lon, lot.lat)] + list(lot.values))
+    lost = sum(lot.source == "yours" and lot.reached == "nothing near" for lot in lots)
+    if lost:
+        arcpy.AddWarning("%d places of yours have no road within %d m. Look at the points with reached = 'nothing near'."
+                         % (lost, K.REACH_M))
+    _msg("%d parking places written to %s" % (len(lots), out_parking))
+    return len(lots)
+
+
+PARK_FIELDS = [
+    ("origin_id", "LONG", None, "ObjectID of the origin"),
+    ("dest_id", "LONG", None, "ObjectID of the destination"),
+    ("rank", "SHORT", None, "Rank (1 = fastest)"),
+    ("leg", "TEXT", 8, "Part of the trip (Drive or Walk)"),
+    ("parking", "TEXT", 40, "Parking key (source and id)"),
+    ("name", "TEXT", 255, "Parking name"),
+    ("capacity", "LONG", None, "Parking spaces"),
+    ("minutes", "DOUBLE", None, "Time of this part (min)"),
+    ("meters", "DOUBLE", None, "Distance of this part (m)"),
+    ("total_min", "DOUBLE", None, "Time of the drive and the walk (min)"),
+    ("end_gap", "DOUBLE", None, "Straight distance from the end of this part to its goal (m)"),
+]
+
+
+def _matrix(nd, mode, starts, goals, cutoff=None):
+    """{(start, goal): minutes} between points {id: shape}."""
+    od = arcpy.nax.OriginDestinationCostMatrix(nd)
+    od.travelMode = mode
+    od.timeUnits = arcpy.nax.TimeUnits.Minutes
+    od.lineShapeType = arcpy.nax.LineShapeType.NoLine
+    if cutoff is not None:
+        od.defaultImpedanceCutoff = cutoff
+    kinds, columns = arcpy.nax.OriginDestinationCostMatrixInputDataType, ["Name", "SHAPE@"]
+    rows = _solve(od, [(kinds.Origins, columns, [(str(k), v) for k, v in starts.items()]),
+                       (kinds.Destinations, columns, [(str(k), v) for k, v in goals.items()])],
+                  arcpy.nax.OriginDestinationCostMatrixOutputDataType.Lines,
+                  ["OriginName", "DestinationName", "Total_Time"])
+    return {(int(a), int(b)): t for a, b, t in rows}
+
+
+def _routes(nd, mode, pairs, starts, goals):
+    """{(start, goal): (minutes, km, shape)} of the routes between the given pairs."""
+    route = arcpy.nax.Route(nd)
+    route.travelMode = mode
+    route.timeUnits = arcpy.nax.TimeUnits.Minutes
+    route.routeShapeType = arcpy.nax.RouteShapeType.TrueShape
+    stops = [row for a, b in pairs
+             for row in (("%d_%d" % (a, b), 1, starts[a]), ("%d_%d" % (a, b), 2, goals[b]))]
+    rows = _solve(route, [(arcpy.nax.RouteInputDataType.Stops, ["RouteName", "Sequence", "SHAPE@"], stops)],
+                  arcpy.nax.RouteOutputDataType.Routes, ["Name", "Total_Minutes", "Total_Kilometers", "SHAPE@"])
+    return {tuple(map(int, name.split("_"))): tuple(values) for name, *values in rows}
+
+
+def park_and_walk(nd, origins, destinations, parking, out_routes, max_walk=10.0, count=1):
+    """Solve drive, park and walk from every origin to every destination. Returns (trips found, trips asked).
+
+    The place with the shortest drive and walk together is the best one, not the one nearest to the destination.
+    """
+    _check_na()
+    try:
+        if not has_fields(parking, K.FIELD_NAMES):
+            raise arcpy.ExecuteError("Input Parking must be made by Import Parking")
+        columns = ["parking", "name", "capacity"]
+        with arcpy.da.SearchCursor(parking, ["OID@", "SHAPE@"] + columns, "usable = 1") as cur:
+            lots = {row[0]: (row[1], row[2:]) for row in cur if row[1] is not None}
+        if not lots:
+            raise arcpy.ExecuteError("Input Parking has no place that a route can end at")
+        points = []
+        for layer, label in ((origins, "Input Origins"), (destinations, "Input Destinations")):
+            with arcpy.da.SearchCursor(layer, ["OID@", "SHAPE@"]) as cur:
+                points.append({oid: shape for oid, shape in cur if shape is not None})
+            if not points[-1]:
+                raise arcpy.ExecuteError(label + " has no points")
+        starts, goals = points
+        modes = arcpy.nax.GetTravelModes(nd)
+        for name in ("Driving", "Walking"):
+            if name not in modes:
+                raise arcpy.ExecuteError("The network has no travel mode named " + name)
+        places = {k: v[0] for k, v in lots.items()}
+        _progress("Finding the parking places within a %g-minute walk of %d destinations" % (max_walk, len(goals)))
+        # the solver compares its limit with a cost that roads to avoid raise up to 5 times (AVOID_HIGH)
+        walk = {k: t for k, t in _matrix(nd, modes["Walking"], places, goals, 5 * max_walk).items() if t <= max_walk}
+        near = {k: places[k] for k in sorted({p for p, _ in walk})}
+        trips = {}
+        if near:
+            _progress("Comparing %d parking places for %d origins" % (len(near), len(starts)))
+            trips = K.best_places(_matrix(nd, modes["Driving"], starts, near), walk, count)
+        _progress("Solving the routes")
+        chosen = [(o, d, rank) + row for (o, d), rows in trips.items() for rank, row in enumerate(rows, 1)]
+        legs = {}
+        for leg, mode, pairs, ends in (("Drive", "Driving", {(o, r[1]) for o, _, _, *r in chosen}, (starts, places)),
+                                       ("Walk", "Walking", {(r[1], d) for _, d, _, *r in chosen}, (places, goals))):
+            legs[leg] = _routes(nd, modes[mode], sorted(pairs), *ends) if pairs else {}
+        folder, name = os.path.split(out_routes)
+        if arcpy.Exists(out_routes):
+            arcpy.management.Delete(out_routes)
+        arcpy.management.CreateFeatureclass(folder, name, "POLYLINE",
+                                            spatial_reference=arcpy.Describe(nd).spatialReference)
+        _add_fields(out_routes, PARK_FIELDS)
+        unsolved = 0
+        with arcpy.da.InsertCursor(out_routes, [f[0] for f in PARK_FIELDS] + ["SHAPE@"]) as cur:
+            for o, d, rank, total, p, _, _ in chosen:
+                for leg, pair, goal in (("Drive", (o, p), places[p]), ("Walk", (p, d), goals[d])):
+                    if pair not in legs[leg]:
+                        unsolved += 1
+                        continue
+                    minutes, km, shape = legs[leg][pair]
+                    cur.insertRow((o, d, rank, leg) + tuple(lots[p][1]) + (
+                        minutes, km * 1000.0, total, _gap(goal, shape, "lastPoint"), shape))
+        asked = len(starts) * len(goals)
+        _msg("%d of %d trips have a parking place; written to %s" % (len(trips), asked, out_routes))
+        if len(trips) < asked:
+            arcpy.AddWarning("%d trips have no parking place within a %g-minute walk of the destination that a car can "
+                             "reach" % (asked - len(trips), max_walk))
+        if unsolved:
+            arcpy.AddWarning("%d routes were not solved and are missing in the result" % unsolved)
+        return len(trips), asked
     finally:
         arcpy.CheckInExtension("Network")
 
