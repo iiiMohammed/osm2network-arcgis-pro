@@ -325,7 +325,8 @@ If you have recorded drives, compare the streets with them before you create or 
 3. Look at **Output Driven Streets** (what the drives confirm) and **Output Proposed Repairs**.
 4. Turn on **Repair the Streets** to write a copy of the OSM file with the proposals that have `sure` = 1.
    To choose them yourself, select proposals and run **Apply GPS Repairs**.
-5. Create or update the network from the repaired copy.
+5. Run the check again on the repaired copy: an added street can show the next gap.
+6. Create or update the network from the repaired copy.
 
 Repairs that rest on Mapillary only are not applied, because of its [terms](https://www.mapillary.com/terms).
 Open `edit_url` and correct the street in OpenStreetMap: everyone gets the repair, and you get it with your

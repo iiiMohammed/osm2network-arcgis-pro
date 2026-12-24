@@ -599,9 +599,9 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   up to 40 m away. Motorways and trunk roads get no new junction.
 - **Missing street.** Two drives or more follow the same line for 60 m, mostly more than 20 m from every
   street. The line lies in the middle of the drives and joins the streets at its ends.
-- **Sure or not.** `sure` is 0, and `note` says why, when OSM has roadworks there, when the line is in a car
-  park, when no end meets a street (or only one, with two drives), when all drives are of one Mapillary user,
-  or when the street was edited in OpenStreetMap after the last drive.
+- **Sure or not.** `sure` is 0, and `note` says why, when OSM has roadworks there, when a new street is in a car
+  park, meets no street, or meets one at only one end (unless three drives or more used it in both directions),
+  when all drives are of one Mapillary user, or when the street was edited in OpenStreetMap after the last drive.
 - **Direction of what is added.** A new street is open only in the directions that were driven.
 - **Mapillary.** The tool reads the image positions of the
   [`mly1_public` vector tiles](https://www.mapillary.com/developer/api-documentation), which are the original

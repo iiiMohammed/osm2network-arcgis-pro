@@ -116,6 +116,21 @@ def test_a_gap_at_the_end_of_a_street_is_a_missing_link(tmp_path):
     assert new[2] == [60, 5] and new[1]["oneway"] == "yes"
 
 
+def test_a_link_beside_roadworks_is_not_sure(tmp_path):
+    ways = {9: ([60, 61], {"highway": "residential"}), 8: ([62, 63], {"highway": "construction"})}
+    nodes = {60: (500, 25), 61: (500, 200), 62: (520, 20), 63: (600, 40)}
+    path = town(tmp_path / "a.osm", ways.items(), nodes.items())
+    _, repairs, _ = gps.check(path, [drive([(500, 190), (500, 0), (1090, 0)], d, ms=8.0) for d in (0, 1)], **quiet)
+    assert [(r.kind, r.note, r.sure) for r in repairs] == [(gps.LINK, gps.ROADWORKS, False)]
+
+
+@pytest.mark.parametrize("ways, sure", [([1, 1, 1], False), ([1, -1], False), ([1, 1, -1], True)])
+def test_a_street_with_one_end_must_be_driven_both_ways(tmp_path, ways, sure):
+    route = [(110, 0), (550, 0), (550, 170)]
+    _, repairs, _ = gps.check(town(tmp_path / "a.osm"), [drive(route[::w], d) for d, w in enumerate(ways)], **quiet)
+    assert [(r.kind, r.joins, r.sure) for r in repairs] == [(gps.STREET, 1, sure)]
+
+
 def test_a_bridge_over_the_end_of_a_street_is_no_link(tmp_path):
     ways = {9: ([60, 61], {"highway": "residential", "tunnel": "yes", "layer": "-1"})}
     path = town(tmp_path / "a.osm", ways.items(), {60: (500, 25), 61: (500, 200)}.items())

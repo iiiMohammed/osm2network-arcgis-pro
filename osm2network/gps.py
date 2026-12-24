@@ -50,6 +50,7 @@ JOIN_M = 30.0           # the end of a missing street joins a street up to this 
 LINK_M = 40.0           # longest missing link
 WELD_M = 3.0            # an existing point this close is the junction
 AREA_M = 40.0           # roadworks this close are named in the note
+ROADWORKS = "roadworks in OSM"
 ONE_PERSON = "all drives are of one Mapillary user"
 NO_NEW_JUNCTION = {"motorway", "motorway_link", "trunk"}
 
@@ -471,7 +472,7 @@ def check(path, tracks, log=print):
     for source, mine in ((OWN, st.own), (MAPILLARY, ~st.own)):
         if mine.any():
             repairs += _directions(net, st, ways, against, dist, mine, source, repairs)
-            repairs += _links(net, st, seg, mine, source, repairs)
+            repairs += _links(net, st, seg, mine, source, repairs, works)
             repairs += _missing(net, st, (seg < 0) & (against < 0), far, mine, source, repairs, works, parks)
     edited = _edited(path, {r.osm_id for r in repairs if r.osm_id is not None})
     for r in repairs:
@@ -538,7 +539,7 @@ def _directions(net, st, ways, against, dist, mine, source, known):
     return out
 
 
-def _links(net, st, seg, mine, source, known):
+def _links(net, st, seg, mine, source, known, works):
     """Places where drives go on from a street that just ends onto another street."""
     if not net.dead:
         return []
@@ -576,9 +577,11 @@ def _links(net, st, seg, mine, source, known):
         if line in taken or line[::-1] in taken:
             continue
         a, b = (go, come) if go else (come, go)
+        note = ONE_PERSON if st.one_person(set(a) | set(b)) else None
+        if works is not None and works.nearest(np.array([ends[n], spot]), AREA_M)[0].max() >= 0:
+            note = ROADWORKS
         out.append(Repair(LINK, source, line, osm_id=int(net.way[owner[n]]), name=net.names[owner[n]], drives=len(a),
-                          back=len(b), against=0, last=_date(max(st.day[d] for d in set(a) | set(b))), joins=2,
-                          note=ONE_PERSON if st.one_person(set(a) | set(b)) else None))
+                          back=len(b), against=0, last=_date(max(st.day[d] for d in set(a) | set(b))), joins=2, note=note))
     return out
 
 
@@ -649,13 +652,14 @@ def _missing(net, st, loose, far, mine, source, known, works, parks):
             continue
         note = None
         if works is not None and (works.nearest(points[q], AREA_M)[0] >= 0).mean() > 0.3:
-            note = "roadworks in OSM"
+            note = ROADWORKS
         elif any(_inside(points[q], r).mean() > 0.5 for r in parks):
             note = "inside a car park"
         elif not joins:
             note = "not beside a street at either end"
-        elif joins == 1 and len(set(fw) | set(bw)) < DRIVES + 1:
-            note = "two drives, and only one end meets a street"
+        elif joins == 1 and not (fw and bw and len(set(fw) | set(bw)) > DRIVES):
+            # driven one way only, it would lead no trip anywhere
+            note = "only one end meets a street"
         elif st.one_person(set(fw) | set(bw)):
             note = ONE_PERSON
         done.append(line)
