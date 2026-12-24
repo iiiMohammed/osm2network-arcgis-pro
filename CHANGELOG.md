@@ -16,6 +16,11 @@ All notable changes are listed here. The format follows
 ### Added
 - `tools/gps_check.py` compares the travel times of both speed profiles with your own GPX tracks.
 
+### Fixed
+- Crossings, kerbs and gates on footpaths are closed to cars, and points on roads a mode cannot
+  use are closed to that mode. Before, a driving stop could be placed on such a point,
+  away from any driving road.
+
 ## [0.7.0] - 2026-12-24
 
 ### Added
