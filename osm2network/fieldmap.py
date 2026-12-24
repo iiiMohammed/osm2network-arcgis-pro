@@ -47,6 +47,9 @@ CLASS_WORDS = {
 }
 # FT, TF, N and B follow the Oneway convention of Esri street data (N: closed both ways)
 ONEWAY = {"ft": "yes", "f": "yes", "yes": "yes", "y": "yes", "1": "yes", "true": "yes", "oneway": "yes", "نعم": "yes",
+          "اتجاهواحد": "yes", "باتجاهواحد": "yes", "اتجاهين": "no", "باتجاهين": "no", "ذواتجاهين": "no",
+          "ثنائيالاتجاه": "no",
+          "احاديالاتجاه": "yes", "twodirections": "no", "onedirection": "yes", "bidirectional": "no", "بالاتجاهين": "no",
           "tf": "-1", "t": "-1", "-1": "-1", "reverse": "-1",
           "b": "no", "no": "no", "0": "no", "false": "no", "both": "no", "twoway": "no", "لا": "no"}
 YES_NO = {"yes": "yes", "y": "yes", "1": "yes", "true": "yes", "t": "yes", "نعم": "yes",
@@ -101,7 +104,7 @@ GLUED = (("oneway", ("oneway", "direction", "اتجاه")),
          ("maxspeed", ("speed", "سرعه")))
 
 
-def _by_words(field, values):
+def _by_words(field, values, label):
     """OSM key for a field whose name is not in KEYS, from the words in it and the values, or None."""
     words = set(_tokens(field))
     if not values or words & OTHER:
@@ -116,18 +119,23 @@ def _by_words(field, values):
     if words & CLASS or glued == "highway":
         # a class field has few values, and some of them say what kind of street it is
         few = len(set(values)) <= 40
-        return "highway" if few and any(_guess("highway", v) for v in set(values)) else None
+        return "highway" if few and any(_guess("highway", label(v)) for v in set(values)) else None
     if glued == "oneway":
         # a compass bearing or a list of places is not a driving direction
-        known = {v for v in set(values) if _guess("oneway", v)}
+        known = {v for v in set(values) if _guess("oneway", label(v))}
         return "oneway" if len(set(values)) <= 10 and known else None
     if glued == "maxspeed":
         return "maxspeed"
     return "lanes" if words & {"lanes", "lane", "مسارات"} else None
 
 
-def suggest(rows):
-    """Proposed mapping {"fields": {osm key: field}, "values": {osm key: {value: osm value or None}}}."""
+def suggest(rows, labels=None):
+    """Proposed mapping {"fields": {osm key: field}, "values": {osm key: {value: osm value or None}}}.
+
+    labels: {field: {code: description}} for fields that hold codes, such as a coded value domain. The
+    description says what a code means; the mapping still goes by the code.
+    """
+    labels = {f: {_text(c): str(d) for c, d in v.items()} for f, v in (labels or {}).items()}
     rows = list(rows)
     fields = list(rows[0]) if rows else []
     plain = {f: _plain(f) for f in fields}
@@ -148,11 +156,11 @@ def suggest(rows):
                 out[key] = hit
                 used.add(hit)
     for f in fields:
-        key = None if f in used else _by_words(f, filled[f])
+        key = None if f in used else _by_words(f, filled[f], lambda v, f=f: labels.get(f, {}).get(v, v))
         if key and key not in out:
             out[key] = f
             used.add(f)
-    values = {k: {v: _guess(k, v) for v in sorted({_text(r[f]) for r in rows} - {None})}
+    values = {k: {v: _guess(k, labels.get(f, {}).get(v, v)) for v in sorted({_text(r[f]) for r in rows} - {None})}
               for k, f in out.items() if k in CODED}
     return {"fields": out, "values": values}
 

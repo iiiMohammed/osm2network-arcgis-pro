@@ -66,3 +66,14 @@ def test_field_names_written_as_one_word():
     got = F.suggest(rows)
     assert got["fields"] == {"highway": "STREETCLASSIFICATION", "oneway": "TRAFFICDIRECTIONTYPE"}
     assert got["values"]["highway"] == {"طريق ثانوي": "secondary", "شوارع محلية": "residential", "7": None}
+
+
+def test_codes_are_read_from_their_descriptions():
+    rows = [{"ROADCLASSTYPE": k % 3, "TRAFFICDIRECTION": 1 + k % 2} for k in range(12)]
+    labels = {"ROADCLASSTYPE": {0: "طريق رئيسي", 1: "Local street", 2: "غير معروف"},
+              "TRAFFICDIRECTION": {1: "اتجاه واحد", 2: "اتجاهين"}}
+    got = F.suggest(rows, labels)
+    assert got["values"] == {"highway": {"0": "primary", "1": "residential", "2": None}, "oneway": {"1": "yes", "2": "no"}}
+    assert F.tags(rows[1], got) == {"highway": "residential", "oneway": "no"}
+    text = [{"TRAFFICDIRECTION": v} for v in ("اتجاه واحد", "اتجاهين")]
+    assert F.suggest(text)["values"]["oneway"] == {"اتجاه واحد": "yes", "اتجاهين": "no"}
