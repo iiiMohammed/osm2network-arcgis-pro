@@ -34,6 +34,10 @@ class OD:
         yield self.data[kind]
     def solve(self):
         assert self.travelMode == "driving mode" and self.ignoreInvalidLocations
+        if all(oy == -1 for _, (ox, oy) in self.data["o"]):   # off the network
+            return NS(solveSucceeded=False, solverMessages=lambda s: [
+                [-2147201018, "Location is unlocated."], [30024, "Solve returned a failure."],
+                [-2147200995, "Insufficient number of valid locations."]])
         if os.environ.get("FAKE_FAIL"):
             return NS(solveSucceeded=False, solverMessages=lambda s: [[30024, "Solve returned a failure."]])
         lines = []
@@ -83,6 +87,12 @@ def test_any_number_of_processes_gives_the_table_of_one(job):
     assert rows == one and notes == ["Solve did not find a solution."]
 
 
+def test_origins_off_the_network_do_not_fail_the_other_processes(job):
+    job["origins"] = ORIGINS[:1] + [(5, 0.0, -1.0)]
+    rows, notes = M.run_parts(job, 2, poll_s=0.01)
+    assert [len(r) for r in rows] == [2, 0] and "Location is unlocated." in notes
+
+
 def test_cutoff_and_count_reach_every_process(job):
     assert [r[:2] for r in _solve(dict(job, cutoff=1.0), 2)[0]] == [(7, 20), (3, 21), (4, 20)]
     assert [r[:2] for r in _solve(dict(job, destination_count=1), 2)[0]] == [(7, 20), (3, 21), (9, 22), (4, 20)]
@@ -105,7 +115,7 @@ def test_large_parts_are_solved_in_blocks(job, monkeypatch):
 def test_a_failed_process_fails_the_run_and_leaves_no_files(job, monkeypatch, tmp_path):
     monkeypatch.setenv("FAKE_FAIL", "1")
     monkeypatch.setattr(M.tempfile, "tempdir", str(tmp_path))
-    with pytest.raises(RuntimeError, match="Solve returned a failure"):
+    with pytest.raises(RuntimeError, match="failed .exit code 1.. Solve failed: Solve returned a failure"):
         M.run_parts(job, 2, poll_s=0.01)
     assert not list(tmp_path.glob("osm2network_od_*"))
 

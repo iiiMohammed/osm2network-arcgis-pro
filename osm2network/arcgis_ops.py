@@ -1661,10 +1661,15 @@ def solve_od_matrix(nd, origins, destinations, out_table, mode=od_matrix.DEFAULT
                "destinations_sr": end_sr, "cutoff": cutoff, "destination_count": destination_count}
         _progress("Solving %d x %d pairs in %d processes" % (len(start), len(end), count))
         t = time.time()
+        # By default a cancel ends a tool at the current line and the processes would go on. See
+        # https://doc.esri.com/en/arcgis-pro/latest/arcpy/geoprocessing_and_python/understanding-cancellation-behavior-in-script-tools.html
+        auto_cancel, arcpy.env.autoCancelling = arcpy.env.autoCancelling, False
         try:
-            parts, notes = od_matrix.run_parts(job, count, lambda: bool(getattr(arcpy.env, "isCancelled", False)))
+            parts, notes = od_matrix.run_parts(job, count, lambda: arcpy.env.isCancelled)
         except RuntimeError as ex:
-            raise arcpy.ExecuteError(str(ex)) from ex
+            raise arcpy.ExecuteError(str(ex)) from None
+        finally:
+            arcpy.env.autoCancelling = auto_cancel
         for note in notes[:20]:
             arcpy.AddWarning(note)
         if len(notes) > 20:

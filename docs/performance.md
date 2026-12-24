@@ -103,7 +103,15 @@ Findings and the defaults that follow from them:
 
   Each process used about 0.8 GB, and about 2.3 GB on the network of all Saudi Arabia, where one exact
   25 x 25 solve took 335 s. **Solve OD Cost Matrix in Parallel** starts new processes for each run, so
-  it pays off on large matrices. Four processes were not measured on the national network.
+  it pays off on large matrices. Riyadh, whole tool, median of 3:
+
+  | Matrix | 1 process | 2 | 4 |
+  |---|---|---|---|
+  | 25 x 25 | 28.8 s | 21.3 s | 22.5 s |
+  | 100 x 100 | 84.5 s | 51.0 s | 37.9 s |
+
+  On the smaller Al Khobar network 25 x 25 was fastest with one process (12.9 s, one run). Four
+  processes were not measured on the national network.
 - **Turn delays take about two thirds of an exact OD solve** (Al Khobar, 25 x 25: 6.2 s with the Turn
   Category evaluator, 2.1 s without). Leaving them out changes the results. Defining the same delays with
   3, 6 or 12 categories instead of 20 gave identical results and no gain.

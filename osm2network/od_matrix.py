@@ -22,7 +22,10 @@ DEFAULT_WORKERS = 4
 MAX_WORKERS = 32
 DEFAULT_MODE = "Driving"
 ORIGINS_PER_SOLVE = 1000   # keeps the memory of one solve bounded
-NO_SOLUTION = 30212        # "Solve did not find a solution." (Esri tool errors and warnings, 030212)
+# Solver codes for a part without any pair, not a fault. 30212 "Solve did not find a solution." (Esri
+# tool errors and warnings, 030212). -2147200995 "Insufficient number of valid locations": every
+# origin of the part is off the network (as returned by ArcGIS Pro 3.8).
+NO_PAIRS = {30212, -2147200995}
 DTYPE = np.dtype([("OriginOID", "i8"), ("DestinationOID", "i8"), ("DestinationRank", "i4"),
                   ("Total_Minutes", "f8"), ("Total_Kilometers", "f8")])
 
@@ -62,8 +65,9 @@ def run_parts(job, workers, cancelled=lambda: False, poll_s=0.2):
             failed = next((k for k, code in enumerate(codes) if code), None)
             if failed is not None:
                 logs[failed].seek(0)
-                raise RuntimeError("Process %d of %d failed (exit code %d):\n%s" % (
-                    failed + 1, workers, codes[failed], logs[failed].read()[-3000:].strip()))
+                raise RuntimeError("Process %d of %d failed (exit code %d). %s" % (
+                    failed + 1, workers, codes[failed], logs[failed].read()[-3000:].strip()
+                    or "It ended without a message, for example because memory ran out."))
             if None not in codes:
                 break
             if cancelled():
@@ -131,8 +135,8 @@ def solve_part(arcpy, job, part):
         notes = result.solverMessages(na.MessageSeverity.All)
         messages += [str(text) for _, text in notes]
         if not result.solveSucceeded:
-            # none of these origins reaches a destination: their pairs are left out, as in one solve
-            if any(abs(int(code)) == NO_SOLUTION for code, _ in notes):
+            # the pairs of these origins are left out, as in one solve of the whole matrix
+            if NO_PAIRS.intersection(int(code) for code, _ in notes):
                 continue
             raise RuntimeError("Solve failed: " + "; ".join(str(text) for _, text in notes))
         fields = ["OriginName", "DestinationName", "DestinationRank", "Total_Time", "Total_Distance"]
@@ -146,7 +150,10 @@ def main(argv):
     with open(path, encoding="utf-8") as f:
         job = json.load(f)
     import arcpy
-    rows, messages = solve_part(arcpy, job, part)
+    try:
+        rows, messages = solve_part(arcpy, job, part)
+    except RuntimeError as ex:
+        sys.exit(str(ex))   # the tool shows this text
     out = os.path.join(os.path.dirname(path), "part%d" % part)
     np.save(out + ".npy", rows, allow_pickle=False)
     with open(out + ".json", "w", encoding="utf-8") as f:
