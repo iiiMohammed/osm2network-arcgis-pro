@@ -316,6 +316,13 @@ TOOLS = {
             "footway under Class of Streets Without a Class.",
             "One line of yours can stand for both sides of a divided road. The two sides, their directions and the "
             "U-turns of OpenStreetMap are kept.",
+            "A new street that stops short of the street it points at is joined to it, up to 10 m away, when no car could "
+            "reach it otherwise or when it is one-way. Any other loose end may be a real dead end, so the join is only "
+            "suggested. A join never crosses another street or a median, and never meets a bridge, a tunnel, a motorway "
+            "or a trunk road.",
+            "The tool works out how likely each match with an OpenStreetMap street is, from the distance, the angle, the "
+            "name, the class and your other lines. A match below 50% gives OpenStreetMap neither a name nor a speed, and "
+            "is in the review points.",
             "When you choose your layer, the tool proposes which field holds the name, class, direction and speed "
             "limit, and what your values mean in OpenStreetMap. Check both tables before you run it. Values without "
             "an OSM value are listed as warnings.",
@@ -349,6 +356,13 @@ TOOLS = {
                             "map. An existing one is replaced.", None),
             "out_review": ("A point feature class (WGS 84) for the places to check, with a priority and what to do. "
                            "An existing one is replaced.", None),
+            "loose_ends": ("What to do with the end of a new street that points at another street up to 10 m away. Join "
+                           "where the network needs it (the default): when no car could reach the street otherwise, or "
+                           "when it is one-way. Join all: also ends that may be real dead ends, for a layer that you know "
+                           "stops short of its junctions. Do not join: only suggest.", None),
+            "out_links": ("A line feature class (WGS 84) with the link from each loose end to the street ahead, up to 25 m. "
+                          "status says whether it was joined or is only suggested, and reason says why. An existing one "
+                          "is replaced.", None),
         },
         "examples": [(
             "MergeStreetsWithOSM example (stand-alone script)",

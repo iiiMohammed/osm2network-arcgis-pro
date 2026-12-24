@@ -16,13 +16,13 @@ if _HERE not in sys.path:
 
 import osm2network  # noqa: E402
 from osm2network import publishing as pub, service_checks  # noqa: E402
-from osm2network import fieldmap, merge, osmwrite  # noqa: E402
+from osm2network import confidence, fieldmap, gaps, merge, osmwrite, pathmatch  # noqa: E402
 from osm2network import arcgis_ops, edges, lines, od_matrix, parking, quality, routing_services, rules, stations  # noqa: E402
 from osm2network import template, traffic  # noqa: E402
 
 # Pick up code edits without restarting Pro (Refresh the toolbox in Catalog).
-for _m in (rules, edges, fieldmap, osmwrite, merge, quality, stations, parking, lines, traffic, template, routing_services, pub,
-           service_checks, od_matrix, arcgis_ops):
+for _m in (rules, edges, fieldmap, osmwrite, confidence, gaps, pathmatch, merge, quality, stations, parking, lines, traffic,
+           template, routing_services, pub, service_checks, od_matrix, arcgis_ops):
     importlib.reload(_m)
 
 
@@ -606,6 +606,7 @@ class CheckOSMDataQuality(object):
 
 class MergeStreetsWithOSM(object):
     NAMES = {"Use my names": "user", "Keep OSM names": "osm"}
+    JOIN = {"Join where the network needs it": "needed", "Join all": "all", "Do not join": "none"}
 
     def __init__(self):
         self.label = "Merge Streets With OSM"
@@ -641,7 +642,13 @@ class MergeStreetsWithOSM(object):
         new = _param("out_streets", "Output New Streets (optional)", "DEFeatureClass", direction="Output", required=False)
         review = _param("out_review", "Output Review Points (optional)", "DEFeatureClass", direction="Output",
                         required=False)
-        return [osm, streets, out, fields, values, cls, names, new, review]
+        join = _param("loose_ends", "Loose Ends up to 10 m From a Street", "GPString", required=False)
+        join.filter.type = "ValueList"
+        join.filter.list = list(self.JOIN)
+        join.value = "Join where the network needs it"
+        links = _param("out_links", "Output Links of Loose Ends (optional)", "DEFeatureClass", direction="Output",
+                       required=False)
+        return [osm, streets, out, fields, values, cls, names, new, review, join, links]
 
     def updateParameters(self, parameters):
         streets, fields, values = parameters[1], parameters[3], parameters[4]
@@ -695,7 +702,8 @@ class MergeStreetsWithOSM(object):
         fields, values = self._tables(p)
         arcgis_ops.merge_streets(p[0].valueAsText, p[1].value, p[2].valueAsText, fields or None, values or None,
                                  p[5].valueAsText or "residential", self.NAMES.get(p[6].valueAsText, "user"),
-                                 p[7].valueAsText, p[8].valueAsText)
+                                 p[7].valueAsText, p[8].valueAsText, self.JOIN.get(p[9].valueAsText, "needed"),
+                                 p[10].valueAsText)
 
 
 class ImportOSMStations(object):

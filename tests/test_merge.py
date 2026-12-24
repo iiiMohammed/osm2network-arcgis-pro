@@ -6,6 +6,7 @@ import random
 import numpy as np
 import pytest
 
+from osm2network import confidence, gaps
 from osm2network import edges as E
 from osm2network import merge as M
 
@@ -310,6 +311,8 @@ def test_u_turn_only_in_the_users_data_joins_both_sides():
             for wid, end in ((1, 0), (2, -1)):
                 assert new[2][end] in next(w for w in ways if w[0] == wid)[2]
     _, (ways, _, _, _, rep) = run(divided(30), [([(300, -9), (300, 9)], U_TURN)])      # 6 m short
+    assert kinds(rep) == ["loose end joined to the street ahead"] * 2
+    _, (ways, _, _, _, rep) = run(divided(50), [([(300, -9), (300, 9)], U_TURN)])      # 16 m short
     assert kinds(rep) == ["near miss", "near miss", "new streets not connected"]
 
 
@@ -568,3 +571,114 @@ def test_nearest_segment_equals_a_plain_search(monkeypatch):
                 if d[g] <= 25:
                     assert abs(dist[k] - d[g]) < 1e-9 and abs(pos[k] - t[g] / index.len[g]) < 1e-9
     assert (seg >= 0).sum() > 50 and [len(x) for x in index.nearest(np.empty((0, 2)), 25.0)] == [0, 0, 0]
+
+
+def joined(ways, rep):
+    """OSM ways that share a node with a street that was added."""
+    new = {r for w in ways if w[0] < 0 for r in w[2]}
+    return {w[0] for w in ways if w[0] > 0 and set(w[2]) & new}
+
+
+STREET = {"highway": "residential"}
+AHEAD = [(10, STREET, [(0, 0), (400, 0)])]
+
+
+def test_a_street_that_stops_short_is_joined_only_when_nothing_else_reaches_it():
+    _, (ways, ids, lons, lats, rep) = run(AHEAD, [([(100, 8), (100, 150)], STREET)])
+    assert joined(ways, rep) == {10} and rep["not_connected"] == 0
+    (line, gap, made, why, _, place), = rep["links"]
+    assert (line, round(gap), made, why) == (0, 8, True, "not connected otherwise")
+    assert np.allclose(place, ll(100, 0), atol=1e-7)
+    # the same end on a street that has a connection may be a real dead end
+    user = [([(100, 8), (100, 150)], STREET), ([(100, 150), (300, 150)], STREET), ([(300, 150), (300, 0)], STREET)]
+    _, (ways, _, _, _, rep) = run(AHEAD, user)
+    assert [link[2:4] for link in rep["links"]] == [(False, "may be a dead end")]
+    assert kinds(rep) == ["near miss"]
+    _, (ways, _, _, _, rep) = run(AHEAD, user, join="all")
+    assert [link[2] for link in rep["links"]] == [True] and kinds(rep) == ["loose end joined to the street ahead"]
+    _, (ways, _, _, _, rep) = run(AHEAD, [([(100, 8), (100, 150)], STREET)], join="none")
+    assert not joined(ways, rep) and rep["not_connected"] == 1
+
+
+def test_a_one_way_street_cannot_be_a_dead_end():
+    user = [([(100, 8), (100, 150)], {"highway": "residential", "oneway": "yes"}), ([(100, 150), (300, 150)], STREET),
+            ([(300, 150), (300, 0)], STREET)]
+    _, (_, _, _, _, rep) = run(AHEAD, user)
+    assert [link[2:4] for link in rep["links"]] == [(True, "one-way street")]
+
+
+def test_a_loose_end_joins_the_first_street_ahead_and_never_crosses_it():
+    sides = [(1, {"highway": "primary", "oneway": "yes"}, [(0, 0), (400, 0)]),
+             (2, {"highway": "primary", "oneway": "yes"}, [(400, -9), (0, -9)])]
+    _, (ways, _, _, _, rep) = run(sides, [([(100, 7), (100, 150)], STREET)])
+    assert joined(ways, rep) == {1}         # the median stays closed
+
+
+@pytest.mark.parametrize("tags", [{"highway": "primary", "bridge": "yes"}, {"highway": "primary", "tunnel": "yes"},
+                                  {"highway": "motorway"}, {"highway": "trunk"}])
+def test_a_loose_end_is_not_joined_to_or_across_a_bridge_or_a_motorway(tags):
+    streets = [(1, tags, [(0, 0), (400, 0)]), (2, STREET, [(0, -2), (400, -2)])]
+    _, (ways, _, _, _, rep) = run(streets, [([(100, 6), (100, 150)], STREET)])
+    assert not joined(ways, rep) and "near miss" in kinds(rep)
+
+
+@pytest.mark.parametrize("slope,why", [(0.3, "beside"), (0.8, None)])
+def test_a_street_beside_the_end_is_not_ahead_of_it(slope, why):
+    at = {1: (0, 0), 2: (400, 0), 3: (100, 3 + 60 * slope), 4: (160, 3)}
+    ways = [(1, STREET, [1, 2]), (2, STREET, [3, 4])]
+    gap, = gaps.find(ways, at.get, [(1, -1)], 25.0, lambda tags: True, lambda tags: False)
+    assert gap.why == why and gap.kind == "street" and round(gap.angle) == round(math.degrees(math.atan(slope)))
+
+
+def test_two_ends_that_point_at_each_other_become_one_street():
+    streets = [(1, STREET, [(0, 0), (100, 0)]), (2, STREET, [(0, 0), (0, 300)])]
+    _, (ways, _, _, _, rep) = run(streets, [([(108, 1), (300, 1)], STREET)])
+    assert joined(ways, rep) == {1} and [link[2] for link in rep["links"]] == [True]
+    new = next(w for w in ways if w[0] < 0)
+    assert new[2][0] == ways[0][2][-1]      # the node where the OSM street stopped, no extra node
+
+
+def test_a_loop_that_ends_near_its_own_start_stays_as_it_is():
+    loop = [(100, 0), (100, 60), (130, 60), (130, 8)]
+    _, (ways, _, _, _, rep) = run(AHEAD, [(loop, STREET)], join="all")
+    assert rep["links"] == []               # cars get to that street anyway, 130 m further back
+
+
+def test_a_street_that_osm_closes_to_cars_further_on_is_not_joined_there():
+    streets = AHEAD + [(11, {"highway": "pedestrian"}, [(100, 0), (100, 8), (100, 60)])]
+    _, (ways, _, _, _, rep) = run(streets, [([(100, 0), (100, 60), (100, 150)], STREET)], join="all")
+    assert 10 not in joined(ways, rep) and not any(link[2] for link in rep["links"])
+
+
+def test_a_line_follows_one_street_and_not_the_nearest_point_of_two():
+    # the drawing swings towards the service road beside its street for 25 m
+    streets = [(1, {"highway": "tertiary", "name": "A"}, [(0, 0), (400, 0)]),
+               (2, {"highway": "service"}, [(0, 9), (400, 9)])]
+    line = [(0, 1), (180, 1), (190, 5), (205, 5), (215, 1), (400, 1)]
+    _, (ways, _, _, _, rep) = run(streets, [(line, {"name": "B"})], match_m=10.0, whole=True)
+    assert [w[1].get("name") for w in ways] == ["B", None]
+
+
+def test_the_confidence_model_learns_which_signs_say_something():
+    rnd = np.random.default_rng(1)
+    k = len(confidence.SIGNS)
+    match = rnd.random(3000) < 0.8
+    levels = np.where(match[:, None], rnd.random((3000, k)) < 0.05, rnd.random((3000, k)) < 0.7).astype(int) * 2
+    levels[:, 4] = rnd.integers(0, 3, 3000)         # the classes of this layer are random
+    levels[rnd.random(3000) < 0.2, 3] = -1          # one street in five has no name
+    model = confidence.learn(levels)
+    m, u = model[1][4]
+    assert abs(model[0] - 0.8) < 0.05 and np.all(np.abs(np.log(m / u)) < 0.35)
+    assert ((confidence.score(levels, model) > 0.5) == match).mean() > 0.97
+    assert confidence.learn(levels[:0])[0] == confidence.PRIOR
+
+
+def test_a_street_beside_a_known_one_is_unsure_and_changes_no_name():
+    # many lines teach the model what a match looks like; the last one is a new street drawn 9 m beside A
+    streets = [(k, {"highway": "residential", "name": "S%d" % k}, [(0, 100 * k), (400, 100 * k)]) for k in range(1, 40)]
+    user = [([(0, 100 * k + 1), (400, 100 * k + 1)], {"highway": "residential", "name": "S%d" % k}) for k in range(1, 40)]
+    new = ([(100, 109), (300, 109)], {"highway": "residential", "name": "S2"})
+    _, (ways, _, _, _, rep) = run(streets, user + [new], match_m=10.0)
+    assert rep["confidence"][len(user)] < 0.5 and min(rep["confidence"][k] for k in range(len(user))) > 0.9
+    assert ("unsure match with an OSM street", len(user)) in [i[:2] for i in rep["issues"]]
+    assert all(w[1]["name"] == "S%d" % w[0] for w in ways if w[0] > 0) and rep["renamed"] == 0

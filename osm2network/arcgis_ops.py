@@ -1324,7 +1324,7 @@ def _read_streets(streets, source, used, mapping, default_class, box, user, oids
 
 
 def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None, default_class="residential",
-                  names="user", out_streets=None, out_review=None):
+                  names="user", out_streets=None, out_review=None, join="needed", out_links=None):
     """Write a copy of an OSM file that also has the user's streets. Returns the merge report."""
     if field_table is None:
         field_table, value_table = suggest_streets(streets)
@@ -1352,7 +1352,7 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
 
     _progress("Reading OSM ways and nodes")
     try:
-        rep, added, issues = M.merge_file(osm_file, out_osm, read, M.Options(names=names), log=_msg)
+        rep, added, issues = M.merge_file(osm_file, out_osm, read, M.Options(names=names, join=join), log=_msg)
     except ValueError as e:
         raise arcpy.ExecuteError(str(e)) from None
     given = {k for k, _ in mapping["fields"].items()}
@@ -1371,7 +1371,17 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
                          "streets and were not used.")
     if rep["not_connected"]:
         arcpy.AddWarning("%d new streets are not connected to the network. See the review points." % rep["not_connected"])
+    made = sum(link[2] for link in rep["links"])
+    if rep["links"]:
+        _msg("Loose ends of new streets that point at another street: %d joined, %d only suggested"
+             % (made, len(rep["links"]) - made))
     wgs84 = arcpy.SpatialReference(4326)
+    if out_links:
+        _new_points_or_lines(out_links, "POLYLINE", _LINK_FIELDS)
+        with arcpy.da.InsertCursor(out_links, [f[0] for f in _LINK_FIELDS] + ["SHAPE@"]) as cur:
+            for n, gap, joined, why, a, b in rep["links"]:
+                line = arcpy.Polyline(arcpy.Array([arcpy.Point(*a), arcpy.Point(*b)]), wgs84)
+                cur.insertRow((None if n is None else oids[n], "joined" if joined else "suggested", round(gap, 1), why, line))
     if out_streets:
         _new_points_or_lines(out_streets, "POLYLINE", _STREET_FIELDS)
         with arcpy.da.InsertCursor(out_streets, [f[0] for f in _STREET_FIELDS] + ["SHAPE@"]) as cur:
@@ -1390,6 +1400,8 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
 
 _STREET_FIELDS = [("line_oid", "LONG", None, "Your line (object ID)"), ("highway", "TEXT", 30, "OSM class"),
                   ("name", "TEXT", 255, "Name"), ("oneway", "TEXT", 10, "One-way")]
+_LINK_FIELDS = [("line_oid", "LONG", None, "Your line (object ID)"), ("status", "TEXT", 10, "Joined or suggested"),
+                ("gap_m", "DOUBLE", None, "Gap (m)"), ("reason", "TEXT", 40, "Reason")]
 _REVIEW_FIELDS = [("priority", "SHORT", None, "Priority (1 first)"), ("issue", "TEXT", 80, "Issue"),
                   ("line_oid", "LONG", None, "Your line (object ID)"), ("detail", "TEXT", 50, "Meters or OSM way"),
                   ("advice", "TEXT", 255, "What to do")]

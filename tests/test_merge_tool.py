@@ -95,7 +95,10 @@ def test_dialog_never_writes_over_the_input(dialog):
     p[1].value, p[3].values = "layer", [["name", SimpleNamespace(value="N")], [None, None]]
     tool.execute(p, None)
     ops.merge_streets.assert_called_once_with("a.osm.pbf", "layer", "b.osm.pbf", [["name", "N"]], None, "residential",
-                                              "user", None, None)
+                                              "user", None, None, "needed", None)
+    p[9].value, p[10].value = "Join all", "g.gdb/links"
+    tool.execute(p, None)
+    assert ops.merge_streets.call_args.args[-2:] == ("all", "g.gdb/links")
 
 
 @pytest.fixture
@@ -170,6 +173,26 @@ def test_streets_with_coded_values_reach_the_output_file(ops, tmp_path):
     assert "ROADCLASS = 9" in warnings and "ROADCLASS = 3" not in warnings
     with pytest.raises(api.ExecuteError, match="no field OTHER"):
         ops.merge_streets(AMS, "layer", out, [["name", "OTHER"]])
+
+
+def test_links_of_loose_ends_are_written(ops, monkeypatch):
+    links = [(0, 8.04, True, "not connected otherwise", (4.9, 52.3), (4.9, 52.4)),
+             (None, 12.0, False, "may be a dead end", (4.8, 52.3), (4.8, 52.4))]
+    rep = {"links": links, "driving_speeds": 0, "speeds": 0, "outside": 0, "not_connected": 0}
+
+    def merge_file(osm, out, read, options, log):
+        assert options.join == "all"
+        read((0, 0, 1, 1))
+        return rep, [], []
+
+    monkeypatch.setattr(ops.M, "merge_file", merge_file)
+    monkeypatch.setattr(ops, "_read_streets", lambda *a: a[-1].append(77))
+    ops.arcpy.ListFields.return_value = [SimpleNamespace(name="N", type="String", domain="")]
+    ops.arcpy.da.ListSubtypes.return_value = {}
+    rows = ops.arcpy.da.InsertCursor.return_value.__enter__.return_value.insertRow
+    ops.merge_streets("a.osm", "layer", "b.osm", [["name", "N"]], join="all", out_links="g.gdb/links")
+    assert [c.args[0][:4] for c in rows.call_args_list] == [(77, "joined", 8.0, "not connected otherwise"),
+                                                            (None, "suggested", 12.0, "may be a dead end")]
 
 
 def test_wrong_tables_are_refused():

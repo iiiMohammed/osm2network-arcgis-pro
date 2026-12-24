@@ -18,7 +18,7 @@ from collections import Counter, defaultdict
 
 import numpy as np
 
-from . import edges as E, osmwrite, rules
+from . import confidence, edges as E, gaps, osmwrite, pathmatch, rules
 
 CAR = set(rules.OSRM_SPEEDS)
 MAJOR = {"motorway", "trunk", "primary"}
@@ -52,10 +52,14 @@ class Options(object):
     landing_m = 15.0    # the end of a footbridge or crossing joins the nearest walkable way up to this far
     path_m = 5.0        # the same for the loose end of any other path
     report_m = 25.0     # a loose end this close is reported as a possible missing link
+    join_m = 10.0       # a loose end that points at a street this close can be joined to it: "needed" joins it
+    join = "needed"     # only where the network needs it (see gaps.py), "all" always, "none" never
     weld_m = 0.5        # user vertices this close are one junction
     links = None        # True: add short links the user's data has and OSM lacks; False: only suggest them;
     #                     None: add them when the layer is drawn accurately (3 deviations within 6 m)
+    whole = True        # match a line as one path where it could follow more than one street
     paths = True        # a roughly drawn street is the same if OSM has the same path beside it
+    sure = 0.5          # a match less likely than this gives OSM neither a name nor a speed and is reported
     names = "user"      # "user": the user's names replace OSM's; "osm": they only fill empty ones
     bend = True         # then remove an offset that changes slowly over the layer (rubbersheeting)
     align = True        # remove a constant shift of the whole user layer first
@@ -333,6 +337,29 @@ def _match(s, u, sign, index, ok, flow, opt, maxd=None):
     return best
 
 
+def _whole_lines(match, s, u, start, sign, street, index, ok, flow, nodes, own, sigma, opt):
+    """Match again, as one path, the lines that could follow more than one street (see pathmatch.py).
+
+    Changes match in place. Only points that have a match get another one: this chooses between streets and
+    never decides whether a street is new.
+    """
+    for n in np.flatnonzero(street).tolist():
+        a, b = start[n], start[n + 1]
+        got = match[a:b]
+        if len(set(own[got[got >= 0]].tolist())) < 2:
+            continue        # one OSM way all along, or none
+        cells = set(map(tuple, np.floor(s[a:b] / CELL).astype(int).tolist()))
+        cand = np.unique(np.concatenate([index.around(i, j) for i, j in cells]))
+        cand = cand[ok[cand]]
+        f, g = flow[cand], sign[n]
+        # a one-way user street never matches an OSM street that runs one-way against it
+        allowed = np.column_stack([(f == 0) | (g == 0) | (f * g > 0), (f == 0) | (g == 0) | (f * g < 0)])
+        new = pathmatch.follow(s[a:b], u[a:b], cand, index.s, index.dir, index.len, nodes, allowed,
+                               opt.match_m, opt.angle, min(sigma, 5.0))
+        both = (got >= 0) & (new >= 0)
+        got[both] = new[both]
+
+
 class _Paths(object):
     """Is a user street the same as an OSM street, although pieces of it point elsewhere?
 
@@ -512,6 +539,8 @@ def merge(ways, ids, lons, lats, user, options=None, log=print):
     rep["user_lines"], rep["unusable"] = len(user), len(user) - len(keep)
     rep["new_ways"] = [keep[n] for n in rep["new_ways"]]
     rep["issues"] = [(k, None if n is None else keep[n], v, p) for k, n, v, p in rep["issues"]]
+    rep["confidence"] = {keep[n]: p for n, p in rep["confidence"].items()}
+    rep["links"] = [(None if link[0] is None else keep[link[0]],) + link[1:] for link in rep["links"]]
     if rep["unusable"]:
         log("left out %d user lines without a usable shape" % rep["unusable"])
     return out
@@ -666,6 +695,9 @@ def _merge(ways, ids, lons, lats, user, options, log):
         return got
 
     first_match = match(np.arange(len(all_s)))
+    if opt.whole:
+        _whole_lines(first_match, all_s, all_u, start, sign_of, street, index, car, flow, sp, own,
+                     max(spread, 3.0) / 3, opt)
     direct = [first_match[a:b].copy() for a, b in zip(start[:-1], start[1:])]
     taken[first_match[(first_match >= 0) & (sign_of[line_of] != 0)]] = True
     # a line between the two sides of a divided road stands for both, unless the user draws the sides as well
@@ -679,6 +711,7 @@ def _merge(ways, ids, lons, lats, user, options, log):
     wide_match = match(np.flatnonzero(np.isin(line_of, rough)), 15.0)
     paths = _Paths(index, sp, flow, direct, opt.step_m)
     meets = defaultdict(dict)       # user vertex -> {user line: OSM segments it follows there}
+    followed = np.full(len(all_s), -1)      # the OSM segment that each point of a known street follows
     shut_ends = set()       # (user line, position) where a new street meets a part that OSM closes to cars
 
     def opposed(n, q, u):
@@ -783,6 +816,7 @@ def _merge(ways, ids, lons, lats, user, options, log):
                 if two[a:b].any():
                     median.update(vid[n][k] for k in inside.tolist()
                                   if two[min(int(cum[k] / w), len(at) - 1)])
+                followed[start[n] + a:start[n] + b] = np.where(two[a:b] | closed[a:b], -1, seg[a:b])
                 for k in range(a, b):
                     for g in ((left[k], right[k]) if two[k] else (seg[k],)):
                         if g >= 0:
@@ -868,7 +902,7 @@ def _merge(ways, ids, lons, lats, user, options, log):
         g = at_end[k]
         points[k] = index.dir[g] * (1 if sp[g, 1] == k else -1), ways[own[g]][1]["highway"] == "service"
 
-    added = []
+    added, closed_off, piece_of = [], set(), {}
     degree = Counter(v for vs in vid for v in (vs[0], vs[-1]))
     meet, stuck = _meetings(lines, vid, user, twice, pieces, matched_at, degree, pool, car, opt, rep)
     for n, lo, hi, cum in pieces:       # a new street that starts where an OSM street stops
@@ -912,6 +946,7 @@ def _merge(ways, ids, lons, lats, user, options, log):
         for side, item in ((0, path[0]), (1, path[-1])):
             v = item[2]
             if v is None and (n, item[0]) in shut_ends:
+                closed_off.add((piece, side))
                 continue        # the rest of this street is for walking or cycling: it ends here
             tied = v is None or v in matched_at     # the user's own data joins a known street here
             if kind[n]:
@@ -1006,18 +1041,23 @@ def _merge(ways, ids, lons, lats, user, options, log):
         refs.append(last if last is not None else user_node(path[-1][1], path[-1][2]))
         refs = [r for k, r in enumerate(refs) if k == 0 or r != refs[k - 1]]
         if len(refs) >= 2:
+            piece_of[-(len(added) + 1)] = piece
             added.append((-(len(added) + 1), tags, refs))
             rep["new_ways"].append(n)
             rep["new"] += 1
             rep["new_km"] += (hi - lo) / 1000
 
+    pairs = _confidence(followed, first_match, all_s, all_u, line_of, user, ways, own, index, car, max(spread, 3.0) / 3)
+    weak = _weak(pairs, parts, opt, rep)
     silent = centre | {n for n, u in enumerate(unknown) if u}       # their direction is not the user's word
-    out = _apply_names(ways, own, a_pos, index.len, votes, user, ins, silent, opt.names, rep)
+    out = _apply_names(ways, own, a_pos, index.len, votes, user, ins, silent, opt.names, weak, rep)
     _side_links(ways, own, sp, taken, flow, index, votes, ids, node_xy, rep)
     out += added
     doubt = [n for n in doubt if n not in centre]
     out += _missing_links(out, doubt, lines, user, ids, node_xy, new_nodes, weld_node, len(added),
                           _Corners(vid, meets, segs, index, spread, sp, flow), car, unknown, opt, rep)
+    _join_gaps(out, {(w, side) for w, k in piece_of.items() for side in (0, 1) if (k, side) in closed_off},
+               ids, node_xy, new_nodes, opt, rep)
     _check_intact(ways, out)
     _islands(out, rep, new_nodes)
     if new_nodes:
@@ -1027,6 +1067,8 @@ def _merge(ways, ids, lons, lats, user, options, log):
         lats = np.concatenate([p[:, 1] / ky + lat0, lats])
     rep["issues"] = [(k, n, v, None if p is None else (p[0] / kx + lon0, p[1] / ky + lat0))
                      for k, n, v, p in rep["issues"]]
+    rep["links"] = [link[:4] + tuple((float(p[0] / kx + lon0), float(p[1] / ky + lat0)) for p in link[4:])
+                    for link in rep["links"]]
     rep["issues"].sort(key=lambda i: PRIORITY.get(i[0], 2))
     log("user lines: %d, same street %.1f km, new %.1f km in %d pieces, closed to cars in OSM %.1f km, "
         "renamed %d ways, to review %d"
@@ -1492,18 +1534,7 @@ def _check_intact(before, after):
 
 def _islands(ways, rep, new_nodes):
     """Report groups of new streets that no car can reach from the OSM network."""
-    up = {}
-
-    def top(r):
-        while up.setdefault(r, r) != r:
-            up[r] = up[up[r]]
-            r = up[r]
-        return r
-
-    for _, tags, refs in ways:
-        if tags.get("highway") in CAR:
-            for r in refs[1:]:
-                up[top(r)] = top(refs[0])
+    top = _Groups(ways).top
     count = Counter(top(refs[0]) for _, tags, refs in ways if tags.get("highway") in CAR)
     if not count:
         return
@@ -1547,6 +1578,219 @@ def _other_side(part, lo, hi, tags, ways, own, index, ok, flow, opt):
     return "-1" if along[0] > 0 else "yes"
 
 
+def _confidence(followed, direct, s, u, line_of, user, ways, own, index, car, sigma):
+    """[(user line, OSM way position, points, probability that the line is that street)] for the lines on a street.
+
+    The model is learned from these pairs and, for a sample of the lines, the other streets beside them.
+    """
+    kinds = [k for k in ("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential",
+                         "living_street", "service")]
+    names = {}
+
+    def name(tags):
+        got = names.get(id(tags))
+        if got is None:
+            got = names[id(tags)] = {norm_name(tags[k]) for k in ("name", "name:ar", "name:en") if tags.get(k)} - {""}
+        return got
+
+    def step(tags):
+        k = (tags.get("highway") or "").replace("_link", "")
+        return kinds.index(k) if k in kinds else None
+
+    def group(rows, seg, dist):
+        """Rows of points as pairs (user line, OSM way) with their levels."""
+        pair = np.column_stack([line_of[rows], own[seg]])
+        order = np.lexsort((pair[:, 1], pair[:, 0]))
+        rows, seg, dist, pair = rows[order], seg[order], dist[order], pair[order]
+        first = np.flatnonzero(np.r_[True, (pair[1:] != pair[:-1]).any(1)]) if len(pair) else np.zeros(0, int)
+        turn = np.degrees(np.arccos(np.clip(np.abs((u[rows] * index.dir[seg]).sum(1)), 0, 1)))
+        return rows, seg, dist, turn, pair, first, np.r_[first[1:], len(rows)] if len(first) else first
+
+    def levels(rows, seg, dist, beside, rival):
+        rows, seg, dist, turn, pair, first, last = group(rows, seg, dist)
+        out, keys = [], []
+        for a, b in zip(first.tolist(), last.tolist()):
+            n, w = pair[a].tolist()
+            mine, theirs = user[n][1], ways[w][1]
+            d, t = float(np.median(dist[a:b])), float(np.median(turn[a:b]))
+            x, y = name(mine), name(theirs)
+            c, e = step(mine), step(theirs)
+            near = rival[rows[a:b]]
+            out.append((int(np.searchsorted((sigma, 2 * sigma, 3 * sigma), d)), int(np.searchsorted((5, 12), t)),
+                        int(np.searchsorted((0.05, 0.3), 1 - float(beside[rows[a:b]].mean()))),
+                        -1 if not x or not y else 0 if x & y else 2 if x & around(n, w) else 1,
+                        -1 if c is None or e is None else min(abs(c - e), 2),
+                        2 if (near == 2).mean() > 0.5 else 1 if (near > 0).mean() > 0.5 else 0))
+            keys.append((n, w, b - a))
+        return np.array(out, int).reshape(-1, len(confidence.SIGNS)), keys
+
+    lookup = {}
+
+    def around(n, w):
+        """Names of the other streets within 30 m or so of a line."""
+        if n not in lookup:
+            cells = set(map(tuple, np.floor(s[line_of == n] / CELL).astype(int).tolist()))
+            near = {int(own[g]) for i, j in cells for g in index.around(i, j).tolist() if car[g]}
+            lookup[n] = near
+        return set().union(*(name(ways[k][1]) for k in lookup[n] if k != w))
+
+    rows = np.flatnonzero(followed >= 0)
+    if not len(rows):
+        return []
+    seg = followed[rows]
+
+    def rivals(rows, seg, dist):
+        """0: no other line at this place of the street, 1: another one further away, 2: another one closer."""
+        t = ((s[rows] - index.s[seg, :2]) * index.dir[seg]).sum(1)
+        place = np.column_stack([seg, np.floor(np.clip(t, 0, index.len[seg]) / 10.0).astype(int)])
+        _, at = np.unique(place, axis=0, return_inverse=True)
+        at = at.ravel()
+        order = np.lexsort((dist, at))
+        first = order[np.r_[True, at[order][1:] != at[order][:-1]]]
+        closest = np.empty(at.max() + 1, int)
+        closest[at[first]] = line_of[rows[first]]
+        several = np.zeros(at.max() + 1, bool)
+        several[at[line_of[rows] != closest[at]]] = True
+        out = np.zeros(len(s), int)
+        out[rows] = np.where(~several[at], 0, np.where(closest[at] == line_of[rows], 1, 2))
+        return out
+
+    dist = index.offset(s[rows], seg)
+    beside = direct >= 0
+    mine, keys = levels(rows, seg, dist, beside, rivals(rows, seg, dist))
+    # the other streets beside a sample of the lines: what a wrong match looks like
+    some = np.isin(line_of, np.random.default_rng(1).permutation(np.unique(line_of[rows]))[:3000]) & (followed >= 0)
+    k = np.flatnonzero(some)
+    others = np.zeros((0, len(confidence.SIGNS)), int)
+    pick = []
+    for side in (1, -1):        # beside the street, on either side
+        q = s[k] + np.column_stack([-u[k][:, 1], u[k][:, 0]]) * side * 17.0
+        g, _, _ = index.nearest(q, 15.0, u[k], 30.0, car)
+        m = (g >= 0) & (own[g] != own[followed[k]])
+        pick.append((k[m], g[m]))
+    r, g = (np.concatenate(v) for v in zip(*pick))
+    if len(r):
+        others, _ = levels(r, g, index.offset(s[r], g), np.ones(len(s), bool), np.where(followed >= 0, 2, 0))
+    model = confidence.learn(np.vstack([mine, others]))
+    p = confidence.score(mine, model)
+    return [key + (q,) for key, q in zip(keys, p.tolist())]
+
+
+def _weak(pairs, parts, opt, rep):
+    """The pairs of _confidence that are not sure enough: (user line, way). Lines that mostly are, are reported."""
+    weak, total, low, chance = set(), Counter(), Counter(), Counter()
+    for n, w, c, p in pairs:
+        total[n] += c
+        chance[n] += c * p
+        if p < opt.sure:
+            weak.add((n, w))
+            low[n] += c
+    rep["confidence"] = {n: round(chance[n] / c, 3) for n, c in total.items()}
+    for n, c in low.items():
+        if c > 0.5 * total[n]:
+            s, likely = parts[n][1], "%d%%" % round(100 * chance[n] / total[n])
+            rep["issues"].append(("unsure match with an OSM street", n, likely, s[len(s) // 2]))
+    return weak
+
+
+def _join_gaps(ways, closed_off, ids, node_xy, new_nodes, opt, rep):
+    """Join loose ends of new streets to the street straight ahead, where the network needs it (see gaps.py).
+
+    Changes the list of ways in place. A join is made when the end belongs to streets that no car can reach
+    otherwise, or to a one-way street, which cannot have a dead end. All other ends may be real dead ends and
+    are only suggested, unless options.join says otherwise. rep["links"]: [(user line, metres, joined or not, reason, from, to)].
+    """
+    rep["links"] = []
+
+    def at(r):
+        if r < 0:
+            return new_nodes[-r - 1]
+        k = int(np.searchsorted(ids, r))
+        return node_xy[k] if k < len(ids) and ids[k] == r else None
+
+    def is_car(tags):
+        return tags.get("highway") in CAR
+
+    def is_closed(tags):
+        return _bridge(tags) or tags.get("highway") in NO_NEW_JUNCTION
+
+    count = Counter()       # a street that goes on as a footpath has a real dead end for cars
+    for _, tags, refs in ways:
+        if "highway" in tags:
+            count.update(refs[1:-1] * 2 + [refs[0], refs[-1]])
+    ends = [(w, end) for w, (wid, tags, refs) in enumerate(ways) for end in (0, -1)
+            if wid < 0 and is_car(tags) and not _bridge(tags) and count[refs[end]] == 1
+            and (wid, 0 if end == 0 else 1) not in closed_off]
+    found = gaps.find(ways, at, ends, opt.report_m, is_car, is_closed)
+    groups = _Groups(ways)
+    line_of = dict(zip((w[0] for w in ways if w[0] < 0), rep["new_ways"]))
+    puts, extend, done = defaultdict(list), {}, set()
+    for g in sorted((g for g in found if g.why is None), key=lambda g: (g.gap, g.node)):
+        w, seg, t = g.target
+        refs = ways[w][2]
+        if g.node in done or (g.kind == "end" and refs[seg + (t > 0.5)] in done):
+            continue        # the other end has found this one
+        apart = groups.top(g.node) != groups.top(refs[seg])
+        reason = ("not connected otherwise" if apart else
+                  "one-way street" if rules.oneway(ways[g.way][1]) != "B" else None)
+        joined = g.gap <= opt.join_m and (opt.join == "all" or opt.join == "needed" and bool(reason))
+        n = line_of.get(ways[g.way][0])
+        rep["links"].append((n, g.gap, joined, reason or "may be a dead end", g.point, g.place))
+        if not joined:
+            continue
+        size = float(np.hypot(*(np.array(at(refs[seg + 1])) - at(refs[seg]))))
+        if t * size <= gaps.NODE_M and t <= 0.5:
+            node = refs[seg]
+        elif (1 - t) * size <= gaps.NODE_M:
+            node = refs[seg + 1]
+        else:
+            new_nodes.append(np.array(g.place))
+            node = -len(new_nodes)
+            puts[w].append((seg + t, node))
+        extend[g.way, g.end] = node
+        done.update((g.node, node))
+        groups.join(g.node, refs[seg])
+    for w in {w for w, _ in extend} | set(puts):
+        wid, tags, refs = ways[w]
+        more, new = sorted(puts.get(w, ())), []
+        for k, r in enumerate(refs):
+            new.append(r)
+            new += [node for pos, node in more if k <= pos < k + 1]
+        new = [extend[k] for k in [(w, 0)] if k in extend] + new + [extend[k] for k in [(w, -1)] if k in extend]
+        ways[w] = wid, tags, new
+    # the first look only measured distances; say what became of these ends
+    ends = {(round(float(p[0]), 2), round(float(p[1]), 2)) for _, _, joined, _, p, _ in rep["links"] if joined}
+    rep["issues"] = [i for i in rep["issues"] if i[0] != "near miss" or
+                     (round(float(i[3][0]), 2), round(float(i[3][1]), 2)) not in ends]
+    seen = {(round(float(i[3][0]), 2), round(float(i[3][1]), 2)) for i in rep["issues"] if i[0] == "near miss"}
+    for n, gap, joined, _, p, _ in rep["links"]:
+        if joined:
+            rep["issues"].append(("loose end joined to the street ahead", n, round(gap, 1), p))
+        elif (round(float(p[0]), 2), round(float(p[1]), 2)) not in seen:
+            rep["issues"].append(("near miss", n, round(gap, 1), p))
+
+
+class _Groups(object):
+    """Which streets hang together for cars, directions apart."""
+
+    def __init__(self, ways):
+        self.up = {}
+        for _, tags, refs in ways:
+            if tags.get("highway") in CAR:
+                for r in refs[1:]:
+                    self.join(r, refs[0])
+
+    def top(self, r):
+        up = self.up
+        while up.setdefault(r, r) != r:
+            up[r] = up[up[r]]
+            r = up[r]
+        return r
+
+    def join(self, a, b):
+        self.up[self.top(a)] = self.top(b)
+
+
 def _side_links(ways, own, sp, taken, flow, index, votes, ids, node_xy, rep):
     """Report short OSM streets, such as U-turns, between two sides of a road that the user draws without them."""
     on = defaultdict(set)
@@ -1564,17 +1808,21 @@ def _side_links(ways, own, sp, taken, flow, index, votes, ids, node_xy, rep):
                                   node_xy[np.searchsorted(ids, refs[0])]))
 
 
-def _apply_names(ways, own, a_pos, seg_len, votes, user, ins, quiet, names, rep):
+def _apply_names(ways, own, a_pos, seg_len, votes, user, ins, quiet, names, weak, rep):
     """New nodes and user values on OSM ways. A way is cut where a value changes; all parts keep its id.
 
     Names and speed limits come from the user. A different street class or direction is only
-    reported: taking it over could close or open a street by mistake.
+    reported: taking it over could close or open a street by mistake. weak: (user line, way) that are not
+    sure enough to take anything over.
     """
     def ramp(tags):
         return (tags.get("highway") or "").endswith("_link")
 
     by_way, differs = defaultdict(dict), {}
     for g, c in votes.items():
+        c = Counter({n: v for n, v in c.items() if (n, int(own[g])) not in weak})
+        if not c:
+            continue
         n = c.most_common(1)[0][0]
         mine = user[n][1]
         if ramp(ways[own[g]][1]) != ramp(mine) and mine.get("highway"):
@@ -1652,6 +1900,8 @@ ADVICE = {
     "new streets not connected": "No car can reach this group of new streets. Extend a line to the street it should join.",
     "end not connected": "The street ends on a known street, but no place to join it was found. Check the junction.",
     "near miss": "The new street ends close to an OSM street. Extend it if the two meet.",
+    "loose end joined to the street ahead": "The street stopped short of the one it points at. Check that cars can "
+                                            "get through.",
     "OSM street ends near your street": "Extend your street, or the OSM street, if the two meet.",
     "joined in your data, not in OSM": "OSM has a gap where your street goes through. Check it, and fix OSM if you are right.",
     "not joined across a one-way or divided OSM road": "Your street crosses a divided road. Is there an opening in the median?",
@@ -1663,6 +1913,8 @@ ADVICE = {
                              "If cars may drive there, correct OSM and run the tool again.",
     "direction taken from the other side of the road": "Your line has no direction. It runs against the side OSM has.",
     "far from the OSM street, taken as the same": "No other line of yours is closer to that OSM street. Is it another street?",
+    "unsure match with an OSM street": "Is this the same street? Its name and speed were not used. The detail "
+                                       "is how likely it is.",
     "class differs": "The class of OSM was kept.",
     "crosses a highway, not joined": "New streets never open a junction on a motorway or trunk road.",
     "passes over or under": "Crossed without a junction, because one of the two is a bridge or a tunnel.",
@@ -1710,6 +1962,8 @@ def merge_file(source, target, user, options=None, log=print):
         return list(zip(lo[k].tolist(), la[k].tolist()))
 
     added = [w for w in out if w[0] < 0]
+    rep["links"] = [(None if link[0] is None else near[link[0]],) + link[1:] for link in rep["links"]]
+    rep["confidence"] = {near[n]: p for n, p in rep["confidence"].items()}
     streets = [(near[n], tags, at(refs)) for n, (_, tags, refs) in zip(rep["new_ways"], added)]
     place = {}
     for w, _, refs in ways:
