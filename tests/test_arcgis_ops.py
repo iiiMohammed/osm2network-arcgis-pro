@@ -442,3 +442,36 @@ def test_only_the_toolbox_signposts_are_replaced(ops):
     assert not ops._owns_signposts("", roads)
     ops.arcpy.Exists.return_value = False
     assert not ops._owns_signposts(own, roads)
+
+
+def test_park_and_walk_takes_the_fastest_place_and_a_real_walk_within_the_limit(ops):
+    api = ops.arcpy
+    api.ListFields.return_value = [SimpleNamespace(name=n) for n in ops.K.FIELD_NAMES]
+    tables = [[(1, "p1", "way/1", "A", 40), (2, "p2", "way/2", "B", None), (3, "p3", "way/3", "C", None),
+               (4, "p4", "way/4", "D", None)],
+              [(10, "o10")], [(20, "d20"), (21, "d21")]]
+    api.da.SearchCursor.side_effect = [MagicMock(__enter__=MagicMock(return_value=t)) for t in tables]
+    api.CheckExtension.return_value = "Available"
+    api.nax.GetTravelModes.return_value = {"Walking": "walking", "Driving": "driving"}
+    answers = {"OriginDestinationCostMatrix": [[("1", "20", 9.0), ("2", "20", 1.0), ("3", "20", 11.0)],
+                                               [("10", "1", 3.0), ("10", "2", 8.0)]],
+               "ClosestFacility": [[("10", "2", 8.0, 6.0, "drive")], [("2", "20", 1.0, 0.1, "walk")]]}
+    solvers = []
+    for name, results in answers.items():
+        made = [MagicMock() for _ in results]
+        for solver, rows in zip(made, results):
+            solver.solve.return_value.solverMessages.return_value = []
+            solver.solve.return_value.searchCursor.return_value.__enter__.return_value = rows
+        getattr(api.nax, name).side_effect = made
+        solvers += made
+    ops._gap = lambda *_: 0.0
+    ops._lonlat = lambda shape: (0.0 if shape != "p4" else 1.0, 0.0)
+    assert ops.park_and_walk("nd", "origins", "goals", "lots", "gdb/out", 10.0, 1) == (1, 2)
+    cursor = api.da.InsertCursor.return_value.__enter__.return_value
+    assert [c.args[0] for c in cursor.insertRow.call_args_list] == [
+        (10, 20, 1, "Drive", "way/2", "B", None, 8.0, 6000.0, 9.0, 0.0, "drive"),
+        (10, 20, 1, "Walk", "way/2", "B", None, 1.0, 100.0, 9.0, 0.0, "walk")]
+    assert [s.travelMode for s in solvers] == ["walking", "driving", "driving", "walking"]
+    assert [r[0] for r in _inserted(solvers[0])] == ["1", "2", "3", "20", "21"]     # D is 100 km away
+    assert _inserted(solvers[1]) == [("10", "o10"), ("1", "p1"), ("2", "p2")]       # C is too far to walk
+    assert "1 trips have no parking place" in api.AddWarning.call_args.args[0]

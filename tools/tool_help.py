@@ -472,7 +472,7 @@ TOOLS = {
             "straight line. Each station appears once per origin, with its best entrance.",
             "The routes avoid private roads where they can, like every route of the travel mode.",
             "By car, the route ends on the road nearest to the entrance or stop. The tool does not look "
-            "for parking.",
+            "for parking; Drive, Park and Walk does.",
             "origin_gap and end_gap give the straight distance between the route and the origin or the "
             "station. A large value means that OpenStreetMap has no road or path there, and that part "
             "is not in the travel time.",
@@ -503,6 +503,77 @@ TOOLS = {
             'arcpy.osm2network.FindNearestStations(\n'
             '    gdb + r"\\OSM\\OSM_ND", gdb + r"\\Homes", gdb + r"\\Stations", gdb + r"\\ToMetro",\n'
             '    "Walking", 3, 20, ["Metro"])\n',
+        )],
+    },
+    "ImportParking": {
+        "summary": "Writes the parking places of an OpenStreetMap file and of your own layer as points that a car "
+                   "can reach and leave on foot.",
+        "usage": [
+            "The points are the parking places of Drive, Park and Walk. The network is not changed.",
+            "Give your own layer to add places that OpenStreetMap does not have. It can hold points, lines or areas. "
+            "A place that both have is written once, with your name and number of spaces.",
+            "A point lies where routes end: on a road inside the area, else at its mapped entrance, else on the nearest "
+            "road within 50 m. The reached and gap_m fields show which rule was used and how far the place is.",
+            "Places that are private or have no road near them are written with usable = 0. Drive, Park and Walk leaves "
+            "them out. Places for customers count as usable.",
+            "Use a definition query or a selection to leave out places of your layer, for example those for staff.",
+            "Use the OSM file that the network was made from, but not one that was filtered to roads: it has no "
+            "parking places. No network dataset or extension is needed.",
+        ],
+        "tags": ["parking", "car park", "park and ride", "OpenStreetMap", "own data"],
+        "params": {
+            "in_osm_file": _OSM_FILE,
+            "out_parking": ("The point feature class to write (WGS 84). An existing one is replaced.", None),
+            "in_parking": ("Your parking places as points, lines or areas, in any coordinate system. For a car park "
+                           "with one way in, a point at the entrance is best.", None),
+            "name_field": ("The field of your layer with the name of the parking place.", None),
+            "capacity_field": ("The field of your layer with the number of parking spaces.", None),
+        },
+        "examples": [(
+            "ImportParking example (stand-alone script)",
+            "Writes the parking places of OpenStreetMap and of a city layer.",
+            _IMPORT +
+            'arcpy.osm2network.ImportParking(\n'
+            '    r"C:\\GIS\\City\\city.osm.pbf", r"C:\\GIS\\City\\City.gdb\\Parking",\n'
+            '    r"C:\\GIS\\City\\City.gdb\\CarParks", "NAME", "SPACES")\n',
+        )],
+    },
+    "DriveParkAndWalk": {
+        "summary": "Finds for each trip the parking place with the shortest drive and walk together, and saves both "
+                   "routes.",
+        "usage": [
+            "Every origin is a trip to every destination. The best parking place can be a little farther from the "
+            "destination when it is much faster to drive to.",
+            "The result has two lines for each trip and parking place: leg is Drive or Walk. total_min is the time of "
+            "both together.",
+            "The time to look for a free space and to park is not included. The tool does not know whether a place is "
+            "full. Set Parking Places per Trip above 1 to see the next best places.",
+            "A definition query on the parking layer limits the places, for example capacity >= 50 or fee = 'no'.",
+            "end_gap is the straight distance from the end of a line to the parking place or the destination. A large "
+            "value means that OpenStreetMap has no road or path there.",
+            "Requires the Network Analyst extension.",
+        ],
+        "tags": ["parking", "car park", "driving", "walking", "park and walk"],
+        "params": {
+            "in_network": ("A network dataset made by this toolbox.", None),
+            "in_origins": ("The points where the trips start. Selected features or a layer filter limit the points "
+                           "used.", None),
+            "in_destinations": ("The points where the trips end, such as shops, clinics or offices.", None),
+            "in_parking": ("The points written by Import Parking.", None),
+            "out_routes": ("The line feature class to write. An existing one is replaced. origin_id and dest_id hold "
+                           "the ObjectID of the origin and the destination, and rank is 1 for the fastest place.", None),
+            "max_walk": ("Leave out parking places that are a longer walk from the destination than this many minutes. "
+                         "Default: 10.", None),
+            "parking_count": ("How many parking places to save for each trip (1 to 20). Default: 1.", None),
+        },
+        "examples": [(
+            "DriveParkAndWalk example (stand-alone script)",
+            "Finds the 3 best parking places for each trip from the homes to the clinics.",
+            _IMPORT + 'arcpy.CheckOutExtension("Network")\n'
+            'gdb = r"C:\\GIS\\City\\City.gdb"\n'
+            'arcpy.osm2network.DriveParkAndWalk(\n'
+            '    gdb + r"\\OSM\\OSM_ND", gdb + r"\\Homes", gdb + r"\\Clinics", gdb + r"\\Parking", gdb + r"\\Trips",\n'
+            '    10, 3)\n',
         )],
     },
     "DownloadOSMExtract": {

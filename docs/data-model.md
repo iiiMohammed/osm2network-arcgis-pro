@@ -561,6 +561,29 @@ the Avoid restrictions finds such stations, and the ranking is by real travel ti
 the entrance or stop: walking inside the station and waiting are not included. `origin_gap` and
 `end_gap` are the straight distances that the route does not cover.
 
+## Parking
+
+**Import Parking** writes one point per parking place. It reads
+[`amenity=parking`](https://wiki.openstreetmap.org/wiki/Tag:amenity%3Dparking) as a way, a multipolygon
+or a node, and [`amenity=parking_entrance`](https://wiki.openstreetmap.org/wiki/Tag:amenity%3Dparking_entrance).
+An entrance in an area, or within 5 m of it, belongs to that area. Any other entrance is a place of its own.
+
+- **Where routes end.** The middle of an area can be nearer to a street behind a wall than to its own way
+  in. The point is therefore on a road inside the area, a service road first (`reached` = `inside`).
+  Without one it is on the road nearest to the mapped entrance (`entrance`), or else nearest to the place
+  (`road`). Only connected roads for cars and people on foot count. 50 m is the farthest; the value is a
+  choice of this tool. `gap_m` is the distance from the place to the point.
+- **Who may park.** `usable` is 0 for the [`access`](https://wiki.openstreetmap.org/wiki/Key:access) values
+  `private`, `no`, `permit`, `employees`, `residents`, `delivery`, `military`, `agricultural` and `forestry`,
+  and for places without a road. `customers` and places without the tag are used.
+- **Your own layer.** Your place and one of OpenStreetMap are the same when the middle of one lies in the
+  area of the other, or when two points are within 30 m. Your name and number of spaces count, and
+  OpenStreetMap fills in the rest.
+
+**Drive, Park and Walk** solves two cost matrices: on foot from the parking places to the destinations up to
+the longest walk, and by car from the origins to those places. For each trip it takes the place with the
+smallest sum. Looking for a free space, parking and fees are not part of the time.
+
 ## Not included (yet)
 
 - Conditional turn restrictions.

@@ -302,6 +302,18 @@ If OpenStreetMap has no stops for your bus lines and you have the agency's lines
 **Stations** > **Order Stops Along Lines** on them. Each direction must be one line, drawn in the
 direction of travel.
 
+### Drive, park and walk
+
+1. Run **Parking** > **Import Parking** on the same OSM file, not one that was filtered to roads. If
+   you have your own parking layer (points, lines or areas), add it: your places are added to those of
+   OpenStreetMap, and a place that both have is written once.
+2. Look at the points with `usable` = 0. They are private, or no road is near them.
+3. Run **Parking** > **Drive, Park and Walk** with the network, your origins, your destinations and the
+   parking points. Choose the longest walk and how many places to save for each trip.
+
+Each trip has a line for the drive and one for the walk, and `total_min` is the time of both. The time
+to look for a free space is not included. The rules are in the [data model](data-model.md#parking).
+
 ### Add your own streets
 
 Does your city have newer streets, or better names, than OpenStreetMap? Merge them into the OSM
