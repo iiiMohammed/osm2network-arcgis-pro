@@ -198,7 +198,10 @@ def read_lines(path, types=TYPES, log=print):
     ways, way_tags = {}, {}
     for wid, tags, refs in rd.read_ways(path, bool):  # members can have any tag, so filter on the id
         if wid in wanted_ways and refs:
-            ways[wid], way_tags[wid] = refs, tags
+            # Merge Streets With OSM cuts a way where its name or speed changes; the parts keep its id, in order
+            before = ways.get(wid)
+            ways[wid] = before + refs[1:] if before and before[-1] == refs[0] else refs
+            way_tags.setdefault(wid, tags)
     at = {}
     for ids, lons, lats in rd.read_nodes(path, stop_nodes | {r for refs in ways.values() for r in refs}):
         at.update(zip(ids, zip(lons, lats)))

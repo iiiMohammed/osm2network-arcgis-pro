@@ -76,6 +76,16 @@ def test_parts_outside_the_file_are_counted(tmp_path):
     assert (values["from_stop"], values["to_stop"]) == ("Start", None)
 
 
+def test_a_way_cut_by_the_street_merge_keeps_its_whole_course(tmp_path):
+    street = {"highway": "residential"}
+    path = write(tmp_path, [(k, 200 * k, {}) for k in range(1, 5)],
+                 [(10, [1, 2], dict(street, name="A")), (10, [2, 3], dict(street, name="B")), (11, [4, 3], street)],
+                 [(20, [member("way", 10), member("way", 11)], dict(ROUTE, route="bus")),
+                  (21, [member("way", 11), member("way", 10)], dict(ROUTE, route="bus"))])
+    got = read(path)
+    assert [[len(p) for p in got[k].parts] for k in (20, 21)] == [[4], [4]]
+
+
 def test_ways_with_a_gap_stay_apart():
     assert L._join([[1, 2], [3, 2], [5, 6]]) == [[1, 2, 3], [5, 6]]
     assert L._join([[2, 1], [2, 3]]) == [[1, 2, 3]]
