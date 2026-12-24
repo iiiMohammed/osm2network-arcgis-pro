@@ -399,3 +399,37 @@ def test_a_layer_bent_by_some_metres_is_straightened():
     data = osm(streets)
     rep = M.merge(*data, [([ll(*p) for p in pts], t) for pts, t in user], log=quiet)[4]
     assert rep["bent"] and rep["new"] == 0 and rep["match_m"] == 6.0
+
+
+def new_district(user):
+    """Added streets as lists of node ids, all well away from the only OSM street."""
+    _, (ways, _, _, _, rep) = run([(1, {"highway": "residential"}, [(0, 0), (900, 0)])], user)
+    return [w[2] for w in ways if w[0] < 0], rep
+
+
+def test_new_streets_that_cross_without_a_common_vertex_are_joined():
+    street = {"highway": "residential"}
+    user = [([(100, 0), (100, 400)], street), ([(0, 200), (300, 200)], street), ([(200, 198), (200, 400)], street),
+            ([(250, 202), (250, 400)], street)]
+    new, rep = new_district(user)
+    assert set(new[0]) & set(new[1]) and rep["crossings_joined"] == 2       # a crossing, and an end drawn too far
+    assert set(new[1]) & set(new[2]) and new[3][0] in new[1]                # and an end drawn too short
+    assert "new streets not connected" not in kinds(rep)
+    new, rep = new_district(user[:1] + [(user[1][0], dict(street, bridge="yes"))])
+    assert not set(new[0]) & set(new[1]) and "passes over or under" in kinds(rep)
+
+
+def test_a_crossing_without_a_vertex_is_a_bridge_in_a_layer_that_marks_its_junctions():
+    street = {"highway": "residential"}
+    grid = [([(x, y) for y in range(0, 801, 100)], street) for x in range(100, 801, 100)]
+    grid += [([(x, y) for x in range(100, 801, 100)], street) for y in range(100, 801, 100)]
+    new, rep = new_district(grid + [([(150, 150), (150, 350)], street)])
+    assert "crossings_joined" not in rep and kinds(rep).count("passes over or under") == 2
+
+
+def test_a_street_that_strays_from_osm_in_one_part_is_not_added_there():
+    streets = [(1, {"highway": "residential"}, [(0, 0), (600, 0)]), (2, {"highway": "residential"}, [(0, 100), (600, 100)])]
+    user = [([(0, 0), (200, 0), (260, 13), (340, 13), (400, 0), (600, 0)], {"highway": "residential"}),
+            ([(0, 100), (600, 100)], {"highway": "residential"})]
+    _, (_, _, _, _, rep) = run(streets, user)
+    assert rep["new"] == 0

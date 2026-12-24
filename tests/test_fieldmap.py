@@ -58,3 +58,11 @@ def test_fields_are_found_from_their_words_and_values():
     assert got["fields"] == {"name:ar": "STR_NAME_A", "name:en": "STR_NAME_E", "highway": "Street_Classification"}
     assert got["values"]["highway"] == {"Primary Road": "primary", "02 - Local street": "residential",
                                          "طريق رئيسي": "primary", "Other": None}
+
+
+def test_field_names_written_as_one_word():
+    rows = [{"STREETCLASSIFICATION": ["طريق ثانوي", "شوارع محلية", "7"][k % 3], "TRAFFICDIRECTIONTYPE": "FT TF B".split()[k % 3],
+             "SURFACETYPE": "asphalt", "DIRECTIONDEGREES": str(k * 9)} for k in range(30)]
+    got = F.suggest(rows)
+    assert got["fields"] == {"highway": "STREETCLASSIFICATION", "oneway": "TRAFFICDIRECTIONTYPE"}
+    assert got["values"]["highway"] == {"طريق ثانوي": "secondary", "شوارع محلية": "residential", "7": None}

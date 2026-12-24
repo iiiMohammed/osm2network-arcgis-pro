@@ -77,6 +77,7 @@ class _Index(object):
             for c_ in got:
                 cells[c_].append(k)
         self.cells = {c: np.array(v) for c, v in cells.items()}
+        self.near = {}
         d = segs[:, 2:] - segs[:, :2]
         self.len = np.hypot(d[:, 0], d[:, 1])
         self.dir = d / np.maximum(self.len, 1e-9)[:, None]
@@ -87,6 +88,12 @@ class _Index(object):
         return np.abs(d[:, 0] * self.dir[seg, 1] - d[:, 1] * self.dir[seg, 0])
 
     def around(self, i, j, r=1):
+        hit = self.near.get((i, j, r))
+        if hit is None:
+            hit = self.near[(i, j, r)] = self._around(i, j, r)
+        return hit
+
+    def _around(self, i, j, r):
         got = [self.cells[c] for c in ((i + a, j + b) for a in range(-r, r + 1) for b in range(-r, r + 1))
                if c in self.cells]
         return np.unique(np.concatenate(got)) if got else np.empty(0, int)
@@ -106,11 +113,11 @@ class _Index(object):
                 cand = cand[ok[cand]]
             if not len(cand):
                 continue
-            p = pts[ks][:, None, :]
-            a, u, ln = self.s[cand, :2], self.dir[cand], self.len[cand]
-            along = ((p - a) * u).sum(2)
-            t = np.clip(along, 0, ln)
-            d = np.hypot(*np.moveaxis(p - (a + u * t[..., None]), 2, 0))
+            p, u, ln = pts[ks], self.dir[cand], self.len[cand]
+            dx, dy = p[:, :1] - self.s[cand, 0], p[:, 1:] - self.s[cand, 1]
+            along = dx * u[:, 0] + dy * u[:, 1]
+            t = np.minimum(np.maximum(along, 0), ln)
+            d = np.hypot(dx - u[:, 0] * t, dy - u[:, 1] * t)
             if dirs is not None:   # beside the segment, not past its end: that would hide a gap
                 d = np.where(np.abs(along - t) <= OVERHANG, d, np.inf)
             if dirs is not None:
@@ -174,7 +181,7 @@ def _shift(samples, dirs, index, opt, ok):
     total = np.zeros(2)
     for _ in range(3):
         seg, dist, pos = index.nearest(samples + total, 15.0, dirs, opt.angle, ok)
-        m = seg >= 0
+        m = (seg >= 0)
         if m.sum() < 50:
             return np.zeros(2)
         u = index.dir[seg[m]]
@@ -193,17 +200,35 @@ def _shift(samples, dirs, index, opt, ok):
     return total
 
 
-def _local_shift(samples, dirs, index, opt, ok):
+def _local_shift(samples, dirs, line, index, opt, ok):
     """Offsets of the user layer that change slowly from place to place, as a function of position.
 
     Old surveys and traced maps are often bent by some metres. This is the idea of rubbersheeting:
     every grid point takes the offset that fits the matched streets around it best, near ones first,
-    and stays at zero where nothing matches. Returns None when it does not bring the layers closer.
+    and stays at zero where nothing matches. It is fitted on half of the lines first and used only
+    when the other half comes clearly closer to OSM as well; otherwise the result is None.
     """
+    def distance(at, use):
+        seg, dist, _ = index.nearest(samples[use] + (at(samples[use]) if at else 0), 15.0, dirs[use], 20.0, ok)
+        d = dist[(seg >= 0)]
+        return (float(np.median(d)), float(np.percentile(d, 80))) if len(d) >= 100 else (0.0, 0.0)
+
+    half = line % 2 == 0
+    before = distance(None, ~half)
+    if before[0] < 0.7:
+        return None
+    after = distance(_fit_bend(samples[half], dirs[half], index, ok), ~half)
+    if after[0] > 0.7 * before[0] or after[1] > 0.85 * before[1]:
+        return None
+    return _fit_bend(samples, dirs, index, ok)
+
+
+def _fit_bend(samples, dirs, index, ok):
+    """Offset field on an 80 m grid, by weighted least squares over the offsets across the streets."""
     grid, reach = 80.0, 2                      # weights fall off over about 100 m
     lo = np.floor(samples.min(0) / grid) - reach - 1
     shape = (np.ceil(samples.max(0) / grid) - lo).astype(int) + reach + 2
-    field, before = np.zeros((shape[0] * shape[1], 2)), None
+    field = np.zeros((shape[0] * shape[1], 2))
 
     def at(p):
         q = p / grid - lo
@@ -216,12 +241,8 @@ def _local_shift(samples, dirs, index, opt, ok):
 
     for _ in range(4):
         moved = samples + at(samples)
-        seg, dist, _ = index.nearest(moved, 15.0, dirs, 20.0, ok)
-        m = seg >= 0
-        if m.sum() < 200:
-            return None
-        now = float(np.median(dist[m]))
-        before = now if before is None else before
+        seg, _, _ = index.nearest(moved, 15.0, dirs, 20.0, ok)
+        m = (seg >= 0)
         v = index.dir[seg[m]]
         nrm = np.column_stack([-v[:, 1], v[:, 0]])
         r = ((index.s[seg[m], :2] - moved[m]) * nrm).sum(1)
@@ -241,42 +262,31 @@ def _local_shift(samples, dirs, index, opt, ok):
         det = a11 * a22 - a12 ** 2
         field += np.column_stack([(a22 * b1 - a12 * b2) / det, (a11 * b2 - a12 * b1) / det])
     size = np.hypot(*field.T)
-    field *= np.minimum(1.0, 15.0 / np.maximum(size, 1e-9))[:, None]
-    _, dist, _ = index.nearest(samples + at(samples), 15.0, dirs, 20.0, ok)
-    after = float(np.median(dist[np.isfinite(dist)]))
-    return at if before > 0.7 and after < 0.7 * before else None
+    field *= np.minimum(1.0, 10.0 / np.maximum(size, 1e-9))[:, None]
+    return at
 
 
 def _spread(samples, dirs, index, ok):
-    """How far the user's streets lie from OSM's: 3 robust standard deviations of the offset in metres.
+    """How far the user's streets lie from OSM's: (3 robust standard deviations, 90th percentile) in metres.
 
-    The estimator is the one of Newson and Krumm (2009) for map matching.
+    The first is the estimator of Newson and Krumm (2009) for map matching. The second sees the badly
+    drawn streets that a median hides.
     """
     seg, dist, _ = index.nearest(samples, 15.0, dirs, 20.0, ok)
-    d = dist[seg >= 0]
-    return float(3 * 1.4826 * np.median(d)) if len(d) >= 50 else 15.0
+    d = dist[(seg >= 0)]
+    return (float(3 * 1.4826 * np.median(d)), float(np.percentile(d, 90))) if len(d) >= 50 else (15.0, 15.0)
 
 
-def _match(s, u, way, index, ok, flow, opt, maxd=None, taken=None):
-    """Matched OSM segment per sample, or -1. way: car direction of the user line (FT, TF or B).
-
-    taken: OSM segments matched by the user's own one-way lines. With it, a line between the
-    two sides of a divided road can stand for both, unless the user draws the sides as well.
-    """
-    sign = {"FT": 1, "TF": -1}.get(way, 0)
+def _match(s, u, sign, index, ok, flow, opt, maxd=None):
+    """Matched OSM segment per sample, or -1. sign: car direction of its user line (1, -1 or 0 for both)."""
     best, dist = np.full(len(s), -1), np.full(len(s), np.inf)
     # a one-way user street never matches an OSM street that runs one-way against it
     for f in (0, 1, -1):
         seg, d, _ = index.nearest(s, maxd or opt.match_m, u, opt.angle, ok & (flow == f))
-        good = seg >= 0
-        if f and sign:
-            good[good] = (index.dir[seg[good]] * u[good]).sum(1) * f * sign > 0
-        good &= d < dist
+        good = (seg >= 0) & (d < dist)
+        if f:
+            good &= (sign == 0) | ((index.dir[seg] * u).sum(1) * f * sign > 0)
         best[good], dist[good] = seg[good], d[good]
-    left = np.flatnonzero(best < 0)
-    if taken is not None and not sign and len(left):
-        one, _, both = _sides(s[left], u[left], index, ok, flow, taken, opt)
-        best[left[both]] = one[both]
     return best
 
 
@@ -300,7 +310,7 @@ class _Paths(object):
 
     def find(self, n, s, a, b, length, way, ok, match_m):
         """OSM segment beside each sample s of user line n between points a and b, or None."""
-        far = min(15.0, 2 * match_m)
+        far = max(match_m, min(15.0, 2 * match_m))
         pts = np.vstack([a, s, b])
         cand = [self.index.around(i, j) for i, j in set(map(tuple, np.floor(pts / CELL).astype(int).tolist()))]
         cand = np.unique(np.concatenate(cand))
@@ -310,8 +320,9 @@ class _Paths(object):
         o, u, ln = self.index.s[cand, :2], self.index.dir[cand], self.index.len[cand]
 
         def place(p):       # position on and distance to every candidate, per point
-            t = np.clip(((p[:, None] - o) * u).sum(2), 0, ln)
-            return t, np.hypot(*np.moveaxis(p[:, None] - o - u * t[..., None], 2, 0))
+            dx, dy = p[:, :1] - o[:, 0], p[:, 1:] - o[:, 1]
+            t = np.clip(dx * u[:, 0] + dy * u[:, 1], 0, ln)
+            return t, np.hypot(dx - u[:, 0] * t, dy - u[:, 1] * t)
 
         t, d = place(pts)
         # the street must stay beside the line: both ends of a segment near the line, or cut off by its ends
@@ -517,18 +528,27 @@ def _merge(ways, ids, lons, lats, user, options, log):
         _, s, u, _ = _sample(q, opt.step_m)
         alls.append(s)
         dirs.append(u)
-    if opt.align and lines:
-        sh = _shift(np.concatenate(alls), np.concatenate(dirs), index, opt, car)
-        rep["shift_m"] = [round(float(v), 2) for v in sh]
-        lines = [q + sh for q in lines]
-        alls = [q + sh for q in alls]
-        bend = _local_shift(np.concatenate(alls), np.concatenate(dirs), index, opt, car) if opt.bend else None
-        rep["bent"] = bend is not None
-        if bend:
-            lines, alls = [q + bend(q) for q in lines], [q + bend(q) for q in alls]
-    spread = _spread(np.concatenate(alls), np.concatenate(dirs), index, car) if lines else 15.0
+    # A line between the two sides of a divided road is no evidence of an error in the drawing.
+    clear = [np.full(len(q), p is car) for q, p in zip(alls, pool)]
+    pts, dirs_all, clear = (np.concatenate(v) if lines else np.zeros(0) for v in (alls, dirs, clear))
+    if lines:
+        clear &= ~_sides(pts, dirs_all, index, car, flow, np.zeros(len(segs), bool), opt)[2]
+    spread, worst = 15.0, 15.0
+    if clear.any():
+        line = np.repeat(np.arange(len(alls)), [len(q) for q in alls])[clear]
+        pts, dirs_all = pts[clear], dirs_all[clear]
+        if opt.align:
+            sh = _shift(pts, dirs_all, index, opt, car)
+            rep["shift_m"] = [round(float(v), 2) for v in sh]
+            pts, lines, alls = pts + sh, [q + sh for q in lines], [q + sh for q in alls]
+            bend = _local_shift(pts, dirs_all, line, index, opt, car) if opt.bend else None
+            rep["bent"] = bend is not None
+            if bend:
+                pts, lines, alls = pts + bend(pts), [q + bend(q) for q in lines], [q + bend(q) for q in alls]
+        spread, worst = _spread(pts, dirs_all, index, car)
+    rep["offset_m"] = [round(spread / (3 * 1.4826), 1), round(worst, 1)]       # median and 90th percentile
     if opt.match_m is None:
-        opt.match_m = min(max(spread, 6.0), 15.0)
+        opt.match_m = min(max(spread, 1.5 * worst, 6.0), 15.0)
     if opt.links is None:
         opt.links = spread <= 6.0
     rep["match_m"] = round(opt.match_m, 1)
@@ -547,28 +567,67 @@ def _merge(ways, ids, lons, lats, user, options, log):
     lines = _t_vertices(lines, opt.weld_m)
     vid = _weld(lines, opt.weld_m)
 
+    # dead ends of OSM streets: a new street may be what they were waiting for
+    count = np.bincount(sp[land].ravel(), minlength=len(ids))
+    loose = np.unique(sp[car & joinable])
+    loose = loose[count[loose] == 1]
+    loose_xy = node_xy[loose]
+    loose_at = defaultdict(list)
+    for k, p in zip(loose.tolist(), loose_xy.tolist()):
+        loose_at[int(p[0] // opt.snap_m), int(p[1] // opt.snap_m)].append(k)
+
+    def dead_end(p):
+        """The nearest dead end of OSM within snap_m of p and its distance, or (None, inf)."""
+        i, j = int(p[0] // opt.snap_m), int(p[1] // opt.snap_m)
+        near = [(float(np.hypot(*(node_xy[k] - p))), k) for a in (-1, 0, 1) for b in (-1, 0, 1)
+                for k in loose_at.get((i + a, j + b), ())]
+        d, k = min(near, default=(np.inf, None))
+        return (k, d) if d <= opt.snap_m else (None, np.inf)
+
     # --- classify every user line piece by piece
     pieces, doubt, matched_at, votes = [], [], set(), defaultdict(Counter)
     centre, median = set(), set()       # user lines that stand for both sides of a road; their vertices
     parts, taken = [_sample(q, opt.step_m) for q in lines], np.zeros(len(segs), bool)
-    direct = [_match(s, u, rules.oneway(user[n][1]), index, pool[n], flow, opt)
-              for n, (_, s, u, _) in enumerate(parts)]
-    for n, seg in enumerate(direct):
-        if rules.oneway(user[n][1]) != "B":
-            taken[seg[seg >= 0]] = True
+    # all lines at once, streets and walking ways apart: one search per place instead of one per line
+    count_of = [len(p[0]) for p in parts]
+    start = np.concatenate([[0], np.cumsum(count_of)]).astype(int)
+    sign_of = np.array([{"FT": 1, "TF": -1}.get(rules.oneway(t), 0) for _, t in user], int)
+    none = [np.zeros((0, 2))]
+    all_s, all_u = np.concatenate([p[1] for p in parts] + none), np.concatenate([p[2] for p in parts] + none)
+    line_of = np.repeat(np.arange(len(lines)), np.array(count_of, int))
+    street = np.array([p is car for p in pool], bool)
+
+    def match(rows, maxd=None):
+        got = np.full(len(all_s), -1)
+        for ok, kind in ((car, True), (foot & ~car, False)):
+            k = rows[street[line_of[rows]] == kind]
+            if len(k):
+                got[k] = _match(all_s[k], all_u[k], sign_of[line_of[k]], index, ok, flow, opt, maxd)
+        return got
+
+    first_match = match(np.arange(len(all_s)))
+    direct = [first_match[a:b].copy() for a, b in zip(start[:-1], start[1:])]
+    taken[first_match[(first_match >= 0) & (sign_of[line_of] != 0)]] = True
+    # a line between the two sides of a divided road stands for both, unless the user draws the sides as well
+    all_left, all_right = np.full(len(all_s), -1), np.full(len(all_s), -1)
+    all_two = np.zeros(len(all_s), bool)
+    k = np.flatnonzero(street[line_of] & (sign_of[line_of] == 0))
+    if len(k):
+        all_left[k], all_right[k], all_two[k] = _sides(all_s[k], all_u[k], index, car, flow, taken, opt)
+    second = np.where((first_match < 0) & all_two, all_left, first_match)
+    rough = np.unique(line_of[second < 0])
+    wide_match = match(np.flatnonzero(np.isin(line_of, rough)), 15.0)
     paths = _Paths(index, sp, flow, direct, opt.step_m)
     meets = defaultdict(dict)       # user vertex -> {user line: OSM segments it follows there}
     for n in range(len(lines)):
         if n in twice:
             continue
         at, s, u, cum = parts[n]
-        seg = direct[n]
-        if (seg < 0).any():
-            seg = _match(s, u, rules.oneway(user[n][1]), index, pool[n], flow, opt, taken=taken)
+        span = slice(start[n], start[n + 1])
+        seg = second[span].copy()
         w = cum[-1] / len(at)
-        two = np.zeros(len(at), bool)
-        if rules.oneway(user[n][1]) == "B" and pool[n] is car:
-            left, right, two = _sides(s, u, index, car, flow, taken, opt)
+        left, right, two = all_left[span], all_right[span], all_two[span]
+        if two.any():
             if two.mean() > 0.5:
                 centre.add(n)
                 names = {norm_name(ways[own[g]][1].get("name")) for g in left[two].tolist() + right[two].tolist()}
@@ -576,7 +635,7 @@ def _merge(ways, ids, lons, lats, user, options, log):
                     rep["issues"].append(("read as the centreline of a divided road", n, None, s[len(s) // 2]))
         flags = seg >= 0
         if not flags.all():
-            wide = _match(s, u, rules.oneway(user[n][1]), index, pool[n], flow, opt, 15.0, taken) >= 0
+            wide = (wide_match[span] >= 0) | two
             for a, b, same in _runs(flags.tolist()):
                 if not same and (b - a) * w < opt.noise_m and wide[a:b].mean() > 0.5:
                     flags[a:b] = True
@@ -585,6 +644,15 @@ def _merge(ways, ids, lons, lats, user, options, log):
                     continue
                 got = paths.find(n, s[a:b], _at(lines[n], cum, a * w), _at(lines[n], cum, b * w), (b - a) * w,
                                  rules.oneway(user[n][1]), pool[n], opt.match_m)
+                if got is None and (a > 0 or b < len(at)):
+                    # the rest of a line that is a known street before or after: it only strays from it
+                    got = paths.find(n, s[a:b], _at(lines[n], cum, a * w), _at(lines[n], cum, b * w), (b - a) * w,
+                                     rules.oneway(user[n][1]), pool[n],
+                                     min(12.0 + 4 * worst, 20.0) if a > 0 and b < len(at) else 12.0)
+                if got is None and n in centre:
+                    beside, _, _ = index.nearest(s[a:b], opt.divided_m, u[a:b], opt.angle, car & (flow != 0))
+                    if (beside >= 0).mean() > 0.8:
+                        got = beside
                 if got is not None:
                     seg[a:b], flags[a:b] = got, True
         for k, v in enumerate(vid[n]):
@@ -592,6 +660,14 @@ def _merge(ways, ids, lons, lats, user, options, log):
             here = seg[max(0, i - 2):i + 3]
             meets[v].setdefault(n, []).extend(set(here[here >= 0].tolist()))
         runs = _smooth(flags.tolist(), cum[-1], opt.min_new_m)
+        for k, (a, b, same) in enumerate(runs):
+            # a new street that runs beside another street just before its own junction is new up to there
+            if same and len(runs) > 1 and k in (0, len(runs) - 1) and (b - a) * w < opt.noise_m:
+                p, g = lines[n][0 if k == 0 else -1], int(seg[(a + b) // 2])
+                r, d = dead_end(p)
+                if r is not None and (g < 0 or r not in sp[g] and d + 1.0 < float(index.offset(p[None], [g])[0])):
+                    runs[k][2] = False
+        runs = _runs([same for a, b, same in runs for _ in range(b - a)])
         if len(runs) == 1 and runs[0][2]:
             doubt.append(n)
         for a, b, same in runs:
@@ -613,21 +689,29 @@ def _merge(ways, ids, lons, lats, user, options, log):
     # --- connect new pieces
     new_nodes, ins = [], defaultdict(list)       # ins: way -> [(ref index + t, node id)]
     weld_node, on_way = {}, defaultdict(list)
+    close = 1.0 if worst < 1.0 else opt.snap_m      # places this close on an OSM street are one junction
 
     def make(p):
         new_nodes.append(p)
         return -len(new_nodes)
 
+    def user_node(p, v):
+        if v is None:
+            return make(p)
+        if v not in weld_node:
+            weld_node[v] = make(p)
+        return weld_node[v]
+
     def attach(g, t):
         """The node of OSM segment g at position t: an existing end or a new node on the line."""
         p = segs[g, :2] + t * (segs[g, 2:] - segs[g, :2])
         ln = index.len[g]
-        if t * ln < 1.0:
+        if t * ln < min(close, ln / 2):
             return int(ids[sp[g, 0]])
-        if (1 - t) * ln < 1.0:
+        if (1 - t) * ln < min(close, ln / 2):
             return int(ids[sp[g, 1]])
         for q, node in on_way[g]:
-            if np.hypot(*(q - p)) < 1.0:
+            if np.hypot(*(q - p)) < close:
                 return node
         node = make(p)
         on_way[g].append((p, node))
@@ -654,11 +738,6 @@ def _merge(ways, ids, lons, lats, user, options, log):
                 return int(ids[ends[dd.argmin()]])
         return attach(int(g[0]), float(t[0]))
 
-    # dead ends of OSM streets: a new street may be what they were waiting for
-    count = np.bincount(sp[land].ravel(), minlength=len(ids))
-    loose = np.unique(sp[car & joinable])
-    loose = loose[count[loose] == 1]
-    loose_xy = node_xy[loose]
     # the street that ends there: which way it points and whether it is a driveway
     at_end = {int(k): g for g in np.flatnonzero(car & joinable).tolist() for k in sp[g] if count[k] == 1}
     points = {}
@@ -668,7 +747,14 @@ def _merge(ways, ids, lons, lats, user, options, log):
 
     added = []
     degree = Counter(v for vs in vid for v in (vs[0], vs[-1]))
-    for n, lo, hi, cum in pieces:
+    meet, stuck = _meetings(lines, vid, user, twice, pieces, matched_at, degree, pool, car, opt, rep)
+    for n, lo, hi, cum in pieces:       # a new street that starts where an OSM street stops
+        if pool[n] is car and not _bridge(user[n][1]) and user[n][1].get("highway") not in NO_NEW_JUNCTION:
+            for k, at in ((0, lo == 0), (-1, hi == cum[-1])):
+                r = dead_end(lines[n][k])[0] if at and vid[n][k] not in matched_at else None
+                if r is not None:
+                    weld_node.setdefault(vid[n][k], int(ids[r]))
+    for piece, (n, lo, hi, cum) in enumerate(pieces):
         q, vs = lines[n], vid[n]
         tags = dict(user[n][1])
         tags.setdefault("highway", "residential")
@@ -703,7 +789,10 @@ def _merge(ways, ids, lons, lats, user, options, log):
         for side, item in ((0, path[0]), (1, path[-1])):
             v = item[2]
             tied = v is None or v in matched_at     # the user's own data joins a known street here
-            if tied:
+            stop = dead_end(item[1])[0] if v is not None and v not in median and join[n] is car else None
+            if stop is not None:                    # the OSM street that the user's street goes on with
+                ends[side] = (item[0], int(ids[stop]))
+            elif tied:
                 # stop at the first street crossed near the end: a centreline ends in the
                 # median of a divided road, and must not open that median
                 near = [] if over else [
@@ -723,11 +812,13 @@ def _merge(ways, ids, lons, lats, user, options, log):
                 g, d, t = index.nearest(item[1][None], opt.report_m, ok=join[n])
                 if g[0] >= 0 and d[0] <= opt.snap_m:
                     ends[side] = (item[0], junction(item[1], opt.snap_m, join[n]))
+                elif (piece, side) in stuck:
+                    ends[side] = (item[0], user_node(*stuck[piece, side]))
                 elif g[0] >= 0:
                     rep["issues"].append(("near miss", n, round(float(d[0]), 1), item[1]))
         lo2 = ends[0][0] if 0 in ends else lo
         hi2 = ends[1][0] if 1 in ends else hi
-        stops = [(pos, p, v, None) for pos, p, v in path if lo2 < pos < hi2]
+        stops = [(pos, p, v, None) for pos, p, v in path + meet[piece] if lo2 < pos < hi2]
         for pos, g, uu in cuts:
             if not lo2 + 1 < pos < hi2 - 1:
                 continue
@@ -759,13 +850,6 @@ def _merge(ways, ids, lons, lats, user, options, log):
                 else:
                     rep["issues"].append(("OSM street ends near your street", n, round(d, 1), loose_xy[k]))
         stops.sort(key=lambda r: r[0])
-
-        def user_node(p, v):
-            if v is None:
-                return make(p)
-            if v not in weld_node:
-                weld_node[v] = make(p)
-            return weld_node[v]
 
         first = ends[0][1] if 0 in ends else None
         last = ends[1][1] if 1 in ends else None
@@ -848,8 +932,12 @@ def _missing_links(ways, doubt, lines, user, ids, node_xy, new_nodes, weld_node,
     def at(r):
         return new_nodes[-r - 1] if r < 0 else node_xy[np.searchsorted(ids, r)]
 
-    graph, where, grid = defaultdict(list), {}, defaultdict(list)
+    graph, where, grid, beside = defaultdict(list), {}, defaultdict(list), defaultdict(set)
     for _, tags, refs in ways:
+        if "highway" in tags:       # closed to cars or not: a street that goes on is not a dead end
+            for a, b in zip(refs, refs[1:]):
+                beside[a].add(b)
+                beside[b].add(a)
         if not rules.modes(tags)[0]:
             continue
         o = rules.oneway(tags)
@@ -935,7 +1023,10 @@ def _missing_links(ways, doubt, lines, user, ids, node_xy, new_nodes, weld_node,
                 rep["issues"].append(("one-way in OSM, two-way in your data", n, round(ln), q[len(q) // 2]))
             continue
         blocked = reach(a, b, limit) or reach(b, a, limit)
-        if not opt.links or blocked or ln > opt.noise_m or not (sure_a and sure_b)\
+        # longer than drawing noise: only where an OSM street stops at one of the ends
+        stops = any(len(beside[r]) == 1 for r in (a, b))
+        straight = ln <= 1.1 * float(np.hypot(*(q[-1] - q[0])))
+        if not opt.links or blocked or (ln > opt.noise_m and not (stops and straight)) or not (sure_a and sure_b)\
                 or abs(np.hypot(*(where[a] - where[b])) - np.hypot(*(q[-1] - q[0]))) > opt.match_m:
             rep["issues"].append(("joined in your data, not in OSM", n, round(ln), q[len(q) // 2]))
             continue
@@ -1038,6 +1129,113 @@ def _weld(lines, tol):
             row.append(hit)
         out.append(row)
     return out
+
+
+def _meetings(lines, vid, user, twice, pieces, matched_at, degree, pool, car, opt, rep):
+    """Places where new streets meet although the layer has no common vertex there.
+
+    Returns {piece: [(position, point, vertex key)]} and {(piece, side): (point, vertex key)}, the second
+    for loose ends that stop just short of another new street. Many layers draw a street as one line and
+    leave its junctions out. In such a layer a crossing is a junction. In a layer that does have a vertex
+    at its junctions, a crossing without one passes over or under and is only reported.
+    """
+    meet, stuck = defaultdict(list), {}
+    use = [n for n in range(len(lines)) if n not in twice and pool[n] is car]
+    if not pieces or not use:
+        return meet, stuck
+    segs = np.vstack([np.hstack([lines[n][:-1], lines[n][1:]]) for n in use])
+    owner = np.concatenate([np.full(len(lines[n]) - 1, n) for n in use])
+    first = np.concatenate([np.arange(len(lines[n]) - 1) for n in use])
+    index = _Index(segs)
+    cums = {n: np.concatenate([[0], np.cumsum(np.hypot(*np.diff(lines[n], axis=0).T))]) for n in use}
+    of = defaultdict(list)
+    for k, (n, lo, hi, _) in enumerate(pieces):
+        of[n].append((k, lo, hi))
+
+    # crossings, each found once: cell by cell, all pairs
+    found = set()
+    for c in index.cells.values():
+        if len(c) < 2:
+            continue
+        i, j = np.triu_indices(len(c), 1)
+        a, b = c[i], c[j]
+        a, b = a[owner[a] != owner[b]], b[owner[a] != owner[b]]
+        r, q, w = segs[a, 2:] - segs[a, :2], segs[b, 2:] - segs[b, :2], segs[b, :2] - segs[a, :2]
+        den = r[:, 0] * q[:, 1] - r[:, 1] * q[:, 0]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = (w[:, 0] * q[:, 1] - w[:, 1] * q[:, 0]) / den
+            u = (w[:, 0] * r[:, 1] - w[:, 1] * r[:, 0]) / den
+        ok = (den != 0) & (t >= 0) & (t <= 1) & (u >= 0) & (u <= 1)
+        found.update(zip(a[ok].tolist(), b[ok].tolist(), t[ok].tolist(), u[ok].tolist()))
+
+    def vertex(n, pos):
+        """The vertex of line n within 1 m of a position, or None."""
+        k = int(np.abs(cums[n] - pos).argmin())
+        return vid[n][k] if abs(cums[n][k] - pos) <= 1.0 else None
+
+    def piece_at(n, pos):
+        return next((k for k, lo, hi in of.get(n, ()) if lo <= pos <= hi), None)
+
+    def put(k, n, pos, p, key):
+        if vertex(n, pos) != key and not any(key == r[2] for r in meet[k]):
+            meet[k].append((pos, p, key))
+
+    arms = Counter()
+    for n in use:
+        arms.update(vid[n][1:-1] * 2 + [vid[n][0], vid[n][-1]])
+    common = sum(c >= 4 for c in arms.values())
+    bare, crossings = 0, []
+    for a, b, t, u in sorted(found):
+        n, m = int(owner[a]), int(owner[b])
+        x, y = cums[n][first[a]] + t * index.len[a], cums[m][first[b]] + u * index.len[b]
+        v, w = vertex(n, x), vertex(m, y)
+        if v is not None and v == w:
+            continue
+        over = any(_bridge(user[k][1]) or user[k][1].get("highway") in NO_NEW_JUNCTION for k in (n, m))
+        tip = any(min(z, cums[k][-1] - z) <= opt.snap_m for k, z in ((n, x), (m, y)))
+        bare += not over and not tip
+        k, h = piece_at(n, x), piece_at(m, y)
+        if k is not None and h is not None:
+            crossings.append((k, h, n, m, x, y, v, w, over, tip, segs[a, :2] + t * (segs[a, 2:] - segs[a, :2])))
+    drawn = bare <= 0.1 * (bare + common) and common >= 10       # the layer marks its junctions
+    for c, (k, h, n, m, x, y, v, w, over, tip, p) in enumerate(crossings):
+        if over or (drawn and not tip):
+            rep["issues"].append(("passes over or under", n, None, p))
+            continue
+        key = v if v is not None else w if w is not None else ("x", c)
+        if key in matched_at:
+            continue
+        put(k, n, x, p, key)
+        put(h, m, y, p, key)
+        rep["crossings_joined"] = rep.get("crossings_joined", 0) + 1
+
+    # loose ends just short of another new street
+    for k, (n, lo, hi, cum) in enumerate(pieces):
+        if pool[n] is not car or _bridge(user[n][1]):
+            continue
+        for side, at, i in ((0, lo == 0, 0), (1, hi == cum[-1], -1)):
+            v, p = vid[n][i], lines[n][i]
+            if not at or degree[v] >= 2 or arms[v] >= 2 or v in matched_at:
+                continue
+            c = index.around(*np.floor(p / CELL).astype(int).tolist())
+            c = c[owner[c] != n]
+            if not len(c):
+                continue
+            t = np.clip(((p - segs[c, :2]) * index.dir[c]).sum(1), 0, index.len[c])
+            d = np.hypot(*(p - segs[c, :2] - index.dir[c] * t[:, None]).T)
+            g = int(d.argmin())
+            if d[g] > opt.snap_m:
+                continue
+            m = int(owner[c[g]])
+            y = cums[m][first[c[g]]] + t[g]
+            h, w = piece_at(m, y), vertex(m, y)
+            if h is None or w in matched_at or _bridge(user[m][1]):
+                continue
+            q = segs[c[g], :2] + index.dir[c[g]] * t[g]
+            key = w if w is not None else ("e", k, side)
+            put(h, m, y, q, key)
+            stuck[k, side] = (q, key)
+    return meet, stuck
 
 
 def _direction_agreement(samples, dirs, user, index, ok, flow):

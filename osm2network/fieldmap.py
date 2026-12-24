@@ -39,6 +39,10 @@ CLASS_WORDS = {
     "footbridge": "footbridge", "pedestrianbridge": "footbridge",
     "sidewalk": "footway", "stairs": "steps", "سريع": "motorway", "شرياني": "primary", "رئيسي": "primary",
     "فرعي": "tertiary", "تجميعي": "tertiary", "محلي": "residential", "سكني": "residential", "خدمه": "service",
+    "دوليه": "motorway", "دولي": "motorway", "رءيسي": "primary", "رئيسيه": "primary", "رئيسه": "primary",
+    "شريانيه": "primary", "شريان": "primary", "ثانوي": "secondary", "ثانويه": "secondary", "فرعيه": "tertiary",
+    "تجميعيه": "tertiary", "مجمع": "tertiary", "محليه": "residential", "داخلي": "residential", "سكنيه": "residential",
+    "سريعه": "motorway", "زقاق": "service", "major": "primary", "minor": "tertiary", "distributor": "secondary",
     "جسرمشاه": "footbridge", "ممرمشاه": "footway", "خطمشاه": "crossing",
 }
 # FT, TF, N and B follow the Oneway convention of Esri street data (N: closed both ways)
@@ -91,6 +95,12 @@ OTHER = {"city", "district", "region", "municipality", "owner", "user", "editor"
          "بلديه", "منطقه"}
 
 
+# parts that also count inside a word, for field names written as one word (STREETCLASSIFICATION)
+GLUED = (("oneway", ("oneway", "direction", "اتجاه")),
+         ("highway", ("classif", "class", "category", "hierarchy", "type", "تصنيف", "نوع")),
+         ("maxspeed", ("speed", "سرعه")))
+
+
 def _by_words(field, values):
     """OSM key for a field whose name is not in KEYS, from the words in it and the values, or None."""
     words = set(_tokens(field))
@@ -101,13 +111,17 @@ def _by_words(field, values):
         if words & ARABIC or script > 0.5:
             return "name:ar"
         return "name:en" if words & ENGLISH else "name"
-    if words & CLASS or any(w.endswith("class") for w in words):
+    text = _plain(field)
+    glued = next((key for key, parts in GLUED if any(p in text for p in parts)), None)
+    if words & CLASS or glued == "highway":
         # a class field has few values, and some of them say what kind of street it is
         few = len(set(values)) <= 40
         return "highway" if few and any(_guess("highway", v) for v in set(values)) else None
-    if words & {"oneway", "direction", "اتجاه"} or {"one", "way"} <= words:
-        return "oneway" if len(set(values)) <= 10 else None
-    if words & {"speed", "سرعه"}:
+    if glued == "oneway":
+        # a compass bearing or a list of places is not a driving direction
+        known = {v for v in set(values) if _guess("oneway", v)}
+        return "oneway" if len(set(values)) <= 10 and known else None
+    if glued == "maxspeed":
         return "maxspeed"
     return "lanes" if words & {"lanes", "lane", "مسارات"} else None
 
