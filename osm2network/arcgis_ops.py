@@ -1345,6 +1345,14 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
         rep, added, issues = M.merge_file(osm_file, out_osm, read, M.Options(names=names), log=_msg)
     except ValueError as e:
         raise arcpy.ExecuteError(str(e)) from None
+    given = {k for k, _ in mapping["fields"].items()}
+    if "average_speed" in given:
+        _msg("Your driving speeds were set on %d streets of OSM and on your new streets. Every speed profile uses them "
+             "as they are." % rep["driving_speeds"])
+    elif "maxspeed" in given:
+        _msg("Your speed limits were set on %d streets of OSM and on your new streets. The Generic profile drives at 80%% "
+             "of the limit. The Saudi Arabia profile does not use limits. Map the field to average_speed when it holds "
+             "the speed that cars drive." % rep["speeds"])
     if rep["outside"]:
         _msg("%d lines are more than %d km from every street of the OSM file and were left out"
              % (rep["outside"], M.NEAR_KM))

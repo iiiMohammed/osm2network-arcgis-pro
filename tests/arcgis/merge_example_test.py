@@ -61,6 +61,24 @@ def main(work):
     for name, path in (("Full", full), ("Old", old), ("Merged", merged)):
         networks[name] = arcpy.osm2network.CreateOSMNetworkDataset(path, gdbs[name], name, name + "_ND")[0]
 
+    # a driving speed of the user, with the profile that ignores speed limits
+    arcpy.management.AddField(streets, "AVG_KMH", "DOUBLE")
+    arcpy.management.CalculateField(streets, "AVG_KMH", "33.5")
+    speeds = os.path.join(work, "speeds.osm.pbf")
+    arcpy.osm2network.MergeStreetsWithOSM(old, streets, speeds, FIELDS + [["average_speed", "AVG_KMH"]], VALUES)
+    own = os.path.join(work, "Speeds.gdb")
+    if arcpy.Exists(own):
+        arcpy.management.Delete(own)
+    arcpy.management.CreateFileGDB(work, "Speeds.gdb")
+    arcpy.osm2network.CreateOSMNetworkDataset(speeds, own, "Speeds", "Speeds_ND", speed_profile="Saudi Arabia")
+    roads = [os.path.join(d, f) for d, _, names in arcpy.da.Walk(own, datatype="FeatureClass", type="Polyline")
+             for f in names if any(x.name == "car_kph" for x in arcpy.ListFields(os.path.join(d, f)))][0]
+    with arcpy.da.SearchCursor(roads, ["osm_id", "car_kph", "car_min", "length_m"], "car_ok = 1") as cur:
+        rows = list(cur)
+    mine = [r for r in rows if r[1] == 33.5]
+    result["own_speed"] = {"edges": len(rows), "with_own_speed": len(mine), "new_without": sum(
+        r[0] < 0 and r[1] != 33.5 for r in rows), "wrong_time": sum(abs(r[2] - r[3] * 0.06 / 33.5) > 1e-4 for r in mine)}
+
     ways, ids, lons, lats = E.read_osm(old)
     nodes = {int(i): (float(x), float(y)) for i, x, y in zip(ids, lons, lats)}
     usual = [w for w in ways if w[1].get("highway") in ("residential", "tertiary", "secondary") and len(w[2]) > 1]
@@ -77,7 +95,10 @@ def main(work):
                         "slower": round(100.0 * sum(c > 0.05 for c in change) / len(base), 1),
                         "faster": round(100.0 * sum(c < -0.05 for c in change) / len(base), 1),
                         "missing": len(base) - len(change)}
-    result["pass"] = bool(fields == {"name": "sttNaam", "oneway": "rijrichtng"} and result["new_streets"] > 300
+    speed = result["own_speed"]
+    result["pass"] = bool(speed["with_own_speed"] > 0.4 * speed["edges"] and not speed["wrong_time"]
+                          and not speed["new_without"]
+                          and fields == {"name": "sttNaam", "oneway": "rijrichtng"} and result["new_streets"] > 300
                           and result["classes_with_query"] == ["tertiary"] and not result["Merged"]["missing"]
                           and result["Merged"]["slower"] < 0.5 * result["Old"]["slower"])
     with open(os.path.join(work, "merge_example_result.json"), "w", encoding="utf-8") as f:

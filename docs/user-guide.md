@@ -322,6 +322,10 @@ How it decides:
 
 - A street in both sources keeps the OpenStreetMap line, class, direction and turn restrictions. It
   takes your name and speed limit. The Saudi Arabia speed profile does not use speed limits.
+- To set the driving time yourself, map the field with the speed that cars really drive (km/h) to
+  `average_speed`. Every speed profile uses it as it is. Do not map a speed limit to it: times would
+  be too short. A street gets one speed for both directions, unless each direction is its own line in
+  OpenStreetMap.
 - A street only in your layer is added and joined to the streets it meets, but never to the middle
   of a bridge, a tunnel, a motorway or a trunk road.
 - One line in the middle of a divided road stands for both sides. The U-turns of OpenStreetMap stay.

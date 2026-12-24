@@ -157,13 +157,17 @@ YES = {"yes", "designated", "permissive", "official"}
 BARRIER_NO = NO | {"private", "delivery"}
 BARRIER_FOOT_NO = FOOT_NO | {"private", "delivery"}
 
+# Average driving speed in km/h that a user gave for a street with Merge Streets With OSM. It is a key of
+# this toolbox: maxspeed:practical of OSM is a mapper's estimate and does not change the speeds.
+SPEED_TAG = "osm2network:speed"
+
 # tags copied from OSM; everything else is dropped. Every key read by modes(),
 # oneway() or car_speed() must be listed here or it has no effect on the edges.
 TAGS = ("highway", "route", "ferry", "duration", "name", "ref", "oneway", "oneway:bicycle", "cycleway", "junction",
         "maxspeed", "maxspeed:forward", "maxspeed:backward", "maxspeed:type", "source:maxspeed", "access",
         "motor_vehicle", "motorcar",
         "vehicle", "foot", "bicycle", "service", "area", "motorroad", "surface", "tracktype", "toll",
-        "name:ar", "name:en", "layer", "bridge", "tunnel", "interval") + SIGN_TAGS + tuple(
+        "name:ar", "name:en", "layer", "bridge", "tunnel", "interval", SPEED_TAG) + SIGN_TAGS + tuple(
             k for k in EXIT_SIGN_TAGS if k not in SIGN_TAGS)
 
 # highway areas that can be walked around (along their outline)
@@ -367,19 +371,31 @@ def _measured(country, key, idx=None):
     return None
 
 
+def given_speed(value):
+    """An average driving speed in km/h ("45", "45.5", "30 mph"), or None when it is missing or not plausible."""
+    try:
+        v = float(str(value).replace(",", "."))
+    except ValueError:
+        v = parse_maxspeed(value) if re.match(r"\s*\d", str(value)) else None
+    return round(v, 2) if v and 1 <= v <= 200 else None
+
+
 def car_speed(tags, profile=DEFAULT_PROFILE, *, area="rural"):
     """Car speed in km/h for a way in a "rural" or "urban" area (see area(); Generic only).
 
     Generic (OSRM): a tagged maxspeed gives 0.8 x maxspeed; untagged ways get the class
     default, times URBAN_FACTORS in urban areas. Measured profiles: the OpenStreetMapSpeeds
     table, whatever the area. Generic halves speeds for slow service roads. Both profiles apply
-    OSRM surface and tracktype caps.
+    OSRM surface and tracktype caps. A driving speed that the user gave (SPEED_TAG) is used as it is.
     """
     hw = tags.get("highway")
     if is_ferry(tags):
         return FERRY_SPEED
     if hw not in OSRM_SPEEDS:
         return 0
+    given = given_speed(tags.get(SPEED_TAG))
+    if given:
+        return given
     country = SPEED_PROFILES.get(profile, SPEED_PROFILES[DEFAULT_PROFILE])
     if country is None:
         raw = (tags.get("maxspeed") or "").strip().lower()
