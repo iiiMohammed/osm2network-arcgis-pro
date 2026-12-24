@@ -131,7 +131,7 @@ TOOLS = {
             "Use an OSM extract covering the same area as the current network. All actions use "
             "the selected car speed profile to calculate travel times.",
             "Refresh existing network keeps the current network definition and travel modes. "
-            "Choose an upgrade for endpoint levels, source keys, strict travel modes, directional signal "
+            "Choose an upgrade for exit signs, endpoint levels, source keys, strict travel modes, directional signal "
             "costs, ferry directions or longer turn restrictions.",
             "For either upgrade, check Preview Upgrade and run the tool first. Review the proposed "
             "changes and blockers in the messages. Clear Preview Upgrade to apply the changes.",

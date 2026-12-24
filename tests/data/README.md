@@ -4,6 +4,7 @@
 |---|---|
 | `tiny.osm` | A hand-written OSM XML file for the edge and reader unit tests |
 | `quality-checks.osm` | A hand-written OSM XML file for the crossing, turn restriction and one-way checks of the data-quality report |
+| `exit-signs.osm` | A hand-written OSM XML file with a signed motorway exit, for the exit sign tests |
 | `base_template_pro37.xml` | A network dataset template exported by ArcGIS Pro 3.7, for the template tests |
 | `amsterdam-centre-roads.osm.pbf` | The `highway` ways of central Amsterdam and their nodes, for the reader, edge and real-data tests and the ArcGIS Pro smoke test |
 | `amsterdam-two-via-ways.osm` | [Restriction 11067270](https://www.openstreetmap.org/relation/11067270) with two via ways and a legal detour for the ArcGIS Pro test |

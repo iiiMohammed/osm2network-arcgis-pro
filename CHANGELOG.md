@@ -7,6 +7,9 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Driving directions show exit numbers, route numbers and destinations from the OSM `destination`,
+  `destination:ref`, `destination:street` and `junction:ref` tags, in Arabic and English where OSM has
+  both. File geodatabases only. Upgrade an existing network to add them.
 - **Import OSM Transit Lines** writes metro, train, tram and bus lines with their stops in
   travel order. There are no timetables in OSM, so lines have no times.
 - **Order Stops Along Lines** puts the stops of your own transit data in travel order, for data

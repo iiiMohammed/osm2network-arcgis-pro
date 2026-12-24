@@ -273,13 +273,44 @@ def constant_source_assign(name, direction, value, source):
                                       pset(prop("Version", "xs:short", 1), prop("ConstantValue", "xs:int", value))))
 
 
-def network_directions():
+def network_directions(signposts=None):
+    """Directions settings. signposts is (signpost feature class, signpost streets table) or None.
+
+    Element names: Esri's NetworkDirections class (ArcGIS SOAP SDK).
+    """
     return ("<NetworkDirections xsi:type='typens:NetworkDirections'>"
             "<DefaultOutputLengthUnits>esriNAUKilometers</DefaultOutputLengthUnits>"
             "<LengthAttributeName>%s</LengthAttributeName><TimeAttributeName>%s</TimeAttributeName>"
             "<RoadClassAttributeName>RoadClass</RoadClassAttributeName>"
-            "<AttributeMappings xsi:type='typens:ArrayOfDirectionsAttributeMapping'/>"
-            "</NetworkDirections>" % (DIRECTIONS_LENGTH, DIRECTIONS_TIME))
+            "%s<AttributeMappings xsi:type='typens:ArrayOfDirectionsAttributeMapping'/>"
+            "</NetworkDirections>" % (DIRECTIONS_LENGTH, DIRECTIONS_TIME, _signpost_names(signposts)))
+
+
+def _signpost_names(signposts):
+    if not signposts:
+        return ""
+    return ("<SignpostFeatureClassName>%s</SignpostFeatureClassName>"
+            "<SignpostStreetsTableName>%s</SignpostStreetsTableName>" % tuple(map(escape, signposts)))
+
+
+SIGNPOST_NAMES = re.compile(r"<(SignpostFeatureClassName|SignpostStreetsTableName)(?:/>|>([^<]*)</\1>)")
+
+
+def signpost_sources(xml):
+    """(signpost feature class, signpost streets table) of an exported template, or None."""
+    names = {m[1]: m[2] for m in SIGNPOST_NAMES.finditer(xml) if m[2]}
+    if not names:
+        return None
+    return names.get("SignpostFeatureClassName", ""), names.get("SignpostStreetsTableName", "")
+
+
+def set_signposts(xml, signposts):
+    """Name the signpost sources in an exported template, or remove them with None."""
+    out, n = re.subn(r"(<RoadClassAttributeName>[^<]*</RoadClassAttributeName>)",
+                     lambda m: m[1] + _signpost_names(signposts), SIGNPOST_NAMES.sub("", xml))
+    if n != 1 and signposts:
+        raise ValueError("Unexpected directions settings. Use Refresh or create a separate network.")
+    return out
 
 
 def street_name_fields(field, priority, language_field=None):
@@ -409,7 +440,7 @@ TURN_RESTR = {"Driving: Not Allowed": "!car_r! == 1", "Cycling: Not Allowed": "!
 
 
 def build(base, source="roads", time_zone=False, junction_source=None, turn_source=None, turn_delays=True,
-          traffic=False, driving_side="Right"):
+          traffic=False, driving_side="Right", signposts=None):
     """Return the routing template XML for a base template string.
 
     ``junction_source`` (barrier points) and ``turn_source`` (restricted
@@ -428,6 +459,9 @@ def build(base, source="roads", time_zone=False, junction_source=None, turn_sour
     tables named by TRAFFIC_PROFILES_TABLE and TRAFFIC_JOIN_TABLE, which must
     exist before the network dataset is created. Without a departure time it
     equals DriveTime. Driving then uses TravelTime.
+
+    signposts names the signpost feature class and streets table (signposts.py),
+    which must exist before the network dataset is created.
     """
     attrs, assigns = [], []
     i = 2
@@ -511,7 +545,7 @@ def build(base, source="roads", time_zone=False, junction_source=None, turn_sour
             raise ValueError("unexpected template layout (anchor not found exactly once): " + old)
         return s.replace(old, new)
 
-    out = swap(base, "</SupportsTurns><Properties xsi:nil='true'/>", "</SupportsTurns>" + network_directions() + props)
+    out = swap(base, "</SupportsTurns><Properties xsi:nil='true'/>", "</SupportsTurns>" + network_directions(signposts) + props)
     out = swap(out, "<ElementType>esriNETEdge</ElementType><Properties xsi:nil='true'/>",
                "<ElementType>esriNETEdge</ElementType><Properties xsi:nil='true'/>" + source_directions())
     out = swap(out, "</EvaluatedNetworkAttributes>", "".join(attrs) + "</EvaluatedNetworkAttributes>")
@@ -677,10 +711,11 @@ def upgrade_routing(xml, source, junction, traffic, use_levels=True):
 
 
 def build_file(base_xml, out_xml, source="roads", time_zone=False, junction_source=None, turn_source=None,
-               turn_delays=True, traffic=False, driving_side="Right", directed=False, use_levels=True):
+               turn_delays=True, traffic=False, driving_side="Right", directed=False, use_levels=True,
+               signposts=None):
     with open(base_xml, encoding="utf-8-sig") as f:
         base = f.read()
-    xml = build(base, source, time_zone, junction_source, turn_source, turn_delays, traffic, driving_side)
+    xml = build(base, source, time_zone, junction_source, turn_source, turn_delays, traffic, driving_side, signposts)
     if directed:
         xml = upgrade_routing(xml, source, junction_source, traffic, use_levels)
     with open(out_xml, "w", encoding="utf-8", newline="") as f:
