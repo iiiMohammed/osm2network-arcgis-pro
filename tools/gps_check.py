@@ -36,7 +36,7 @@ SAME_ROUTE = 0.05               # largest difference in length between drive and
 MAX_STOP_S = 300.0              # a longer standstill is parking, not traffic
 WALK_MS = 1.4
 _IDX = {n: i for i, n in enumerate(E.FIELD_NAMES)}
-_DELAY = [f[0] for f in E.BARRIER_FIELDS].index("delay_s")
+_DELAY = [f[0] for f in E.BARRIER_FIELDS].index("junction_s")
 _CAR_OK = [f[0] for f in E.BARRIER_FIELDS].index("car_ok")
 
 
@@ -60,31 +60,35 @@ class Network(object):
     def __init__(self, ways, ids, lons, lats, barriers, profiles, side="Right"):
         self.kx = METERS_PER_DEG * math.cos(math.radians(float(np.median(lats))))
         self.profiles = list(profiles)
-        split_at = [b.node for b in barriers[self.profiles[0]]]
         built = [E.keep_largest_components(
-            E.build_edges(ways, ids, lons, lats, split_at=split_at, profile=p), log=lambda *_: None,
+            E.build_edges(ways, ids, lons, lats, profile=p, barriers=barriers[p]), log=lambda *_: None,
             barriers=barriers[p]) for p in self.profiles]
+        E.assign_levels(built[0], barriers=barriers[self.profiles[0]])
         closed = {b.node for b in barriers[self.profiles[0]] if not b.values[_CAR_OK]}
         delay = [{b.node: b.values[_DELAY] or 0.0 for b in barriers[p]} for p in self.profiles]
         turn = _turn_seconds(side)
 
         self.length, self.seconds, ends, headings, edge_of = [], [], [], [], []
+        control = []   # seconds of delay at the end of each arc, per profile
         points, owner, direction, share = [], [], [], []
         roads = defaultdict(int)
         for k, versions in enumerate(zip(*built)):
             e = versions[0]
             if not e.values[_IDX["car_ok"]] or not e.values[_IDX["car_min"]]:
                 continue
-            for n in e.ends:
+            # roads meet where both the node and the level match
+            nodes = list(zip(e.ends, (e.values[_IDX["f_elev"]], e.values[_IDX["t_elev"]])))
+            for n in nodes:
                 roads[n] += 1
             seconds = [v.values[_IDX["car_min"]] * 60 for v in versions]
-            for code, flip in (("FT", False), ("TF", True)):
+            for code, flip, delay_field in (("FT", False, "ft_delay"), ("TF", True, "tf_delay")):
                 if e.values[_IDX["oneway"]] not in (code, "B"):
                     continue
                 line = [self.xy(*c) for c in (e.coords[::-1] if flip else e.coords)]
                 steps = [math.dist(a, b) for a, b in zip(line, line[1:])]
                 total, done, arc = sum(steps), 0.0, len(ends)
-                ends.append(e.ends[::-1] if flip else e.ends)
+                ends.append(nodes[::-1] if flip else nodes)
+                control.append([v.values[_IDX[delay_field]] or 0.0 for v in versions])
                 headings.append((_heading(*line[:2]), _heading(*line[-2:])))
                 edge_of.append(k)
                 self.length.append(total)
@@ -108,7 +112,7 @@ class Network(object):
             leaving[a].append(i)
         self.next = [[] for _ in ends]   # arc -> [(next arc, seconds of delay between them per profile)]
         for i, (_, node) in enumerate(ends):
-            if node in closed:
+            if node[0] in closed:
                 continue
             for j in leaving[node]:
                 back = edge_of[i] == edge_of[j]
@@ -117,7 +121,7 @@ class Network(object):
                 bend = _bend(headings[i][1], headings[j][0])
                 kind = ("Reverse" if back or abs(bend) > 150 else "Straight" if abs(bend) < 30
                         else "Right" if bend > 0 else "Left")
-                extra = [turn[kind] + d.get(node, 0.0) for d in delay]
+                extra = [turn[kind] + d.get(node[0], 0.0) + c for d, c in zip(delay, control[i])]
                 self.next[i].append((j, extra))
 
     def xy(self, lon, lat):

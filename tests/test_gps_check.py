@@ -54,15 +54,17 @@ def test_ratio_is_network_time_over_driven_time(tmp_path, factor):
     assert s["profiles"]["Generic"]["ratio"] == pytest.approx(factor / generic, rel=0.02)
 
 
-def test_signal_delay_is_added(tmp_path):
+@pytest.mark.parametrize("direction, share", [(None, 1), ("forward", 1), ("backward", 0)])
+def test_signal_delay_is_added_in_its_direction(tmp_path, direction, share):
     ms = 66 / 3.6
     drive = [100 + ms * t for t in range(int(1400 / ms))]   # one window, past the node at 1 km
-    signal = '<node id="2" lon="%.8f" lat="0"><tag k="highway" v="traffic_signals"/></node>' % (1000 * STEP)
+    tag = '<tag k="traffic_signals:direction" v="%s"/>' % direction if direction else ""
+    signal = '<node id="2" lon="%.8f" lat="0"><tag k="highway" v="traffic_signals"/>%s</node>' % (1000 * STEP, tag)
     plain, with_signal = _run(tmp_path, drive)[1], _run(tmp_path, drive, signal)[1]
     seconds = plain["hours"] * 3600
     for name, delay in (("Saudi Arabia", 20), ("Generic", 2)):
         added = with_signal["profiles"][name]["ratio"] - plain["profiles"][name]["ratio"]
-        assert added * seconds == pytest.approx(delay, abs=0.1)
+        assert added * seconds == pytest.approx(delay * share, abs=0.1)
 
 
 def test_gap_parking_and_other_roads_are_left_out(tmp_path):

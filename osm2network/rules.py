@@ -66,10 +66,9 @@ NODE_DELAYS = {
 }
 GATES = {"gate", "lift_gate", "swing_gate", "sliding_gate", "bump_gate", "hampshire_gate", "toll_booth",
          "border_control"}
-# signal nodes this close together (metres) belong to one junction: Valhalla's
-# kMaxInternalLength (baldr/graphconstants.h), the longest internal intersection edge.
-# A divided-road crossing has 2-4 signal nodes and a route passes about two, while HCM
-# control delay is per intersection, so each gets half the delay.
+# Maximum spacing in metres for treating nearby signals as one junction.
+# Based on Valhalla's kMaxInternalLength (baldr/graphconstants.h). The new
+# cost fields also check way membership and direction before sharing a delay.
 SIGNAL_CLUSTER_M = 32
 # highway classes whose crossings get an inferred signal (Saudi Arabia profile)
 SIGNAL_CLASSES = {"trunk", "primary", "secondary"}
@@ -153,7 +152,7 @@ TAGS = ("highway", "route", "ferry", "duration", "name", "ref", "oneway", "onewa
         "maxspeed", "maxspeed:forward", "maxspeed:backward", "maxspeed:type", "source:maxspeed", "access",
         "motor_vehicle", "motorcar",
         "vehicle", "foot", "bicycle", "service", "area", "motorroad", "surface", "tracktype", "toll",
-        "name:ar", "name:en") + SIGN_TAGS
+        "name:ar", "name:en", "layer", "bridge", "tunnel", "interval") + SIGN_TAGS
 
 # highway areas that can be walked around (along their outline)
 WALK_AREAS = {"pedestrian", "footway", "platform"}
@@ -268,6 +267,11 @@ FOOT_KEYS = ("foot", "access")
 BIKE_KEYS = ("bicycle", "vehicle", "access")
 
 
+def access_values(tags):
+    """Most specific tagged access class for each mode. Null means inferred access."""
+    return _access(tags, CAR_KEYS), _access(tags, FOOT_KEYS), _access(tags, BIKE_KEYS)
+
+
 def _ferry_cars(tags):
     """Infer car access only when there is no vehicle-specific permission."""
     if _access(tags, CAR_KEYS[:-1]) in YES | PRIVATE:
@@ -282,7 +286,7 @@ def _ferry_cars(tags):
     return tags.get("foot") not in YES and tags.get("bicycle") not in YES
 
 
-def access(tags):
+def access(tags, values=None):
     """Per-mode access: ((car, foot, bike) allowed, (car, foot, bike) private).
 
     Bike "allowed" is the bike speed in km/h or None. Private means the way may be
@@ -290,7 +294,7 @@ def access(tags):
     """
     hw = tags.get("highway")
     is_area = tags.get("area") == "yes"
-    car_v, foot_v, bike_v = _access(tags, CAR_KEYS), _access(tags, FOOT_KEYS), _access(tags, BIKE_KEYS)
+    car_v, foot_v, bike_v = values if values is not None else access_values(tags)
 
     if is_ferry(tags):
         car = not is_area and car_v not in NO and tags.get("oneway") != "reversible" and _ferry_cars(tags)
@@ -417,15 +421,15 @@ def is_roundabout(tags):
     return tags.get("junction") in ("roundabout", "circular")
 
 
-_ARABIC = re.compile("[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufeff]")
+def name_sources(tags):
+    """Keys supplying directions text. A plain name is not evidence of a translation."""
+    fallback = "name" if (tags.get("name") or "").strip() else None
+    return tuple(key if (tags.get(key) or "").strip() else fallback for key in ("name:ar", "name:en"))
 
 
 def names(tags):
     """(Arabic name, English name) for directions; each falls back to the plain name."""
-    name = tags.get("name")
-    ar = tags.get("name:ar") or name
-    en = tags.get("name:en") or (name if name and not _ARABIC.search(name) else None) or name
-    return ar, en
+    return tuple(tags.get(key) for key in name_sources(tags))
 
 
 def maxspeed(tags):
@@ -460,7 +464,7 @@ BARRIER_BLOCKS_FOOT = {"fence", "wall", "debris", "yes"}
 BARRIER_BLOCKS_BIKE = {"fence", "wall", "stile", "full-height_turnstile", "turnstile", "kissing_gate", "debris", "yes"}
 # gates are open unless the node says otherwise (access=private, locked=yes, ...)
 BARRIER_TAGS = ("barrier", "highway", "crossing", "kerb", "bollard", "access", "motor_vehicle", "motorcar",
-                "vehicle", "foot", "bicycle", "locked")
+                "vehicle", "foot", "bicycle", "locked", "traffic_signals:direction", "direction")
 
 
 CONTROL_HIGHWAYS = {"traffic_signals", "stop", "give_way", "crossing"}
@@ -482,6 +486,15 @@ def control(tags):
         if tags.get("crossing") == "no":
             return None
         return "crossing_signals" if tags.get("crossing") == "traffic_signals" else "crossing"
+    return None
+
+
+def control_direction(tags):
+    """Relative to the OSM way. Keep unsupported directions visible for review."""
+    if control(tags) in ("traffic_signals", "crossing_signals"):
+        return tags.get("traffic_signals:direction") or tags.get("direction")
+    if control(tags) in ("stop", "give_way"):
+        return tags.get("direction")
     return None
 
 
@@ -530,6 +543,7 @@ def barrier_modes(tags):
     if (b == "kerb" and tags.get("kerb") in OPEN_KERBS) or (b == "bollard" and tags.get("bollard") == "rising"):
         car = bike = True
     if locked:
+        # needs a key, unless a mode's own tag below says it can pass (walkers beside a locked vehicle gate)
         car = foot = bike = False
     elif access in BARRIER_NO:
         # a gate for buses stops cars and bikes, not walkers
@@ -546,9 +560,10 @@ def barrier_modes(tags):
         foot = True
     elif tags.get("foot") in BARRIER_FOOT_NO:
         foot = False
-    if tags.get("bicycle") in YES or tags.get("vehicle") in YES:
+    bike_access = tags.get("bicycle") or tags.get("vehicle")
+    if bike_access in YES:
         bike = True
-    elif tags.get("bicycle") in BARRIER_NO or tags.get("vehicle") in BARRIER_NO:
+    elif bike_access in BARRIER_NO:
         bike = False
     return car, foot, bike
 

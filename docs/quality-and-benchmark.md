@@ -189,10 +189,10 @@ from 2022 to 2026, on the pinned benchmark extracts, 1.2 km windows:
 
 | City | Data | Profile | Network / driven time | 95% interval | Mean error |
 |---|---|---|---|---|---|
-| Al Khobar-Dammam-Dhahran | 104 windows, 123 km, 1.6 h | Saudi Arabia up to 0.6.1 (tables by density) | 1.53 | 1.36-1.70 | 59% |
+| Al Khobar-Dammam-Dhahran | 104 windows, 123 km, 1.6 h | Saudi Arabia up to 0.7.0 (tables by density) | 1.53 | 1.36-1.70 | 59% |
 | | | **Saudi Arabia now (`rural` table)** | **1.04** | 0.94-1.14 | 24% |
 | | | Generic | 1.19 | 1.10-1.28 | 33% |
-| Riyadh | 125 windows, 145 km, 2.1 h | Saudi Arabia up to 0.6.1 (tables by density) | 1.53 | 1.36-1.83 | 62% |
+| Riyadh | 125 windows, 145 km, 2.1 h | Saudi Arabia up to 0.7.0 (tables by density) | 1.53 | 1.36-1.83 | 62% |
 | | | **Saudi Arabia now (`rural` table)** | **0.96** | 0.88-1.10 | 28% |
 | | | Generic | 1.03 | 0.94-1.08 | 26% |
 
