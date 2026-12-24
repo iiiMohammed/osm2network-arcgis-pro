@@ -155,6 +155,10 @@ Esri licensing pages above and have not been run separately.
 | **Solve OD Cost Matrix in Parallel** | Finds the exact time and distance between all origins and destinations, sharing the origins between processes | yes |
 | **Publish OSM Routing Services** | Previews and publishes independent or Portal routing services, stages a .sd or validates an existing NAServer | yes |
 | **Check OSM Data Quality** | Reports name (Arabic and English), speed limit, lane and one-way coverage, islands, dead ends, near misses, crossings without a shared node, turn movements by mode, the effect of closed barriers and suspect one-way roads in an OSM file; can save the problems as points | no |
+| **Stations** > **Import OSM Stations** | Writes metro, train, tram and bus stations, entrances and bus stops as points | no |
+| **Stations** > **Import OSM Transit Lines** | Writes metro, train, tram and bus lines with their stops in travel order (no times) | no |
+| **Stations** > **Order Stops Along Lines** | Puts the stops of your own transit data in travel order along its lines | no |
+| **Stations** > **Find Nearest Stations** | Finds the nearest stations of each origin on foot, by car or by bicycle and saves the routes | yes |
 | **Step by step** > **1. Download OSM Extract** | Downloads an `.osm.pbf` file from a URL | no |
 | **Step by step** > **2. Import OSM Roads** | Reads the OSM file and writes a routable road feature class | no |
 | **Step by step** > **3. Add OSM Attribute Indexes** | Indexes the fields the network reads | no |

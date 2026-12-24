@@ -12,7 +12,7 @@ spec.loader.exec_module(build_help)
 
 def test_every_tool_and_parameter_has_help():
     tools = build_help.read_pyt()
-    assert len(tools) == 10
+    assert len(tools) == 14
     for cls, info in tools.items():
         doc = build_help.tool_help.TOOLS[cls]
         assert doc["summary"] and doc["usage"] and doc["tags"] and doc["examples"], cls

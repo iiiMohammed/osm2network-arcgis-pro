@@ -16,11 +16,11 @@
         <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The network dataset to solve on. Do not edit or rebuild it while the tool runs.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The network dataset to solve on. Do not edit or rebuild it while the tool runs.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
-      <param name="origins" displayname="Origins" type="Required" direction="Input" datatype="GPFeatureLayer" expression="origins">
+      <param name="origins" displayname="Origins" type="Required" direction="Input" datatype="Feature Layer" expression="origins">
         <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The points to start from. If the layer has a selection, only the selected points are used.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The points to start from. If the layer has a selection, only the selected points are used.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
-      <param name="destinations" displayname="Destinations" type="Required" direction="Input" datatype="GPFeatureLayer" expression="destinations">
+      <param name="destinations" displayname="Destinations" type="Required" direction="Input" datatype="Feature Layer" expression="destinations">
         <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The points to travel to. If the layer has a selection, only the selected points are used.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The points to travel to. If the layer has a selection, only the selected points are used.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
@@ -36,7 +36,7 @@
         <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;How many processes to use (1 to 32). The tool never starts more than there are origins or processor cores. Default: 4.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;How many processes to use (1 to 32). The tool never starts more than there are origins or processor cores. Default: 4.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
-      <param name="cutoff" displayname="Cutoff" type="Optional" direction="Input" datatype="GPDouble" expression="{cutoff}">
+      <param name="cutoff" displayname="Cutoff" type="Optional" direction="Input" datatype="Double" expression="{cutoff}">
         <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Leave out destinations beyond this cost: minutes for a travel mode based on time, kilometers for one based on distance. Leave it empty for no limit.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Leave out destinations beyond this cost: minutes for a travel mode based on time, kilometers for one based on distance. Leave it empty for no limit.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
