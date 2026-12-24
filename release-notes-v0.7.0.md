@@ -41,7 +41,7 @@ ArcGIS Pro 3.8 with Network Analyst:
 - A turn delay (7 s left, 2 s right) is charged where a road is split at a sharp bend with no other road. Version 0.6.1 does this too. It concerns about 1% of the junctions in Al Khobar and Riyadh.
 - Strict modes also block `destination` and `customers` roads. Use the normal modes to reach an address on one.
 - The 20 s signal delay of the Saudi Arabia profile is a threshold from the Highway Capacity Manual, not a local measurement.
-- In the Riyadh extract, 11 banned movements from seven restrictions through a connecting road are still skipped, as in versions 0.3.0 to 0.6.1.
+- Some banned movements through a connecting road are still skipped, because one edge would be inside one turn and at the end of another. The count for v0.6.1 in the Riyadh extract was 11 movements from seven restrictions. It was not repeated for this release, which does not change that code.
 
 ## Measured performance
 
