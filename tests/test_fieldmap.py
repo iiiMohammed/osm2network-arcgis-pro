@@ -77,3 +77,12 @@ def test_codes_are_read_from_their_descriptions():
     assert F.tags(rows[1], got) == {"highway": "residential", "oneway": "no"}
     text = [{"TRAFFICDIRECTION": v} for v in ("اتجاه واحد", "اتجاهين")]
     assert F.suggest(text)["values"]["oneway"] == {"اتجاه واحد": "yes", "اتجاهين": "no"}
+
+
+def test_the_street_name_among_other_name_fields():
+    """Field names of the Dutch national road file (NWB)."""
+    rows = [{"gmeNaam": "Amsterdam", "sttNaam": "Straat %d" % (k % 30), "geobronNm": ["BGT", "BRT", "photo"][k % 3],
+             "admrichtng": "H" if k % 9 == 0 else "", "rijrichtng": "HTB"[k % 3]} for k in range(90)]
+    got = F.suggest(rows)
+    assert got["fields"] == {"name": "sttNaam", "oneway": "rijrichtng"}
+    assert got["values"]["oneway"] == {"H": "yes", "T": "-1", "B": "no"}

@@ -9,7 +9,8 @@ All notable changes are listed here. The format follows
 ### Added
 - **Merge Streets With OSM** adds the streets of your own layer that OpenStreetMap does not have,
   and your street names, to a copy of an OSM file. It proposes how your fields and values map to
-  OpenStreetMap, does not add streets twice, and writes the places to check as points.
+  OpenStreetMap, does not add streets twice, and writes the places to check as points. A
+  [worked example](docs/merge-your-streets.md) with open data shows every step.
 - **Solve OD Cost Matrix in Parallel** finds the exact time and distance between all origins and
   destinations. It shares the origins between processes and gives the results of one solve.
 - Driving directions show exit numbers, route numbers and destinations from the OSM `destination`,

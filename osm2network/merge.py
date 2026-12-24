@@ -7,6 +7,7 @@ the nodes made here get negative ids.
 
 A user line is compared with OSM piece by piece:
   same street  -> OSM geometry is kept, the user's names and speed limit replace OSM's
+  closed       -> OSM has only a way for walking or cycling there: nothing is added, the place is listed
   new street   -> the piece is added and connected to OSM
 Nothing in OSM is deleted. numpy only, no ArcGIS dependency.
 """
@@ -30,6 +31,7 @@ PRIORITY = {"new streets not connected": 1, "end not connected": 1, "near miss":
             "crosses a highway, not joined": 3, "read as the centreline of a divided road": 3}
 BIG = {"motorway", "trunk", "primary", "secondary"}
 LOCAL = {"residential", "living_street", "service", "unclassified"}
+WALKED = {"footway", "cycleway", "path", "steps", "bridleway"}
 OVERHANG = 3.0   # metres a point may lie past the end of a segment and still be beside it
 
 
@@ -40,6 +42,7 @@ class Options(object):
     divided_major_m = 35.0      # the same for motorways, trunk and primary roads
     angle = 30.0        # degrees
     noise_m = 25.0      # a shorter difference beside a parallel OSM street is drawing noise
+    walked_m = 2.5      # a street this close along a pedestrian street is that street
     min_new_m = 8.0     # a shorter piece is never added on its own
     step_m = 5.0        # sampling along lines
     snap_m = 3.0        # a loose user line end this close to OSM is connected
@@ -481,6 +484,7 @@ def _usable(coords):
 def _merge(ways, ids, lons, lats, user, options, log):
     opt = Options(**vars(options)) if options else Options()
     rep = {"user_lines": len(user), "same": 0, "new": 0, "same_km": 0.0, "new_km": 0.0, "renamed": 0, "speeds": 0,
+           "closed_km": 0.0,
            "issues": [], "new_ways": []}
     lat0, lon0 = float(np.median(lats)), float(np.median(lons))
     kx, ky = 111320.0 * math.cos(math.radians(lat0)), 110574.0
@@ -509,6 +513,9 @@ def _merge(ways, ids, lons, lats, user, options, log):
                            for k in (ways[w][1].get("highway") for w in own.tolist())])
     land = np.array(["highway" in ways[w][1] for w in own.tolist()])       # not a ferry
     foot = land & np.array([bool(rules.modes(ways[w][1])[1]) for w in own.tolist()])
+    square = np.array([ways[w][1].get("highway") == "pedestrian" for w in own.tolist()])
+    walked = np.array([ways[w][1].get("highway") in WALKED and ways[w][1].get("footway") != "sidewalk"
+                       for w in own.tolist()])
     # places where a new street may join: not on a bridge, in a tunnel or on a motorway or trunk
     # road. Their ends still count when an ordinary street shares the node.
     joinable = land & np.array([not _bridge(ways[w][1]) and ways[w][1].get("highway") not in NO_NEW_JUNCTION
@@ -621,6 +628,26 @@ def _merge(ways, ids, lons, lats, user, options, log):
     wide_match = match(np.flatnonzero(np.isin(line_of, rough)), 15.0)
     paths = _Paths(index, sp, flow, direct, opt.step_m)
     meets = defaultdict(dict)       # user vertex -> {user line: OSM segments it follows there}
+    shut_ends = set()       # (user line, position) where a new street meets a part that OSM closes to cars
+
+    def opposed(n, q, u):
+        """The OSM street right under these samples that runs the other way, unless a line of the user has it too."""
+        if pool[n] is not car:
+            return None
+        g, _, _ = index.nearest(q, min(max(1.5, worst), opt.walked_m), u, opt.angle, car & ~taken)
+        return g if (g >= 0).mean() > 0.8 else None
+
+    def shut(n, q, u, w):
+        """The runs (a, b) of these samples where a street follows an OSM way for walking or cycling only."""
+        if pool[n] is not car:
+            return []
+        rough = clear.any() and worst > opt.walked_m
+        near = index.nearest(q, min(worst, opt.match_m) if rough else opt.walked_m, u, opt.angle, square)[0] >= 0
+        if not rough and user[n][1].get("highway", "residential") in LOCAL:
+            # right on top: a cycle path beside a new street is further off, and in a rough layer who knows
+            near |= index.nearest(q, 1.0, u, opt.angle, walked)[0] >= 0
+        return [(a, b) for a, b, on in _smooth(near.tolist(), len(q) * w, min(15.0, len(q) * w)) if on]
+
     for n in range(len(lines)):
         if n in twice:
             continue
@@ -635,7 +662,7 @@ def _merge(ways, ids, lons, lats, user, options, log):
                 names = {norm_name(ways[own[g]][1].get("name")) for g in left[two].tolist() + right[two].tolist()}
                 if (direct[n][two] < 0).mean() > 0.5 and names != {norm_name(user[n][1].get("name"))} - {""}:
                     rep["issues"].append(("read as the centreline of a divided road", n, None, s[len(s) // 2]))
-        flags = seg >= 0
+        flags, closed = seg >= 0, np.zeros(len(at), bool)
         if not flags.all():
             wide = (wide_match[span] >= 0) | two
             for a, b, same in _runs(flags.tolist()):
@@ -668,6 +695,13 @@ def _merge(ways, ids, lons, lats, user, options, log):
                         got = beside
                 if got is not None:
                     seg[a:b], flags[a:b] = got, True
+                elif (against := opposed(n, s[a:b], u[a:b])) is not None:
+                    seg[a:b], flags[a:b] = against, True
+                    rep["issues"].append(("opposite direction in OSM", n, None, s[(a + b) // 2]))
+                else:
+                    for c, d in shut(n, s[a:b], u[a:b], w):
+                        flags[a + c:a + d] = closed[a + c:a + d] = True
+                        rep["issues"].append(("closed to cars in OSM", n, None, s[a + (c + d) // 2]))
         for k, v in enumerate(vid[n]):
             i = min(int(cum[k] / w), len(at) - 1)
             here = seg[max(0, i - 2):i + 3]
@@ -681,15 +715,18 @@ def _merge(ways, ids, lons, lats, user, options, log):
                 if r is not None and (g < 0 or r not in sp[g] and d + 1.0 < float(index.offset(p[None], [g])[0])):
                     runs[k][2] = False
         runs = _runs([same for a, b, same in runs for _ in range(b - a)])
-        if len(runs) == 1 and runs[0][2]:
+        if len(runs) == 1 and runs[0][2] and not closed.any():
             doubt.append(n)
         for a, b, same in runs:
             lo, hi = (0.0 if a == 0 else a * w), (cum[-1] if b == len(at) else b * w)
             inside = np.flatnonzero((cum >= lo - 1e-6) & (cum <= hi + 1e-6))
             if same:
-                rep["same"] += 1
-                rep["same_km"] += (hi - lo) / 1000
-                matched_at.update(vid[n][k] for k in inside.tolist())
+                known = float((~closed[a:b]).sum()) * w / 1000
+                rep["same"] += known > 0
+                rep["same_km"] += known
+                rep["closed_km"] += float(closed[a:b].sum()) * w / 1000
+                shut_ends.update((n, pos) for pos, k in ((lo, a), (hi, b - 1)) if closed[k])
+                matched_at.update(vid[n][k] for k in inside.tolist() if not closed[min(int(cum[k] / w), len(at) - 1)])
                 if two[a:b].any():
                     median.update(vid[n][k] for k in inside.tolist()
                                   if two[min(int(cum[k] / w), len(at) - 1)])
@@ -801,6 +838,8 @@ def _merge(ways, ids, lons, lats, user, options, log):
         ends = {}
         for side, item in ((0, path[0]), (1, path[-1])):
             v = item[2]
+            if v is None and (n, item[0]) in shut_ends:
+                continue        # the rest of this street is for walking or cycling: it ends here
             tied = v is None or v in matched_at     # the user's own data joins a known street here
             stop = dead_end(item[1])[0] if v is not None and v not in median and join[n] is car else None
             if stop is not None:                    # the OSM street that the user's street goes on with
@@ -1524,6 +1563,9 @@ ADVICE = {
     "joins two sides in OSM, not in your data": "OSM has a link between the two sides of the road that you do not have.",
     "one-way in OSM, two-way in your data": "The direction of OSM was kept.",
     "two-way in OSM, one-way in your data": "The direction of OSM was kept.",
+    "opposite direction in OSM": "The direction of OSM was kept. Check which of the two is right.",
+    "closed to cars in OSM": "OSM has only a way for walking or cycling here, so your street was not added. "
+                             "If cars may drive there, correct OSM and run the tool again.",
     "direction taken from the other side of the road": "Your line has no direction. It runs against the side OSM has.",
     "far from the OSM street, taken as the same": "No other line of yours is closer to that OSM street. Is it another street?",
     "class differs": "The class of OSM was kept.",
