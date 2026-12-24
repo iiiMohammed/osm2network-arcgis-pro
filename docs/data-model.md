@@ -354,7 +354,7 @@ The reported time of that route includes the scaling on streets it still shares 
 ## Exit signs
 
 Driving directions name the exit and its destinations when OSM has them, for example
-"Take exit 12 ... toward Port". The signs are in Esri's
+"Take exit 12 on the right to N 7 / Harbour Road toward Port / Airport". The signs are in Esri's
 [signpost schema](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/signposts.html):
 `Roads_Signposts` holds the text and `Roads_Signposts_Streets` the road edges of each sign.
 
@@ -373,6 +373,8 @@ Driving directions name the exit and its destinations when OSM has them, for exa
 - A sign belongs to one approach and the road that leaves. It is written only where the driver
   has another way out besides a U-turn.
 - Signs per lane (`destination:lanes`) and `destination_sign` relations are not used.
+- A sign appears only where ArcGIS gives a turn instruction. On Dubai in ArcGIS Pro 3.8, 22 of 25 sampled
+  signs were in the directions; the other three routes had no turn instruction at the sign.
 - Coverage depends on OSM. In the pinned benchmark extracts of 19 December 2026 the tool writes 3,288 signs
   in Dubai, 1,081 in Berlin, 249 in Riyadh and 9 in Al Khobar.
 - Exit signs need a file geodatabase. An existing network gets them with **Upgrade current
