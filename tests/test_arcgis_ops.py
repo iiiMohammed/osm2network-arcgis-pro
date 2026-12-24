@@ -299,3 +299,26 @@ def test_nearest_stations_ignores_other_types(ops):
     solver, _, _ = _nearest(ops, [])
     loaded = [c.args[0][0] for c in solver.insertCursor.return_value.__enter__.return_value.insertRow.call_args_list]
     assert loaded == ["1", "2", "3", "10", "11"]
+
+
+def _order(ops, line_rows, stop_rows, **kw):
+    cursors = [MagicMock(), MagicMock()]
+    cursors[0].__enter__.return_value, cursors[1].__enter__.return_value = line_rows, stop_rows
+    ops.arcpy.da.SearchCursor.side_effect = cursors
+    ops.order_line_stops("lines", ["no", "dir"], "stops", ["no", "dir"], "gdb/out", "name", **kw)
+    cursor = ops.arcpy.da.InsertCursor.return_value.__enter__.return_value
+    return [c.args[0] for c in cursor.insertRow.call_args_list]
+
+
+def test_order_line_stops_matches_numbers_and_text(ops):
+    line = [[SimpleNamespace(X=46.70, Y=24.7), SimpleNamespace(X=46.71, Y=24.7)]]
+    rows = _order(ops, [(line, 250.0, 1)], [(7, (46.708, 24.6999), "250", "1", "B"), (8, (46.702, 24.6999), "250", "1", None),
+                                            (9, (46.702, 24.7), None, "1", "C")])
+    assert [r[:5] for r in rows] == [("250 / 1", 1, 8, None, 1), ("250 / 1", 2, 7, "B", 1)]
+    assert "1 stops are left out: 1 name no line" in ops.arcpy.AddWarning.call_args.args[0]
+
+
+def test_order_line_stops_needs_one_feature_per_direction(ops):
+    line = [[SimpleNamespace(X=46.70, Y=24.7), SimpleNamespace(X=46.71, Y=24.7)]]
+    with pytest.raises(RuntimeError, match="Two features have the line 1 / 1"):
+        _order(ops, [(line, 1, 1), (line, 1, 1)], [])

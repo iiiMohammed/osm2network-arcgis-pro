@@ -310,6 +310,42 @@ TOOLS = {
             '    r"C:\\GIS\\Riyadh\\riyadh.osm.pbf", gdb + r"\\Metro_Lines", gdb + r"\\Metro_Stops", ["Metro"])\n',
         )],
     },
+    "OrderStopsAlongLines": {
+        "summary": "Puts the stops of your own transit data in travel order along its lines.",
+        "usage": [
+            "Use it for data from a transit agency that has lines and stops but no usable stop sequence. For "
+            "lines in OpenStreetMap, use Import OSM Transit Lines.",
+            "Each direction of a line must be one feature, drawn in the direction of travel. If the line "
+            "number is the same in both directions, also choose the direction field.",
+            "A stop is placed on the line that its fields name when it lies within 60 m of it. It is also placed "
+            "on other lines that pass within 30 m in about the same direction (45 degrees), because such data "
+            "often names one line per stop. recorded is 0 for these.",
+            "Where a line goes out and back on one street, the driving side tells which pass the stop is for.",
+            "A line that calls twice at one stop gets it once. Check loops on the map.",
+        ],
+        "tags": ["public transport", "bus", "stop order", "sequence", "line"],
+        "params": {
+            "in_lines": ("The lines, one feature per direction.", None),
+            "line_fields": ("The fields that identify a line, such as line number and direction.", None),
+            "in_stops": ("The stops. Each names one line.", None),
+            "stop_line_fields": ("The fields of the stops with the same values as Line Fields, in the same order.",
+                                 None),
+            "out_line_stops": ("The point feature class to write (WGS 84), with one point per line and stop. An "
+                               "existing one is replaced.", None),
+            "stop_name_field": ("The field with the stop name, to copy to the result.", None),
+            "driving_side": ("The side of the road that buses drive on, where the stops are. Default: Right.",
+                             'String. "Right" (default) or "Left".'),
+        },
+        "examples": [(
+            "OrderStopsAlongLines example (stand-alone script)",
+            "Orders bus stops along lines that are identified by number and direction.",
+            _IMPORT +
+            'gdb = r"C:\\GIS\\City\\City.gdb"\n'
+            'arcpy.osm2network.OrderStopsAlongLines(\n'
+            '    gdb + r"\\Bus_Lines", ["line", "direction"], gdb + r"\\Bus_Stops", ["line", "direction"],\n'
+            '    gdb + r"\\Bus_Line_Stops", "stop_name")\n',
+        )],
+    },
     "FindNearestStations": {
         "summary": "Finds the nearest stations of each origin on foot, by car or by bicycle, and saves the "
                    "routes to them.",

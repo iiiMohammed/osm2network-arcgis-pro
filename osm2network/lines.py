@@ -14,7 +14,7 @@ import numpy as np
 from .edges import _reader, haversine
 from .stations import BUS, LIGHT, METRO, TRAIN, TYPES, _center, read_places
 
-__all__ = ["Line", "Stop", "LINE_FIELDS", "STOP_FIELDS", "read_lines", "order_stops"]
+__all__ = ["Line", "Stop", "LINE_FIELDS", "STOP_FIELDS", "ORDER_FIELDS", "read_lines", "order_stops"]
 
 # route=railway is the track itself, not a passenger service
 # (https://wiki.openstreetmap.org/wiki/Tag:route%3Drailway), so it is not read.
@@ -228,54 +228,92 @@ def read_lines(path, types=TYPES, log=print):
     return lines
 
 
-# Rules for order_stops, measured on Riyadh's official bus data (2024): they give an order that
-# agrees with the stop numbers along each street in 98% of 2,256 steps.
+# Rules for order_stops. Checked on Riyadh's official bus data (2024, 117 lines, 3,010 stops), whose
+# stops are numbered along each street.
 OWN_M = 60.0  # a stop belongs to the line it is recorded for when it is this near
 SHARED_M = 30.0  # and to another line when it is this near
 SHARED_DEGREES = 45.0  # and both lines pass it in about the same direction
+SAME_PASS_M = 10.0  # out and back on one street: passes this similar are told apart by the side
+
+ORDER_FIELDS = [
+    ("line", "TEXT", 255, "Line (values of the line fields)"),
+    ("stop_order", "LONG", None, "Order along the line (1 = first)"),
+    ("stop_oid", "LONG", None, "ObjectID of the input stop"),
+    ("name", "TEXT", 255, "Stop name"),
+    ("recorded", "SHORT", None, "The stop is recorded for this line (0 = found by distance and direction)"),
+    ("along_m", "DOUBLE", None, "Distance along the line (m)"),
+    ("line_m", "DOUBLE", None, "Distance from the stop to the line (m)"),
+]
 
 
-def _project(x, y, xy):
-    """(distance to the line, distance along it, heading in degrees) of the point of xy nearest to x, y."""
-    a, d = xy[:-1], np.diff(xy, axis=0)
-    size = np.hypot(d[:, 0], d[:, 1])
-    t = np.clip(((x - a[:, 0]) * d[:, 0] + (y - a[:, 1]) * d[:, 1]) / np.maximum(size, 1e-9) ** 2, 0, 1)
-    off = np.hypot(a[:, 0] + t * d[:, 0] - x, a[:, 1] + t * d[:, 1] - y)
-    k = int(np.argmin(off))
-    along = float(size[:k].sum() + t[k] * size[k])
-    return float(off[k]), along, float(np.degrees(np.arctan2(d[k, 1], d[k, 0])))
+class _Course(object):
+    """The segments of a line in meters."""
+
+    def __init__(self, xy):
+        d = np.diff(xy, axis=0)
+        size = np.hypot(d[:, 0], d[:, 1])
+        real = size > 0
+        self.a, self.d, self.size = xy[:-1][real], d[real], size[real]
+        self.start = np.cumsum(self.size) - self.size
+        self.heading = np.degrees(np.arctan2(self.d[:, 1], self.d[:, 0]))
+        self.low, self.high = xy.min(axis=0) - OWN_M, xy.max(axis=0) + OWN_M
+
+    def near(self, p):
+        return bool((self.low <= p).all() and (p <= self.high).all())
+
+    def project(self, p, limit, side, heading=None):
+        """(meters along, meters off, heading) of where the line passes p, or None beyond limit.
+
+        side is 1 when stops lie on the right of the direction of travel, -1 for the left, 0 for
+        any. heading keeps only the segments that go about that way.
+        """
+        q = p - self.a
+        t = np.clip((q * self.d).sum(axis=1) / self.size ** 2, 0, 1)
+        gap = q - t[:, None] * self.d
+        off = np.hypot(gap[:, 0], gap[:, 1])
+        if heading is not None:
+            off = np.where(np.abs((self.heading - heading + 180) % 360 - 180) <= SHARED_DEGREES, off, np.inf)
+        k = int(np.argmin(off))
+        if off[k] > limit:
+            return None
+        if side:
+            right = side * (self.d[:, 1] * q[:, 0] - self.d[:, 0] * q[:, 1]) > 0
+            same = np.where(right & (off <= min(off[k] + SAME_PASS_M, limit)), off, np.inf)
+            if np.isfinite(same.min()):
+                k = int(np.argmin(same))
+        return float(self.start[k] + t[k] * self.size[k]), float(off[k]), float(self.heading[k])
 
 
-def order_stops(lines, stops):
+def order_stops(lines, stops, driving_side="Right"):
     """Order stops along lines that were drawn in the direction of travel.
 
     lines: {line: [(lon, lat), ...]}, one per direction. stops: {stop: (lon, lat, line)}, with the
     line that the stop is recorded for. A stop table often names one line per stop although several
     lines call there; those are found by distance and direction.
+    driving_side: "Right", "Left" or None. A line that goes out and back on one street passes a stop
+    twice, and the stop is on the driving side of the right pass.
     Returns ({line: [(stop, meters along the line, meters to the line)]}, [stops on no line]).
-    A line that passes a stop twice gets it once, at the nearest pass.
+    A stop is on a line once, also when the line calls there twice.
     """
-    if not lines:
-        return {}, list(stops)
-    lat0 = float(np.mean([p[1] for part in lines.values() for p in part]))
-    scale = np.array([np.cos(np.radians(lat0)), 1.0]) * np.radians(1) * 6371008.8
-    xy = {k: np.asarray(part, float) * scale for k, part in lines.items() if len(part) > 1}
-    box = {k: (v.min(axis=0) - OWN_M, v.max(axis=0) + OWN_M) for k, v in xy.items()}
-    out, lost = {k: [] for k in lines}, []
+    side = {"Right": 1, "Left": -1, None: 0}[driving_side]
+    out = {k: [] for k in lines}
+    points = [p for part in lines.values() for p in part]
+    if not points:
+        return out, list(stops)
+    scale = np.array([np.cos(np.radians(np.mean([p[1] for p in points]))), 1.0]) * np.radians(1) * 6371008.8
+    courses = {k: _Course(np.asarray(part, float) * scale) for k, part in lines.items() if len(set(part)) > 1}
+    lost = []
     for stop, (lon, lat, own) in stops.items():
-        x, y = np.array([lon, lat]) * scale
-        home = _project(x, y, xy[own]) if own in xy else None
-        if home is None or home[0] > OWN_M:
+        p = np.array([lon, lat]) * scale
+        home = courses[own].project(p, OWN_M, side) if own in courses else None
+        if home is None:
             lost.append(stop)
             continue
-        out[own].append((stop, home[1], home[0]))
-        for k, v in xy.items():
-            if k == own or not (box[k][0][0] <= x <= box[k][1][0] and box[k][0][1] <= y <= box[k][1][1]):
-                continue
-            off, along, heading = _project(x, y, v)
-            turn = abs((heading - home[2] + 180) % 360 - 180)
-            if off <= SHARED_M and turn <= SHARED_DEGREES:
-                out[k].append((stop, along, off))
+        out[own].append((stop,) + home[:2])
+        for k, course in courses.items():
+            found = course.project(p, SHARED_M, side, home[2]) if k != own and course.near(p) else None
+            if found:
+                out[k].append((stop,) + found[:2])
     for rows in out.values():
         rows.sort(key=lambda r: r[1])
     return out, lost

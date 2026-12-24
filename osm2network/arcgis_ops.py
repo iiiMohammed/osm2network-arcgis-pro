@@ -1131,6 +1131,55 @@ def import_lines(osm_file, out_lines, out_stops, types=S.TYPES):
     return len(found)
 
 
+def _line_key(values):
+    """One text for the values of the line fields: 250, 250.0 and "250" are the same line."""
+    if any(v is None for v in values):
+        return None
+    return " / ".join(str(int(v)) if isinstance(v, float) and v.is_integer() else str(v).strip() for v in values)
+
+
+def order_line_stops(in_lines, line_fields, in_stops, stop_fields, out_stops, name_field=None, driving_side="Right"):
+    """Write the user's stops in travel order along the user's lines. Returns the number of rows."""
+    if len(line_fields) != len(stop_fields):
+        raise arcpy.ExecuteError("Choose as many line fields for the stops as for the lines, in the same order")
+    wgs84 = arcpy.SpatialReference(4326)
+    lines = {}
+    with arcpy.da.SearchCursor(in_lines, ["SHAPE@"] + line_fields, spatial_reference=wgs84) as cur:
+        for shape, *values in cur:
+            key = _line_key(values)
+            if shape is None or key is None:
+                continue
+            if key in lines:
+                raise arcpy.ExecuteError("Two features have the line " + key + ". Each direction must be one feature; "
+                                         "add the field that tells them apart")
+            lines[key] = [(p.X, p.Y) for part in shape for p in part if p]
+    stops, names = {}, {}
+    with arcpy.da.SearchCursor(in_stops, ["OID@", "SHAPE@XY"] + stop_fields + ([name_field] if name_field else []),
+                               spatial_reference=wgs84) as cur:
+        for oid, xy, *values in cur:
+            if xy and xy[0] is not None:
+                stops[oid] = xy + (_line_key(values[:len(stop_fields)]),)
+                names[oid] = str(values[-1]) if name_field and values[-1] is not None else None
+    order, lost = L.order_stops(lines, stops, driving_side)
+    _new_points_or_lines(out_stops, "POINT", L.ORDER_FIELDS)
+    count = 0
+    with arcpy.da.InsertCursor(out_stops, [f[0] for f in L.ORDER_FIELDS] + ["SHAPE@XY"]) as cur:
+        for key, rows in order.items():
+            for k, (oid, along, off) in enumerate(rows, 1):
+                cur.insertRow((key[:255], k, oid, names[oid] and names[oid][:255], int(stops[oid][2] == key), along, off,
+                               stops[oid][:2]))
+            count += len(rows)
+    _msg("%d stops in order on %d lines written to %s" % (count, sum(bool(r) for r in order.values()), out_stops))
+    if lost:
+        unknown = sum(stops[s][2] not in lines for s in lost)
+        arcpy.AddWarning("%d stops are left out: %d name no line in Input Lines and %d are more than %d m from their line"
+                         % (len(lost), unknown, len(lost) - unknown, L.OWN_M))
+    empty = sorted(k for k, r in order.items() if len(r) < 2)
+    if empty:
+        arcpy.AddWarning("%d lines have fewer than 2 stops: %s" % (len(empty), ", ".join(empty[:20])))
+    return count
+
+
 ROUTE_FIELDS = [
     ("origin_id", "LONG", None, "ObjectID of the origin"),
     ("rank", "SHORT", None, "Rank (1 = nearest)"),

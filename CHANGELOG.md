@@ -9,6 +9,8 @@ All notable changes are listed here. The format follows
 ### Added
 - **Import OSM Transit Lines** writes metro, train, tram and bus lines with their stops in
   travel order. There are no timetables in OSM, so lines have no times.
+- **Order Stops Along Lines** puts the stops of your own transit data in travel order, for data
+  without a usable stop sequence.
 - **Import OSM Stations** writes metro, train, tram and bus stations, their entrances and bus
   stops as points. **Find Nearest Stations** finds the nearest ones of each origin on foot, by
   car or by bicycle and saves the routes. A station with mapped entrances is reached at its

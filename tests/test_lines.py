@@ -96,3 +96,18 @@ def test_stops_are_ordered_along_the_line_and_shared_by_direction():
     assert [r[0] for r in order["2a"]] == ["start", "mid"]  # the same direction only
     assert abs(order["1a"][2][1] - 1900) < 3 and abs(order["1a"][2][2] - 10) < 1
     assert lost == ["far", "unknown"]
+
+
+def test_out_and_back_on_one_street_uses_the_driving_side():
+    lines = {"loop": [_at(0, 0), _at(1000, 0), _at(1000, 4), _at(0, 4)]}
+    stops = {"out": _at(300, -9) + ("loop",), "back": _at(300, 12) + ("loop",), "middle": _at(600, 1) + ("loop",)}
+    right = {s: along for s, along, _ in L.order_stops(lines, stops)[0]["loop"]}
+    assert abs(right["out"] - 300) < 5 and abs(right["back"] - 1704) < 5
+    left = {s: along for s, along, _ in L.order_stops(lines, stops, "Left")[0]["loop"]}
+    assert abs(left["out"] - 1704) < 5 and abs(left["back"] - 300) < 5
+
+
+def test_shared_stop_uses_the_pass_in_its_direction():
+    lines = {"a": [_at(0, 0), _at(1000, 0)], "loop": [_at(1000, -5), _at(0, -5), _at(0, 5), _at(1000, 5)]}
+    order, _ = L.order_stops(lines, {"s": _at(400, -8) + ("a",)}, None)
+    assert abs(order["loop"][0][1] - 1410) < 2

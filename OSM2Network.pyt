@@ -98,7 +98,8 @@ class Toolbox(object):
                             "Cycling travel modes from OpenStreetMap data. Version %s."
                             % osm2network.__version__)
         self.tools = [CreateOSMNetworkDataset, UpdateOSMNetworkDataset, CheckOSMNetwork, CheckOSMDataQuality,
-                      ImportOSMStations, ImportOSMTransitLines, FindNearestStations,
+                      ImportOSMStations, ImportOSMTransitLines, OrderStopsAlongLines,
+                      FindNearestStations,
                       DownloadOSMExtract, ImportOSMRoads, AddOSMAttributeIndexes,
                       BuildOSMNetworkDataset, PublishOSMRoutingServices]
 
@@ -528,6 +529,38 @@ class ImportOSMTransitLines(object):
     def execute(self, parameters, messages):
         p = parameters
         arcgis_ops.import_lines(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText, p[3].values or stations.TYPES)
+
+
+class OrderStopsAlongLines(object):
+    def __init__(self):
+        self.label = "Order Stops Along Lines"
+        self.description = ("Puts the stops of your own transit data in travel order along its lines, for data "
+                            "without a usable stop sequence.")
+        self.category = "Stations"
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        lines_in = _param("in_lines", "Input Lines", "GPFeatureLayer")
+        lines_in.filter.list = ["Polyline"]
+        line_fields = _param("line_fields", "Line Fields", "Field")
+        line_fields.multiValue = True
+        line_fields.parameterDependencies = ["in_lines"]
+        stops_in = _param("in_stops", "Input Stops", "GPFeatureLayer")
+        stops_in.filter.list = ["Point"]
+        stop_fields = _param("stop_line_fields", "Line Fields of the Stops", "Field")
+        stop_fields.multiValue = True
+        stop_fields.parameterDependencies = ["in_stops"]
+        out = _param("out_line_stops", "Output Line Stops", "DEFeatureClass", direction="Output")
+        name = _param("stop_name_field", "Stop Name Field", "Field", required=False)
+        name.parameterDependencies = ["in_stops"]
+        side = _driving_side_param()
+        return [lines_in, line_fields, stops_in, stop_fields, out, name, side]
+
+    def execute(self, parameters, messages):
+        p = parameters
+        arcgis_ops.order_line_stops(p[0].valueAsText, p[1].valueAsText.split(";"), p[2].valueAsText,
+                                    p[3].valueAsText.split(";"), p[4].valueAsText, p[5].valueAsText,
+                                    p[6].valueAsText or "Right")
 
 
 class FindNearestStations(object):

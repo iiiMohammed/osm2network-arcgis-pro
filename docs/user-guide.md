@@ -295,6 +295,10 @@ Run **Stations** > **Import OSM Transit Lines** on the same OSM file. It writes 
 line, and the stops of each line in travel order. Join its stops to the stations with the `station`
 field to see which lines serve a station. The lines have no times.
 
+If OpenStreetMap has no stops for your bus lines and you have the agency's lines and stops, run
+**Stations** > **Order Stops Along Lines** on them. Each direction must be one line, drawn in the
+direction of travel.
+
 ## Step 8. Update the network with newer data
 
 Open **Update OSM Network Dataset**. Select **Network Dataset to Update** and a **New OSM File**
