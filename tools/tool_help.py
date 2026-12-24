@@ -27,8 +27,8 @@ _OSM_FILE = ("The OpenStreetMap file to read: an .osm.pbf extract (for example f
              "needs several GB of memory.", None)
 _KEEP = ("Keep only the largest connected network for each travel mode. When checked (the default), "
          "roads that a travel mode cannot reach from the main network (islands and one-way traps) are "
-         "closed to that mode, so any two points open to it can reach each other and routes do not "
-         "fail. Uncheck it to keep every road open as tagged in OpenStreetMap.",
+         "closed to that mode, before strict access and turn restrictions. These restrictions can still prevent a route. "
+         "Uncheck it to keep every road open as tagged in OpenStreetMap.",
          "Boolean. True (default) closes, per travel mode, the roads outside its largest strongly "
          "connected network. False keeps every road as tagged.")
 _PROFILE = ("Generic uses 80% of the tagged speed limit or a default speed per road class from OSRM. "
@@ -40,6 +40,10 @@ _URBAN = ("In Generic, lower the default speed of roads without a maxspeed tag i
           "class default everywhere. Saudi Arabia always uses rural, suburban and urban speeds.",
           "Boolean. True (default) reduces speeds on untagged urban roads in Generic. "
           "False disables this adjustment. Saudi Arabia ignores this setting.")
+_LEVELS = ("Separate coincident road endpoints by OSM node identity, considering layer, bridge and tunnel tags. "
+           "Shared ramp nodes remain connected. Uncheck to use horizontal endpoint coincidence only. "
+           "Requires roads imported with version 0.7 or later.",
+           "Boolean. True (default) uses endpoint levels on current roads. False uses horizontal coincidence.")
 _TRAFFIC = ("Typical time-of-day traffic for the Driving travel mode, from a CSV that you supply. Leave it "
             "empty (the default) for free-flow times. The CSV has the columns day (Sunday..Saturday), hour "
             "(0..23, local time) and speed_factor (0 to 1, observed speed / free-flow speed), or congestion_pct "
@@ -105,6 +109,7 @@ TOOLS = {
             "speed_profile": _PROFILE,
             "traffic_profiles": _TRAFFIC,
             "driving_side": _SIDE,
+            "use_levels": _LEVELS,
             "urban_density": _URBAN,
         },
         "examples": [(
@@ -123,8 +128,8 @@ TOOLS = {
             "Use an OSM extract covering the same area as the current network. All actions use "
             "the selected car speed profile to calculate travel times.",
             "Refresh existing network keeps the current network definition and travel modes. "
-            "Choose an upgrade to adopt newer network settings such as ferry directions or "
-            "support for longer turn restrictions.",
+            "Choose an upgrade for endpoint levels, source keys, strict travel modes, directional signal "
+            "costs, ferry directions or longer turn restrictions.",
             "For either upgrade, check Preview Upgrade and run the tool first. Review the proposed "
             "changes and blockers in the messages. Clear Preview Upgrade to apply the changes.",
             "Upgrade current network requires a backup folder. The tool checks the backup before "
@@ -341,6 +346,7 @@ TOOLS = {
             "out_network": ("The network dataset that was created and built.", None),
             "traffic_profiles": _TRAFFIC,
             "driving_side": _SIDE,
+            "use_levels": _LEVELS,
         },
         "examples": [(
             "BuildOSMNetworkDataset example (stand-alone script)",
