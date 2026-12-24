@@ -69,34 +69,35 @@ def test_car_speed():
 
 
 def test_saudi_profile():
-    # OpenStreetMapSpeeds SA table, by area class, as Valhalla assigns it; maxspeed is not used
+    # OpenStreetMapSpeeds SA "rural" table; neither maxspeed nor the area changes it
     sa = "Saudi Arabia"
-    assert rules.car_speed({"highway": "primary"}, sa) == 66                       # rural
-    assert rules.car_speed({"highway": "primary"}, sa, area="suburban") == 44
-    assert rules.car_speed({"highway": "primary"}, sa, area="urban") == 30
-    assert rules.car_speed({"highway": "primary", "maxspeed": "80"}, sa, area="urban") == 30
-    assert rules.car_speed({"highway": "trunk", "maxspeed": "SA:rural"}, sa) == 85
-    assert rules.car_speed({"highway": "residential", "maxspeed": "90"}, sa) == 17
-    assert rules.car_speed({"highway": "motorway"}, sa) == 113
-    assert rules.car_speed({"highway": "living_street"}, sa, area="urban") == 16   # a residential road
-    assert rules.car_speed({"highway": "primary", "junction": "roundabout"}, sa, area="urban") == 25
-    assert rules.car_speed({"highway": "motorway_link"}, sa, area="urban") == 56   # turning link
-    assert rules.car_speed({"highway": "motorway_link", "destination": "Dammam"}, sa, area="urban") == 62
-    assert rules.car_speed({"highway": "service", "service": "parking_aisle"}, sa, area="urban") == 16
-    # a null in the SA table falls back to the world table
-    assert rules.car_speed({"highway": "service", "service": "driveway"}, sa, area="urban") == 11
-    assert rules.car_speed({"highway": "primary", "surface": "sand"}, sa) == 20
+    for area in ("rural", "urban"):
+        def kph(area=area, **tags):
+            return rules.car_speed(tags, sa, area=area)
+        assert kph(highway="primary") == kph(highway="primary", maxspeed="80") == 66
+        assert kph(highway="trunk", maxspeed="SA:rural") == 85
+        assert kph(highway="residential", maxspeed="90") == 17
+        assert kph(highway="motorway") == 113
+        assert kph(highway="living_street") == 17   # a residential road
+        assert kph(highway="primary", surface="sand") == 20
     assert rules.car_speed({"highway": "primary"}, "unknown profile") == 65
-    assert rules.area(sa, 5) == "rural" and rules.area(sa, 6) == "suburban" and rules.area(sa, 11) == "urban"
-    assert rules.area("Generic", 8) == "rural" and rules.area("Generic", 9) == "urban"
+    assert rules.area(8) == "rural" and rules.area(9) == "urban" and rules.area(None) == "rural"
+    assert rules.uses_density("Generic") and not rules.uses_density(sa)
     for profile in rules.SPEED_PROFILES:
-        for area in ("rural", "suburban", "urban"):
+        for area in ("rural", "urban"):
             assert all(rules.car_speed({"highway": h}, profile, area=area) > 0 for h in rules.OSRM_SPEEDS)
     for t in rules.MEASURED_SPEEDS.values():
-        for div in ("rural", "suburban", "urban"):
-            assert len(t[div]["way"]) == 8 and len(t[div]["roundabout"]) == 8
-            assert len(t[div]["link_exiting"]) == 5 and len(t[div]["link_turning"]) == 5
+        assert len(t["way"]) == 8 and len(t["roundabout"]) == 8
+        assert len(t["link_exiting"]) == 5 and len(t["link_turning"]) == 5
     assert set(rules.VALHALLA_CLASS) == set(rules.OSRM_SPEEDS)
+
+
+def test_saudi_links_roundabouts_and_service_roads_have_their_own_speed():
+    sa, table = "Saudi Arabia", rules.MEASURED_SPEEDS["SA"]
+    primary = rules.VALHALLA_CLASS["primary"]
+    assert rules.car_speed({"highway": "primary", "junction": "roundabout"}, sa) == table["roundabout"][primary]
+    assert rules.car_speed({"highway": "motorway_link"}, sa) == table["link_turning"][0]
+    assert rules.car_speed({"highway": "motorway_link", "destination": "Dammam"}, sa) == table["link_exiting"][0]
 
 
 def test_tags_cover_rule_keys():

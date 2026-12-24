@@ -190,10 +190,10 @@ database connection file (`.sde`). See [Enterprise geodatabases](enterprise-geod
    | Overwrite Existing Feature Dataset | Tick to replace an earlier run in the same geodatabase |
    | Keep Only the Largest Connected Network | Leave ticked. It stops routes from failing on small isolated pieces of road. See [how it works](how-it-works.md#largest-connected-network) |
    | Time Zone | The Windows time zone of the roads, for example `Arab Standard Time` for Saudi Arabia. Times of day in analyses are read in this time zone. Default `UTC` |
-   | Car Speed Profile | `Generic` (default) uses 80% of the tagged speed limit or a road class default. `Saudi Arabia` uses [measured speeds by road class and area](data-model.md#speeds), even on roads with `maxspeed` |
+   | Car Speed Profile | `Generic` (default) uses 80% of the tagged speed limit or a road class default. `Saudi Arabia` uses [measured speeds by road class](data-model.md#speeds), even on roads with `maxspeed` |
    | Driving Side | Choose **Right** (default) or **Left** for the whole network. This determines which [turns cross oncoming traffic](data-model.md#network-dataset). |
    | Traffic Profiles (CSV) | Leave empty for time-independent speeds. For [historical traffic](traffic-profiles.md), use a file geodatabase, set the roads’ time zone and supply 168 hourly values, one for each hour of the week. |
-   | Slow Untagged Roads in Urban Areas | In `Generic`, leave this checked to reduce speeds on untagged urban roads. `Saudi Arabia` always uses [road density](data-model.md#urban-density) |
+   | Slow Untagged Roads in Urban Areas | In `Generic`, leave this checked to reduce speeds on untagged urban roads. `Saudi Arabia` does not use it. See [Urban density](data-model.md#urban-density) |
 
 3. Click **Run**. When the tool finishes, the network dataset is added to the map.
 
