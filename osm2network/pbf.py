@@ -89,6 +89,11 @@ def _zz(v):
     return (v >> 1) ^ -(v & 1)
 
 
+def signed(v):
+    """An int64 field: ids of objects that are not in OpenStreetMap are negative."""
+    return v - (1 << 64) if v >> 63 else v
+
+
 def _packed_sint_delta(buf):
     """Packed zig-zag sint64 values, delta-decoded."""
     out = []
@@ -190,7 +195,7 @@ def read_ways(path, keep):
                 wid, keys, vals, refs = 0, None, None, None
                 for f2, _, v in _fields(wbuf):
                     if f2 == 1:
-                        wid = v
+                        wid = signed(v)
                     elif f2 == 2:
                         keys = _packed_uint(v)
                     elif f2 == 3:
@@ -312,7 +317,7 @@ def read_relations(path, keep):
                 rid, keys, vals, roles, memids, types = 0, None, None, [], [], []
                 for f2, _, v in _fields(rbuf):
                     if f2 == 1:
-                        rid = v
+                        rid = signed(v)
                     elif f2 == 2:
                         keys = _packed_uint(v)
                     elif f2 == 3:

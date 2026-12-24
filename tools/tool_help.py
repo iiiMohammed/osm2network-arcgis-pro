@@ -293,6 +293,67 @@ TOOLS = {
             '    r"C:\\GIS\\AlKhobar\\AlKhobar.gdb\\OSM_Issues", r"C:\\GIS\\AlKhobar\\quality.md")\n',
         )],
     },
+    "MergeStreetsWithOSM": {
+        "summary": "Adds the streets of your own layer that OpenStreetMap does not have, and your street names, "
+                   "to a copy of an OpenStreetMap file.",
+        "usage": [
+            "Use it when your city or company has newer streets or better names than OpenStreetMap. Then use the "
+            "output file as the OSM file of Create OSM Network Dataset or Update OSM Network Dataset.",
+            "A street that both sources have keeps the OpenStreetMap geometry, class and direction. It takes your name "
+            "and speed limit. Turn restrictions, signals and barriers of OpenStreetMap stay as they are. The Saudi "
+            "Arabia speed profile does not use speed limits.",
+            "A street that only you have is added and joined to the streets it meets. It never opens a new junction "
+            "on a bridge, in a tunnel or on a motorway or trunk road.",
+            "One line of yours can stand for both sides of a divided road. The two sides, their directions and the "
+            "U-turns of OpenStreetMap are kept.",
+            "When you choose your layer, the tool proposes which field holds the name, class, direction and speed "
+            "limit, and what your values mean in OpenStreetMap. Check both tables before you run it. Values without "
+            "an OSM value are listed as warnings.",
+            "Look at the review points with priority 1 first: streets that are not connected, ends that nearly meet "
+            "another street and gaps in one of the two sources. Fix them in your layer and run the tool again.",
+            "When you update OpenStreetMap data, run this tool again on the new file with the same layer. The ids of "
+            "added streets are negative and can change from run to run.",
+            "The result is a derived work of OpenStreetMap. If you publish it, the Open Database License (ODbL) "
+            "applies to it. Do not upload the file to OpenStreetMap.",
+        ],
+        "tags": ["OpenStreetMap", "conflation", "merge", "streets", "own data", "names"],
+        "params": {
+            "in_osm_file": _OSM_FILE,
+            "in_streets": ("Your street layer: a line feature class or shapefile in any coordinate system. Lines "
+                           "more than 3 km from every street of the OSM file are left out.", None),
+            "out_osm_file": ("The merged copy to write, of the same type as the input: .osm.pbf or .osm. The input "
+                             "file is never changed.", None),
+            "field_map": ("Which of your fields holds the value of an OSM key. For example highway: your street "
+                          "class, name:ar: the Arabic name. Remove a row to ignore that field.",
+                          "A list of [OSM key, field name]. When it is left out, the tool uses its own proposal."),
+            "value_map": ("What each of your values means in OpenStreetMap, for the class, direction, bridge and "
+                          "tunnel fields. Direction: yes is one-way along the line, -1 is one-way against it, no is "
+                          "two-way. Choose (ignore) for a value that says nothing. Codes with a description "
+                          "in the geodatabase are shown by their description.",
+                          "A list of [OSM key, your value, OSM value]."),
+            "default_class": ("The OpenStreetMap class of new streets that have no class in your layer. The default "
+                              "is residential.", None),
+            "street_names": ("Use my names (the default): your names replace the names in OpenStreetMap. Keep OSM "
+                             "names: your names only fill in where OpenStreetMap has none.", None),
+            "out_streets": ("A line feature class (WGS 84) for the streets that were added, to look at them on the "
+                            "map. An existing one is replaced.", None),
+            "out_review": ("A point feature class (WGS 84) for the places to check, with a priority and what to do. "
+                           "An existing one is replaced.", None),
+        },
+        "examples": [(
+            "MergeStreetsWithOSM example (stand-alone script)",
+            "Merges a city layer into an extract and builds the network from the result.",
+            _IMPORT +
+            'arcpy.osm2network.MergeStreetsWithOSM(\n'
+            '    r"C:\\GIS\\City\\city.osm.pbf", r"C:\\GIS\\City\\City.gdb\\Streets",\n'
+            '    r"C:\\GIS\\City\\city_merged.osm.pbf",\n'
+            '    [["highway", "ROAD_CLASS"], ["name", "STREET_NAME"]],\n'
+            '    [["highway", "Arterial", "primary"], ["highway", "Local", "residential"]],\n'
+            '    out_review=r"C:\\GIS\\City\\City.gdb\\Review")\n'
+            'arcpy.osm2network.CreateOSMNetworkDataset(\n'
+            '    r"C:\\GIS\\City\\city_merged.osm.pbf", r"C:\\GIS\\City\\City.gdb", "OSM", "OSM_ND")\n',
+        )],
+    },
     "ImportOSMStations": {
         "summary": "Writes the metro, train, tram and bus stations of an OpenStreetMap file, with their "
                    "entrances and bus stops, as points.",
