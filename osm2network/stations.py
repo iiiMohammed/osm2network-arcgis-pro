@@ -18,7 +18,7 @@ import numpy as np
 
 from .edges import _reader, haversine
 
-__all__ = ["Place", "TYPES", "FIELDS", "read_stations", "facilities_needed"]
+__all__ = ["Place", "TYPES", "FIELDS", "read_stations", "facilities_needed", "nearest_per_station"]
 
 TYPES = ("Metro", "Train", "Light rail and tram", "Bus")
 METRO, TRAIN, LIGHT, BUS = TYPES
@@ -263,3 +263,16 @@ def facilities_needed(keys, count):
     if not sizes:
         return 0
     return min(len(keys), sum(sorted(sizes.values(), reverse=True)[:count - 1]) + 1)
+
+
+def nearest_per_station(minutes, station_of, count):
+    """[(minutes, point)] of the best point of the `count` nearest stations, nearest first.
+
+    minutes: {point: travel time}. station_of: {point: station key}.
+    """
+    out, seen = [], set()
+    for t, p in sorted((t, p) for p, t in minutes.items()):
+        if station_of[p] not in seen and len(out) < count:
+            seen.add(station_of[p])
+            out.append((t, p))
+    return out

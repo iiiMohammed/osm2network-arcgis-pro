@@ -4,8 +4,7 @@
 
 1. A small made-up street with two metro stations and a bus stop, where every distance is known.
 2. With an extract (not filtered to roads): 100 random origins per travel mode. The stations and
-   times must equal those of a solve that ranks every station point, and no time may be below the
-   one of an origin-destination cost matrix.
+   times must equal the smallest times per station of an origin-destination cost matrix.
 
 Writes <work_folder>/stations_result.json. Exit code 0 means pass.
 """
@@ -110,53 +109,27 @@ def known_distances(work):
     return checks
 
 
-def solve_all(solver, nd, mode, inputs, output, fields, name="Name"):
-    """Rows of an analysis from every origin to every station point."""
-    solver.travelMode = arcpy.nax.GetTravelModes(nd)[mode]
-    solver.timeUnits = arcpy.nax.TimeUnits.Minutes
-    for kind, rows in inputs:
-        with solver.insertCursor(kind, [name, "SHAPE@"]) as cur:
+def smallest_times(nd, mode, origins, points, count):
+    """{origin: [(minutes, station)] sorted} from an origin-destination cost matrix."""
+    od = arcpy.nax.OriginDestinationCostMatrix(nd)
+    od.travelMode = arcpy.nax.GetTravelModes(nd)[mode]
+    od.timeUnits = arcpy.nax.TimeUnits.Minutes
+    od.lineShapeType = arcpy.nax.LineShapeType.NoLine
+    kinds = arcpy.nax.OriginDestinationCostMatrixInputDataType
+    for kind, rows in ((kinds.Origins, origins), (kinds.Destinations, points)):
+        with od.insertCursor(kind, ["Name", "SHAPE@"]) as cur:
             for oid, shape in rows.items():
                 cur.insertRow([str(oid), shape])
-    res = solver.solve()
+    res = od.solve()
     assert res.solveSucceeded, res.solverMessages(arcpy.nax.MessageSeverity.All)
-    with res.searchCursor(output, fields) as cur:
-        return list(cur)
-
-
-def first_stations(nd, mode, origins, points, count):
-    """{origin: [(minutes, station)]}: the first stations when every station point is ranked.
-
-    The tool asks for as few points as it can; this asks for all of them. Both rank by the cost of
-    the travel mode, which is higher than the time on roads to avoid, such as private roads.
-    """
-    kinds = arcpy.nax.ClosestFacilityInputDataType
-    cf = arcpy.nax.ClosestFacility(nd)
-    cf.travelDirection = arcpy.nax.TravelDirection.ToFacility
-    cf.routeShapeType = arcpy.nax.RouteShapeType.NoLine
-    cf.defaultTargetFacilityCount = len(points)
-    rows = solve_all(cf, nd, mode, ((kinds.Facilities, points), (kinds.Incidents, origins)),
-                     arcpy.nax.ClosestFacilityOutputDataType.Routes,
-                     ["IncidentID", "FacilityRank", "FacilityID", "Total_Minutes"], "ID")
     best = {}
-    for origin, _, point, minutes in sorted(rows, key=lambda r: (int(r[0]), r[1])):
-        best.setdefault(int(origin), {}).setdefault(STATION[int(point)], minutes)
-    return {o: [(m, k) for k, m in t.items()][:count] for o, t in best.items()}
-
-
-def smallest_times(nd, mode, origins, points):
-    """{origin: {station: minutes}} from another solver, the origin-destination cost matrix."""
-    kinds = arcpy.nax.OriginDestinationCostMatrixInputDataType
-    od = arcpy.nax.OriginDestinationCostMatrix(nd)
-    od.lineShapeType = arcpy.nax.LineShapeType.NoLine
-    rows = solve_all(od, nd, mode, ((kinds.Origins, origins), (kinds.Destinations, points)),
-                     arcpy.nax.OriginDestinationCostMatrixOutputDataType.Lines,
-                     ["OriginName", "DestinationName", "Total_Time"])
-    best = {}
-    for origin, point, minutes in rows:
-        times, key = best.setdefault(int(origin), {}), STATION[int(point)]
-        times[key] = min(minutes, times.get(key, 1e9))
-    return best
+    with res.searchCursor(arcpy.nax.OriginDestinationCostMatrixOutputDataType.Lines,
+                          ["OriginName", "DestinationName", "Total_Time"]) as cur:
+        for origin, destination, minutes in cur:
+            key = STATION[int(destination)]
+            times = best.setdefault(int(origin), {})
+            times[key] = min(minutes, times.get(key, 1e9))
+    return {o: sorted((m, k) for k, m in t.items())[:count] for o, t in best.items()}
 
 
 STATION = {}
@@ -195,17 +168,13 @@ def against_matrix(work, osm, count=3):
             t = time.time()
             tb.FindNearestStations(nd, origins, stations, routes, mode, count, None, types)
             secs = time.time() - t
-            out.append(compare(label, read_routes(routes), first_stations(nd, mode, shapes, wanted, count),
-                               smallest_times(nd, mode, shapes, wanted), secs, wanted))
+            expected = smallest_times(nd, mode, shapes, wanted, count)
+            out.append(compare(label, read_routes(routes), expected, len(picked), secs, wanted))
     return out
 
 
-def compare(label, rows, expected, matrix, secs, points):
-    """One result: the tool's routes against the ranking of all points and the times of the matrix.
-
-    No route may be faster than the matrix. by_time counts the origins whose stations are also the
-    fastest ones; the others have a faster station over a road to avoid.
-    """
+def compare(label, rows, expected, origins, secs, points):
+    """One result: the tool's routes against the smallest times of the matrix."""
     got = {}
     for r in rows:
         got.setdefault(r["origin_id"], []).append((r["minutes"], r["station"]))
@@ -213,13 +182,9 @@ def compare(label, rows, expected, matrix, secs, points):
            if len(got.get(o, ())) != len(expected.get(o, ()))
            or len({k for _, k in got.get(o, ())}) != len(got.get(o, ()))
            or any(abs(a[0] - b[0]) > 0.02 for a, b in zip(got.get(o, ()), expected.get(o, ())))]
-    too_fast = sum(m < matrix[o][k] - 0.02 for o, found in got.items() for m, k in found)
-    by_time = sum(all(abs(m - t) <= 0.02 for (m, _), t in zip(found, sorted(matrix[o].values())))
-                  for o, found in got.items())
     gaps = sorted(r["end_gap"] for r in rows)
-    return {"case": label, "pass": not bad and not too_fast and bool(expected), "reached": len(got),
-            "differ": len(bad), "too_fast": too_fast, "by_time": by_time,
-            "examples": [(o, got.get(o), expected.get(o)) for o in bad[:3]],
+    return {"case": label, "pass": not bad and bool(expected), "origins": origins, "reached": len(got),
+            "differ": len(bad), "examples": [(o, got.get(o), expected.get(o)) for o in bad[:3]],
             "tool_s": round(secs, 1), "access_points": len(points), "stations": len({STATION[o] for o in points}),
             "end_gap_median_m": gaps[len(gaps) // 2] if gaps else None,
             "end_gap_over_100_m": sum(g > 100 for g in gaps), "routes": len(gaps)}

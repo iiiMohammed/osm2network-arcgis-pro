@@ -1255,12 +1255,110 @@ def _access_points(stations, types):
                 if row[1] is not None and wanted & set(row[6].split("; "))}
 
 
+def _solve(solver, inputs, output, fields):
+    """Rows of a solved analysis; inputs: [(input type, fields, rows)]. No rows when nothing was found."""
+    for kind, names, rows in inputs:
+        with solver.insertCursor(kind, names) as cur:
+            for row in rows:
+                cur.insertRow(row)
+    res = solver.solve()
+    for _, text in res.solverMessages(arcpy.nax.MessageSeverity.Warning):
+        arcpy.AddWarning(text)
+    if not res.solveSucceeded:
+        return []
+    with res.searchCursor(output, fields) as cur:
+        return list(cur)
+
+
+def _without_avoid(mode):
+    """A copy of a travel mode that uses roads to avoid like any other, or None when it avoids none."""
+    usage = mode.attributeParameters or {}
+
+    def avoids(name):
+        value = usage.get((name, "Restriction Usage"))
+        return "Avoid" in name if value is None else float(value) > 1
+
+    kept = [r for r in mode.restrictions if not avoids(r)]
+    if len(kept) == len(mode.restrictions):
+        return None
+    free = arcpy.nax.TravelMode(mode)
+    free.restrictions = kept
+    free.useHierarchy = "NO_HIERARCHY"
+    return free
+
+
+def _nearest_routes(nd, travel_mode, starts, places, station_of, count, max_minutes):
+    """{origin: {point: (minutes, km, shape)}} with at least the routes to the nearest stations.
+
+    Closest Facility picks points by a cost that roads to avoid raise ("Restriction attributes" in
+    the ArcGIS Pro help), and reports the real times. So it can leave out a station that is faster
+    to reach over a private road. To be sure, a second solve without the Avoid restrictions finds
+    every point that could be as fast as the stations found: without them no point takes longer.
+    The routes to the points that were left out are then solved with the full travel mode.
+    """
+    minutes_unit = arcpy.nax.TimeUnits.Minutes
+    cf = arcpy.nax.ClosestFacility(nd)
+    cf.travelMode = travel_mode
+    cf.travelDirection = arcpy.nax.TravelDirection.ToFacility
+    cf.timeUnits = minutes_unit
+    cf.routeShapeType = arcpy.nax.RouteShapeType.TrueShape
+    cf.defaultTargetFacilityCount = S.facilities_needed([station_of[p] for p in places], count)
+    kinds, columns = arcpy.nax.ClosestFacilityInputDataType, ["Name", "ID", "SHAPE@"]
+    found = {}
+    for origin, point, minutes, km, shape in _solve(
+            cf, [(kinds.Facilities, columns, [(str(k), str(k), v) for k, v in places.items()]),
+                 (kinds.Incidents, columns, [(str(k), str(k), v) for k, v in starts.items()])],
+            arcpy.nax.ClosestFacilityOutputDataType.Routes,
+            ["IncidentID", "FacilityID", "Total_Minutes", "Total_Kilometers", "SHAPE@"]):
+        found.setdefault(int(origin), {})[int(point)] = (minutes, km, shape)
+
+    free = _without_avoid(travel_mode)
+    if free is None or cf.defaultTargetFacilityCount >= len(places):
+        return found
+    limits = {}
+    for origin, routes in found.items():
+        best = S.nearest_per_station({p: r[0] for p, r in routes.items()}, station_of, count)
+        if len(best) == count:  # fewer: every point it can reach is there already
+            limits[origin] = min([best[-1][0]] + ([max_minutes] if max_minutes is not None else [])) + 0.001
+    if not limits:
+        return found
+    _progress("Checking for faster stations over roads to avoid")
+    od = arcpy.nax.OriginDestinationCostMatrix(nd)
+    od.travelMode = free
+    od.timeUnits = minutes_unit
+    od.lineShapeType = arcpy.nax.LineShapeType.NoLine
+    kinds = arcpy.nax.OriginDestinationCostMatrixInputDataType
+    pairs = []
+    for origin, point, minutes in _solve(
+            od, [(kinds.Origins, ["Name", "Cutoff", "SHAPE@"], [(str(k), v, starts[k]) for k, v in limits.items()]),
+                 (kinds.Destinations, ["Name", "SHAPE@"], [(str(k), v) for k, v in places.items()])],
+            arcpy.nax.OriginDestinationCostMatrixOutputDataType.Lines,
+            ["OriginName", "DestinationName", "Total_Time"]):
+        origin, point = int(origin), int(point)
+        known = [r[0] for p, r in found[origin].items() if station_of[p] == station_of[point]]
+        if point not in found[origin] and minutes < min(known, default=float("inf")):
+            pairs.append((origin, point))
+    if pairs:
+        route = arcpy.nax.Route(nd)
+        route.travelMode = travel_mode
+        route.timeUnits = minutes_unit
+        route.routeShapeType = arcpy.nax.RouteShapeType.TrueShape
+        stops = [row for o, p in pairs for row in (("%d_%d" % (o, p), 1, starts[o]), ("%d_%d" % (o, p), 2, places[p]))]
+        solved = _solve(route, [(arcpy.nax.RouteInputDataType.Stops, ["RouteName", "Sequence", "SHAPE@"], stops)],
+                        arcpy.nax.RouteOutputDataType.Routes, ["Name", "Total_Minutes", "Total_Kilometers", "SHAPE@"])
+        if len(solved) < len(pairs):
+            arcpy.AddWarning("%d of %d extra routes were not solved, so a faster station may be missing"
+                             % (len(pairs) - len(solved), len(pairs)))
+        for name, minutes, km, shape in solved:
+            origin, point = map(int, name.split("_"))
+            found[origin][point] = (minutes, km, shape)
+    return found
+
+
 def nearest_stations(nd, origins, stations, out_routes, mode="Walking", count=1, max_minutes=None, types=S.TYPES):
     """Solve the routes from each origin to its nearest stations. Returns (origins reached, origins).
 
-    Closest Facility finds the nearest access points, and a station can have many entrances.
-    So the solve asks for enough points to include `count` stations and keeps the best
-    entrance of each.
+    A station can have many entrances; its best one counts.
     """
     _check_na()
     try:
@@ -1274,39 +1372,20 @@ def nearest_stations(nd, origins, stations, out_routes, mode="Walking", count=1,
         modes = arcpy.nax.GetTravelModes(nd)
         if mode not in modes:
             raise arcpy.ExecuteError("The network has no travel mode named " + mode)
-        cf = arcpy.nax.ClosestFacility(nd)
-        cf.travelMode = modes[mode]
-        cf.travelDirection = arcpy.nax.TravelDirection.ToFacility
-        cf.timeUnits = arcpy.nax.TimeUnits.Minutes
-        cf.routeShapeType = arcpy.nax.RouteShapeType.TrueShape
-        cf.defaultTargetFacilityCount = S.facilities_needed([a[0] for _, a in points.values()], count)
-        if max_minutes is not None:
-            cf.defaultImpedanceCutoff = max_minutes
-        for kind, rows in ((arcpy.nax.ClosestFacilityInputDataType.Facilities, {k: v[0] for k, v in points.items()}),
-                           (arcpy.nax.ClosestFacilityInputDataType.Incidents, starts)):
-            with cf.insertCursor(kind, ["Name", "ID", "SHAPE@"]) as cur:
-                for oid, shape in rows.items():
-                    cur.insertRow([str(oid), str(oid), shape])
         _progress("Finding the %d nearest stations of %d origins (%s)" % (count, len(starts), mode))
-        res = cf.solve()
-        for _, text in res.solverMessages(arcpy.nax.MessageSeverity.Warning):
-            arcpy.AddWarning(text)
-        found = {}
-        if res.solveSucceeded:
-            with res.searchCursor(arcpy.nax.ClosestFacilityOutputDataType.Routes,
-                                  ["IncidentID", "FacilityID", "FacilityRank", "Total_Minutes", "Total_Kilometers",
-                                   "SHAPE@"]) as cur:
-                for origin, facility, rank, minutes, km, shape in cur:
-                    found.setdefault(int(origin), []).append((rank, int(facility), minutes, km, shape))
-        rows = []
+        station_of = {p: attributes[0] for p, (_, attributes) in points.items()}
+        found = _nearest_routes(nd, modes[mode], starts, {p: v[0] for p, v in points.items()}, station_of, count,
+                                max_minutes)
+        rows, reached = [], set()
         for origin, routes in found.items():
-            seen = set()
-            for _, facility, minutes, km, shape in sorted(routes, key=lambda r: r[:2]):
-                point, attributes = points[facility]
-                if attributes[0] in seen or len(seen) == count:
-                    continue
-                seen.add(attributes[0])
-                rows.append((origin, len(seen)) + tuple(attributes) + (
+            best = S.nearest_per_station({p: r[0] for p, r in routes.items()}, station_of, count)
+            for rank, (minutes, p) in enumerate(best, 1):
+                if max_minutes is not None and minutes > max_minutes:
+                    break
+                reached.add(origin)
+                point, attributes = points[p]
+                _, km, shape = routes[p]
+                rows.append((origin, rank) + tuple(attributes) + (
                     mode, minutes, km * 1000.0, _gap(starts[origin], shape, "firstPoint"),
                     _gap(point, shape, "lastPoint"), shape))
         folder, name = os.path.split(out_routes)
@@ -1319,11 +1398,11 @@ def nearest_stations(nd, origins, stations, out_routes, mode="Walking", count=1,
             for row in rows:
                 cur.insertRow(row)
         _msg("%d of %d origins reach a station; %d routes written to %s"
-             % (len(found), len(starts), len(rows), out_routes))
-        if len(found) < len(starts):
+             % (len(reached), len(starts), len(rows), out_routes))
+        if len(reached) < len(starts):
             arcpy.AddWarning("%d origins reach no station%s" % (
-                len(starts) - len(found), "" if max_minutes is None else " within %g minutes" % max_minutes))
-        return len(found), len(starts)
+                len(starts) - len(reached), "" if max_minutes is None else " within %g minutes" % max_minutes))
+        return len(reached), len(starts)
     finally:
         arcpy.CheckInExtension("Network")
 

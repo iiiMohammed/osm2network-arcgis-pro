@@ -511,7 +511,11 @@ stop numbers.
 
 **Find Nearest Stations** solves a Closest Facility analysis to these points. An origin's nearest
 points can all be entrances of one station, so the analysis asks for enough points to always
-include the requested number of stations, and keeps the best entrance of each. `minutes` ends at
+include the requested number of stations, and keeps the best entrance of each. The solver picks
+points by a cost that is raised on roads to avoid
+([Restriction attributes](https://pro.arcgis.com/en/pro-app/latest/help/analysis/networks/restriction-attributes.htm)),
+so it can leave out a station that is faster to reach over a private road. A second solve without
+the Avoid restrictions finds such stations, and the ranking is by real travel time. `minutes` ends at
 the entrance or stop: walking inside the station and waiting are not included. `origin_gap` and
 `end_gap` are the straight distances that the route does not cover.
 
