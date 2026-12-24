@@ -175,32 +175,33 @@ a tagged `maxspeed` gives **0.8 × maxspeed** (`speed_reduction`), `maxspeed=non
 
 **Saudi Arabia** uses measured speeds from
 [OpenStreetMapSpeeds](https://github.com/OpenStreetMapSpeeds/schema/blob/c9c6872d5ec656f5d290944b44eb1a103ed539fa/default_speeds.json) (`default_speeds.json`,
-the `SA` entry, MIT licence). The toolbox uses the density classes from
+the `SA` entry, MIT licence), with the road classes of
 [Valhalla's speed assigner](https://github.com/valhalla/valhalla/blob/266e7d5da262cba675e2170904cc20e8c14b9a5e/src/mjolnir/speed_assigner.h).
 
-1. The edge's first node is **rural**, **suburban** (road density above 5) or **urban** (above
-   10), with the road density of [Urban density](#urban-density). This profile always uses
-   density, whatever the Slow Untagged Roads in Urban Areas parameter says.
-2. The speed is the table value for that area and the Valhalla road class (`living_street` is a
+1. The speed is the value of the `rural` table for the Valhalla road class (`living_street` is a
    residential road, `service` and other roads are class 7): a driveway, alley, parking aisle or
    drive-through value for those `service` roads; for links, the *exiting* value when the link is
    signposted (`destination`, `destination:ref`, `destination:street`, `destination:ref:to`,
    `junction:ref`) and the *turning* value otherwise; the roundabout value on `junction=roundabout`;
    otherwise the road value. For a missing Saudi value the toolbox uses the corresponding
-   world value, for example 11 km/h for an urban driveway.
-3. A tagged `maxspeed` does not change the speed, as in Valhalla, where the configured speed
+   world value.
+2. A tagged `maxspeed` does not change the speed, as in Valhalla, where the configured speed
    replaces the speed from `maxspeed`.
+3. The same table applies everywhere, also in cities. OpenStreetMapSpeeds has slower `suburban` and
+   `urban` tables too, which versions up to 0.7.0 selected by road density. Real drives in
+   Al Khobar and Riyadh were much faster than those tables: see
+   [Check travel times against GPS tracks](quality-and-benchmark.md#check-travel-times-against-gps-tracks).
 
-| `highway` | rural | suburban | urban |
-|---|---|---|---|
-| motorway | 113 | 85 | 72 |
-| trunk | 85 | 57 | 40 |
-| primary | 66 | 44 | 30 |
-| secondary | 47 | 34 | 28 |
-| tertiary | 34 | 31 | 25 |
-| unclassified | 27 | 22 | 19 |
-| residential, living_street | 17 | 17 | 16 |
-| service | 14 | 14 | 13 |
+| `highway` | km/h |
+|---|---|
+| motorway | 113 |
+| trunk | 85 |
+| primary | 66 |
+| secondary | 47 |
+| tertiary | 34 |
+| unclassified | 27 |
+| residential, living_street | 17 |
+| service | 14 |
 
 Links, roundabouts and service roads have their own rows in `rules.MEASURED_SPEEDS`.
 Both profiles then apply the OSRM surface and tracktype caps. Add a

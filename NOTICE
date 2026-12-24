@@ -17,7 +17,7 @@ Credits
   (https://github.com/Project-OSRM/osrm-backend, BSD-2-Clause); no OSRM code is included.
 - The Saudi Arabia and world speed data in osm2network/rules.py come from OpenStreetMapSpeeds
   default_speeds.json (https://github.com/OpenStreetMapSpeeds/schema), Copyright (c) 2021
-  OpenStreetMapSpeeds, MIT License. The density classes follow Valhalla's speed assigner
+  OpenStreetMapSpeeds, MIT License. Road and density classes follow Valhalla's speed assigner
   (https://github.com/valhalla/valhalla, MIT); no Valhalla code is included.
 
 ArcGIS and ArcGIS Pro are trademarks of Esri. This project is not affiliated with or

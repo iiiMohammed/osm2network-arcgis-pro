@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **Saudi Arabia** car speeds no longer drop in cities. The profile uses the OpenStreetMapSpeeds
+  `rural` table everywhere instead of choosing a slower table by road density. Against 3.7 hours
+  of public GPS drives, network times were 53% too long in both Al Khobar and Riyadh, and are now
+  within about 5% on average. The sample is small. Run **Update OSM Network Dataset** to get the new
+  speeds in an existing network. **Generic** is unchanged.
+
+### Added
+- `tools/gps_check.py` compares the travel times of both speed profiles with your own GPX tracks.
+
 ## [0.7.0] - 2026-12-24
 
 ### Added

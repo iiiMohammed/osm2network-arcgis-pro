@@ -280,7 +280,7 @@ def _make_edges(ways, ids, lons, lats, keep_connected, barriers=(), profile=rule
                 urban_density=rules.URBAN_DENSITY_DEFAULT):
     """Split ways into edges with per-mode times; returns the list of edges."""
     _progress("Splitting ways at intersections and computing travel times")
-    density_mode = "automatic" if rules.uses_density(profile) else ("on" if urban_density else "off")
+    density_mode = ("on" if urban_density else "off") if rules.uses_density(profile) else "not used"
     _msg("Car speed profile: %s, urban density speeds: %s" % (profile, density_mode))
     edge_list = list(E.build_edges(ways, ids, lons, lats, profile=profile, barriers=barriers,
                                    urban_density=urban_density))
