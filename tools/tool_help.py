@@ -357,6 +357,8 @@ TOOLS = {
         "usage": [
             "The nearest station is the one with the shortest travel time on the network, not in a "
             "straight line. Each station appears once per origin, with its best entrance.",
+            "Private roads are avoided, as in every route of the travel mode. So a station that is a little "
+            "faster to reach over a private road can rank after another one.",
             "By car, the route ends on the road nearest to the entrance or stop. The tool does not look "
             "for parking.",
             "origin_gap and end_gap give the straight distance between the route and the origin or the "

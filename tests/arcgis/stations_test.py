@@ -4,7 +4,7 @@
 
 1. A small made-up street with two metro stations and a bus stop, where every distance is known.
 2. With an extract (not filtered to roads): 100 random origins per travel mode. The stations and
-   times must equal the smallest times per station of an origin-destination cost matrix.
+   times must equal the first ones per station of an origin-destination cost matrix.
 
 Writes <work_folder>/stations_result.json. Exit code 0 means pass.
 """
@@ -109,8 +109,12 @@ def known_distances(work):
     return checks
 
 
-def smallest_times(nd, mode, origins, points, count):
-    """{origin: [(minutes, station)] sorted} from an origin-destination cost matrix."""
+def first_stations(nd, mode, origins, points, count):
+    """{origin: [(minutes, station)]} of the first stations in an origin-destination cost matrix.
+
+    The order is the solver's DestinationRank. It is not always the order of the times: private
+    roads are avoided by raising their cost, and the times do not contain that.
+    """
     od = arcpy.nax.OriginDestinationCostMatrix(nd)
     od.travelMode = arcpy.nax.GetTravelModes(nd)[mode]
     od.timeUnits = arcpy.nax.TimeUnits.Minutes
@@ -124,12 +128,10 @@ def smallest_times(nd, mode, origins, points, count):
     assert res.solveSucceeded, res.solverMessages(arcpy.nax.MessageSeverity.All)
     best = {}
     with res.searchCursor(arcpy.nax.OriginDestinationCostMatrixOutputDataType.Lines,
-                          ["OriginName", "DestinationName", "Total_Time"]) as cur:
-        for origin, destination, minutes in cur:
-            key = STATION[int(destination)]
-            times = best.setdefault(int(origin), {})
-            times[key] = min(minutes, times.get(key, 1e9))
-    return {o: sorted((m, k) for k, m in t.items())[:count] for o, t in best.items()}
+                          ["OriginName", "DestinationRank", "DestinationName", "Total_Time"]) as cur:
+        for origin, _, destination, minutes in sorted(cur, key=lambda r: (int(r[0]), r[1])):
+            best.setdefault(int(origin), {}).setdefault(STATION[int(destination)], minutes)
+    return {o: [(m, k) for k, m in t.items()][:count] for o, t in best.items()}
 
 
 STATION = {}
@@ -168,13 +170,13 @@ def against_matrix(work, osm, count=3):
             t = time.time()
             tb.FindNearestStations(nd, origins, stations, routes, mode, count, None, types)
             secs = time.time() - t
-            expected = smallest_times(nd, mode, shapes, wanted, count)
+            expected = first_stations(nd, mode, shapes, wanted, count)
             out.append(compare(label, read_routes(routes), expected, len(picked), secs, wanted))
     return out
 
 
 def compare(label, rows, expected, origins, secs, points):
-    """One result: the tool's routes against the smallest times of the matrix."""
+    """One result: the tool's routes against the first stations of the matrix."""
     got = {}
     for r in rows:
         got.setdefault(r["origin_id"], []).append((r["minutes"], r["station"]))
