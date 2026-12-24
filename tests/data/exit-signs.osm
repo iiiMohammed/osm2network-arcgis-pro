@@ -1,0 +1,22 @@
+<?xml version='1.0' encoding='utf-8'?>
+<osm version="0.6" generator="OSM2Network synthetic controls">
+  <!-- An eastbound motorway with one signed exit to the south, and a two-way road with a sign on one direction. -->
+  <node id="81001" lat="52.5" lon="5.300" />
+  <node id="81002" lat="52.5" lon="5.310"><tag k="highway" v="motorway_junction" /><tag k="ref" v="12" /></node>
+  <node id="81003" lat="52.5" lon="5.320" />
+  <node id="81004" lat="52.499" lon="5.313" />
+  <node id="81005" lat="52.498" lon="5.320" />
+  <node id="81006" lat="52.496" lon="5.313" />
+  <node id="81007" lat="52.504" lon="5.320" />
+  <way id="81101"><nd ref="81001" /><nd ref="81002" /><tag k="highway" v="motorway" /><tag k="oneway" v="yes" /><tag k="ref" v="A 1" /></way>
+  <way id="81102"><nd ref="81002" /><nd ref="81003" /><tag k="highway" v="motorway" /><tag k="oneway" v="yes" /><tag k="ref" v="A 1" /></way>
+  <way id="81103"><nd ref="81002" /><nd ref="81004" /><tag k="highway" v="motorway_link" /><tag k="oneway" v="yes" />
+    <tag k="destination" v="الميناء;المطار" /><tag k="destination:lang:ar" v="الميناء;المطار" /><tag k="destination:lang:en" v="Port;Airport" />
+    <tag k="destination:ref" v="N 7" /><tag k="destination:street" v="Harbour Road" /></way>
+  <way id="81104"><nd ref="81004" /><nd ref="81005" /><tag k="highway" v="primary" /><tag k="name" v="Harbour Road" />
+    <tag k="destination:forward" v="Port" /></way>
+  <way id="81105"><nd ref="81004" /><nd ref="81006" /><tag k="highway" v="primary" /><tag k="name" v="Mill Road" /></way>
+  <way id="81106"><nd ref="81003" /><nd ref="81005" /><tag k="highway" v="primary" /><tag k="name" v="East Road" /></way>
+  <way id="81107"><nd ref="81003" /><nd ref="81007" /><tag k="highway" v="primary" /><tag k="name" v="North Road" /></way>
+  <way id="81108"><nd ref="81006" /><nd ref="81001" /><tag k="highway" v="primary" /><tag k="name" v="West Road" /></way>
+</osm>

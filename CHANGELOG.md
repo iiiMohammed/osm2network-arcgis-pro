@@ -10,6 +10,11 @@ All notable changes are listed here. The format follows
 - **Merge Streets With OSM** adds the streets of your own layer that OpenStreetMap does not have,
   and your street names, to a copy of an OSM file. It proposes how your fields and values map to
   OpenStreetMap, does not add streets twice, and writes the places to check as points.
+- **Solve OD Cost Matrix in Parallel** finds the exact time and distance between all origins and
+  destinations. It shares the origins between processes and gives the results of one solve.
+- Driving directions show exit numbers, route numbers and destinations from the OSM `destination`,
+  `destination:ref`, `destination:street` and `junction:ref` tags, in Arabic and English where OSM has
+  both. File geodatabases only. Upgrade an existing network to add them.
 - **Import OSM Transit Lines** writes metro, train, tram and bus lines with their stops in
   travel order. There are no timetables in OSM, so lines have no times.
 - **Order Stops Along Lines** puts the stops of your own transit data in travel order, for data
