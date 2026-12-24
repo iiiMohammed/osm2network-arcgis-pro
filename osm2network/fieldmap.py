@@ -70,7 +70,46 @@ def _guess(key, value):
     if key != "highway":
         return VALUES[key].get(p)
     v = value.strip().lower()
-    return v if v in CLASSES else CLASS_WORDS.get(p)
+    if v in CLASSES or p in CLASS_WORDS:
+        return v if v in CLASSES else CLASS_WORDS[p]
+    # "Primary Road", "02 - Local street": the first word that names a class
+    known = [w for w in _tokens(value) if w in CLASSES or w in CLASS_WORDS]
+    return (known[0] if known[0] in CLASSES else CLASS_WORDS[known[0]]) if known else None
+
+
+def _tokens(s):
+    """Words of a field name or value: street_NameAr -> street, name, ar."""
+    s = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(s))
+    s = re.sub("[أإآ]", "ا", s.lower()).replace("ة", "ه")
+    return [w[2:] if w.startswith("ال") and len(w) > 4 else w for w in re.findall(r"[^\W\d_]+", s)]
+
+
+NAME, CLASS = {"name", "nam", "nm", "اسم"}, {"class", "classification", "type", "category", "hierarchy", "functional",
+                                             "تصنيف", "نوع", "فئه"}
+ARABIC, ENGLISH = {"ar", "a", "ara", "arabic", "عربي"}, {"en", "e", "eng", "english", "انجليزي"}
+OTHER = {"city", "district", "region", "municipality", "owner", "user", "editor", "created", "modified", "مدينه", "حي",
+         "بلديه", "منطقه"}
+
+
+def _by_words(field, values):
+    """OSM key for a field whose name is not in KEYS, from the words in it and the values, or None."""
+    words = set(_tokens(field))
+    if not values or words & OTHER:
+        return None
+    if words & NAME or any(w.endswith("name") for w in words):
+        script = sum(bool(re.search("[\u0600-\u06ff]", v)) for v in values) / len(values)
+        if words & ARABIC or script > 0.5:
+            return "name:ar"
+        return "name:en" if words & ENGLISH else "name"
+    if words & CLASS or any(w.endswith("class") for w in words):
+        # a class field has few values, and some of them say what kind of street it is
+        few = len(set(values)) <= 40
+        return "highway" if few and any(_guess("highway", v) for v in set(values)) else None
+    if words & {"oneway", "direction", "اتجاه"} or {"one", "way"} <= words:
+        return "oneway" if len(set(values)) <= 10 else None
+    if words & {"speed", "سرعه"}:
+        return "maxspeed"
+    return "lanes" if words & {"lanes", "lane", "مسارات"} else None
 
 
 def suggest(rows):
@@ -78,15 +117,27 @@ def suggest(rows):
     rows = list(rows)
     fields = list(rows[0]) if rows else []
     plain = {f: _plain(f) for f in fields}
+    filled = {f: [v for v in (_text(r.get(f)) for r in rows) if v is not None] for f in fields}
     out, used = {}, set()
+
+    def usable(key, f):
+        """An empty field gives nothing, and a road number that never repeats is a record id."""
+        v = filled[f]
+        return bool(v) and not (key == "ref" and len(v) >= 100 and len(set(v)) > 0.9 * len(v))
+
     for rank in range(max(map(len, KEYS.values()))):
         for key, words in KEYS.items():
             if key in out or rank >= len(words):
                 continue
-            hit = next((f for f in fields if f not in used and plain[f] == words[rank]), None)
+            hit = next((f for f in fields if f not in used and plain[f] == words[rank] and usable(key, f)), None)
             if hit:
                 out[key] = hit
                 used.add(hit)
+    for f in fields:
+        key = None if f in used else _by_words(f, filled[f])
+        if key and key not in out:
+            out[key] = f
+            used.add(f)
     values = {k: {v: _guess(k, v) for v in sorted({_text(r[f]) for r in rows} - {None})}
               for k, f in out.items() if k in CODED}
     return {"fields": out, "values": values}

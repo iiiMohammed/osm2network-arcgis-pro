@@ -48,3 +48,13 @@ def test_a_footbridge_class_is_a_bridge():
     rows = [{"CLASS": "Footbridge"}, {"CLASS": "جسر مشاة"}]
     m = F.suggest(rows)
     assert [F.tags(r, m) for r in rows] == [{"highway": "footway", "bridge": "yes"}] * 2
+
+
+def test_fields_are_found_from_their_words_and_values():
+    rows = [{"OBJECTID": k, "RoadNo": "R%06d" % k, "STR_NAME_A": "شارع الملك", "STR_NAME_E": "King St", "CITY_NAME": "X",
+             "Street_Classification": ["Primary Road", "02 - Local street", "طريق رئيسي", "Other"][k % 4],
+             "Traffic_Direction": "", "SpeedLimit": None} for k in range(120)]
+    got = F.suggest(rows)
+    assert got["fields"] == {"name:ar": "STR_NAME_A", "name:en": "STR_NAME_E", "highway": "Street_Classification"}
+    assert got["values"]["highway"] == {"Primary Road": "primary", "02 - Local street": "residential",
+                                         "طريق رئيسي": "primary", "Other": None}

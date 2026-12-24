@@ -4,6 +4,7 @@ import os
 import random
 
 import numpy as np
+import pytest
 
 from osm2network import edges as E
 from osm2network import merge as M
@@ -87,7 +88,7 @@ def test_loose_end_is_reported_and_not_joined():
     _, (ways, _, _, _, rep) = run(GRID, [([(100, 15), (100, 150)], {"highway": "residential"})])
     new = next(w for w in ways if w[0] < 0)
     assert not any(set(w[2]) & set(new[2]) for w in ways if w[0] > 0)
-    assert [i[0] for i in rep["issues"]] == ["near miss"]
+    assert kinds(rep) == ["near miss", "new streets not connected"]
 
 
 def test_single_centreline_matches_both_sides_of_a_divided_road():
@@ -117,8 +118,11 @@ def test_line_without_a_direction_never_opens_a_one_way_street():
     streets = [(1, {"highway": "residential", "oneway": "yes"}, [(0, 0), (20, 0), (40, 0)])]
     for links in (False, True):
         _, (ways, _, _, _, rep) = run(streets, [([(0, 1), (20, 1)], {}), ([(20, 1), (40, 1)], {})], links=links)
+        assert rep["new"] == 0 and [w[0] for w in ways] == [1] and rep["issues"] == []
+        both = {"oneway": "no"}
+        _, (ways, _, _, _, rep) = run(streets, [([(0, 1), (20, 1)], both), ([(20, 1), (40, 1)], both)], links=links)
         assert rep["new"] == 0 and [w[0] for w in ways] == [1]
-        assert kinds(rep) == ["one-way in OSM, two-way in your data"] * 2
+        assert set(kinds(rep)) == {"one-way in OSM, two-way in your data"}
 
 
 def test_new_street_does_not_join_the_middle_of_a_bridge_or_a_motorway():
@@ -237,3 +241,161 @@ def test_hidden_streets_come_back_from_a_shifted_layer():
             old += r[1:] if old and r and old[-1] == r[0] else r
     assert refs == {w[0]: list(w[2]) for w in base}
     assert (np.diff(ids2) > 0).all() and len(ids2) == len(lons2) == len(lats2)
+
+
+ONE_WAY = {"highway": "primary", "oneway": "yes"}
+U_TURN = {"highway": "primary_link", "oneway": "yes"}
+
+
+def divided(gap, link=False):
+    h = gap / 2
+    out = [(1, ONE_WAY, [(0, -h), (200, -h), (400, -h)]), (2, ONE_WAY, [(400, h), (200, h), (0, h)])]
+    return out + ([(3, U_TURN, [(200, -h), (200, h)])] if link else [])
+
+
+def sides(gap, x=300):
+    h = gap / 2
+    return [([(0, -h), (x, -h)], ONE_WAY), ([(x, -h), (400, -h)], ONE_WAY),
+            ([(400, h), (x, h)], ONE_WAY), ([(x, h), (0, h)], ONE_WAY)]
+
+
+def test_centreline_keeps_the_u_turn_of_osm_and_names_both_sides():
+    for gap in (7, 14, 30, 44, 66):
+        data, (ways, _, _, _, rep) = run(divided(gap, link=True),
+                                         [([(0, 0), (400, 0)], {"highway": "primary", "name": "New", "oneway": "no"})])
+        assert [(w[0], w[2]) for w in ways] == [(w[0], w[2]) for w in data[0]]
+        assert [w[1].get("name") for w in ways] == ["New", "New", None]
+        assert set(kinds(rep)) <= {"read as the centreline of a divided road"}
+
+
+def test_u_turn_only_in_the_users_data_joins_both_sides():
+    for gap in (7, 14, 30):
+        h = gap / 2
+        link = ([(300, -h), (300, h)], U_TURN)
+        short = ([(300, -h + 2), (300, h - 2)], U_TURN)        # drawn 2 m short of the road at both ends
+        for user in (sides(gap) + [link], [short]):
+            _, (ways, _, _, _, rep) = run(divided(gap), user)
+            new, = [w for w in ways if w[0] < 0]
+            assert rep["new_ways"] == [len(user) - 1] and new[1]["oneway"] == "yes"
+            for wid, end in ((1, 0), (2, -1)):
+                assert new[2][end] in next(w for w in ways if w[0] == wid)[2]
+    _, (ways, _, _, _, rep) = run(divided(30), [([(300, -9), (300, 9)], U_TURN)])      # 6 m short
+    assert kinds(rep) == ["near miss", "near miss", "new streets not connected"]
+
+
+def test_u_turn_only_in_osm_stays_and_is_reported():
+    data, (ways, _, _, _, rep) = run(divided(14, link=True), sides(14))
+    assert [w[0] for w in ways] == [1, 2, 3]
+    assert [i[:3] for i in rep["issues"]] == [("joins two sides in OSM, not in your data", None, 3)]
+    _, (_, _, _, _, rep) = run(divided(14, link=True), sides(14, 200) + [([(200, -7), (200, 7)], U_TURN)])
+    assert rep["issues"] == [] and rep["new"] == 0
+
+
+def test_side_street_drawn_to_the_centreline_does_not_open_the_median():
+    for gap in (7, 14, 20, 30, 44, 66):
+        user = [([(0, 0), (300, 0)], {"highway": "primary"}), ([(300, 0), (400, 0)], {"highway": "primary"}),
+                ([(300, 0), (300, 150)], {"highway": "residential"})]
+        _, (ways, _, _, _, rep) = run(divided(gap), user)
+        new, = [w for w in ways if w[0] < 0]
+        assert set(new[2]) & set(next(w for w in ways if w[0] == 2)[2])
+        assert not set(new[2]) & set(next(w for w in ways if w[0] == 1)[2])
+
+
+def test_rough_drawing_is_not_added_again():
+    rnd = random.Random(3)
+    rough = [(x, rnd.gauss(0, 3)) for x in range(0, 401, 10)]
+    _, (_, _, _, _, rep) = run(GRID, [(rough, {"highway": "residential"})], match_m=7.0)
+    assert rep["new"] == 0
+    # but the missing side of a divided road stays new when the user draws both sides
+    streets = [(1, ONE_WAY, [(0, 0), (400, 0)])]
+    user = [([(0, 0), (400, 0)], {"highway": "primary"}), ([(400, 6), (0, 6)], {"highway": "primary"})]
+    _, (_, _, _, _, rep) = run(streets, user, match_m=5.0)
+    assert rep["new_ways"] == [1]
+
+
+def test_street_drawn_twice_is_added_once_and_its_side_street_stays_connected():
+    user = [([(200, 0), (200, -200)], {"highway": "residential"}), ([(202, -5), (202, -195)], {"highway": "residential"}),
+            ([(202, -195), (300, -195)], {"highway": "residential"})]
+    _, (ways, _, _, _, rep) = run(GRID, user)
+    assert rep["drawn_twice"] == 1 and rep["new_ways"] == [0, 2] and rep["not_connected"] == 0
+    # two opposite one-way sides are not a duplicate
+    pair = [([(200, 0), (200, -200)], ONE_WAY), ([(202, -200), (202, 0)], ONE_WAY)]
+    assert run(GRID, pair)[1][4]["drawn_twice"] == 0
+
+
+def test_streets_without_a_connection_are_reported_as_one_group():
+    user = [([(900, 0), (1000, 0)], {"highway": "residential"}), ([(1000, 0), (1000, 90)], {"highway": "residential"})]
+    _, (_, _, _, _, rep) = run(GRID, user)
+    assert rep["not_connected"] == 2 and [i[:3] for i in rep["issues"]] == [("new streets not connected", None, 2)]
+
+
+def test_unreliable_direction_values_are_ignored():
+    streets = [(k + 1, ONE_WAY, [(0, 100 * k), (200, 100 * k)]) for k in range(40)]
+    for wrong, ignored in ((20, True), (2, False)):
+        user = [([(0, 100 * k), (200, 100 * k)][::-1 if k < wrong else 1], ONE_WAY) for k in range(40)]
+        _, (_, _, _, _, rep) = run(streets, user)
+        assert rep.get("direction_ignored", False) is ignored and rep["direction_agreement"] == 1 - wrong / 40
+        assert rep["new"] == (0 if ignored else wrong)
+
+
+def test_user_can_keep_osm_names():
+    user = [([(0, 0), (400, 0)], {"name": "New", "name:en": "New St"})]
+    _, (ways, _, _, _, _) = run(GRID, user, names="osm")
+    assert ways[0][1]["name"] == "A" and ways[0][1]["name:en"] == "New St"
+
+
+def test_broken_shapes_are_left_out_and_numbers_still_refer_to_the_users_lines():
+    data = osm(GRID)
+    good = [ll(300, 0), ll(300, -150)]
+    user = [([], {}), ([ll(5, 5)], {}), ([ll(5, 5), ll(5, 5)], {}), ([ll(0, 0), (float("nan"), 1.0)], {}),
+            ([(500000.0, 2900000.0), (500100.0, 2900000.0)], {}), (good, {"highway": "residential"}),
+            ([good[0], good[0], good[1]], {"highway": "footway"})]
+    rep = M.merge(*data, user, M.Options(align=False), log=quiet)[4]
+    assert rep["unusable"] == 5 and rep["user_lines"] == 7 and rep["new_ways"][0] == 5
+    assert M.merge(*data, [], log=quiet)[4]["new"] == 0
+
+
+def test_missing_side_without_a_direction_runs_against_the_side_in_osm():
+    named = dict(ONE_WAY, name="King Road")
+    streets = [(1, named, [(0, 0), (400, 0)])]
+    user = [([(0, 0), (400, 0)], {"highway": "primary", "name": "King Road"})]
+    for line, want in (([(0, 18), (400, 18)], "-1"), ([(400, 18), (0, 18)], "yes")):
+        _, (ways, _, _, _, rep) = run(streets, user + [(line, {"highway": "primary", "name": "King Road"})])
+        assert ways[-1][1]["oneway"] == want
+        assert "direction taken from the other side of the road" in kinds(rep)
+    # with both sides in OSM it is a third street and stays two-way
+    both = streets + [(2, named, [(400, -15), (0, -15)])]
+    _, (ways, _, _, _, rep) = run(both, user + [([(0, 18), (400, 18)], {"highway": "primary", "name": "King Road"})])
+    assert ways[-1][0] < 0 and ways[-1][1]["oneway"] == "no"
+
+
+def test_layer_without_directions_does_not_get_them_from_the_class():
+    streets = [(1, {"highway": "motorway", "oneway": "yes"}, [(0, 0), (400, 0)])]
+    _, (_, _, _, _, rep) = run(streets, [([(400, 1), (0, 1)], {"highway": "motorway"})])
+    assert rep["new"] == 0
+
+
+def test_dead_end_of_osm_where_two_new_streets_meet_is_joined():
+    streets = GRID + [(3, {"highway": "service"}, [(100, 200), (100, 101)])]
+    user = [([(0, 0), (0, 100), (100, 100)], {"highway": "residential"}), ([(100, 100), (150, 100)], {"highway": "residential"})]
+    _, (ways, _, _, _, _) = run(streets, user)
+    drive = next(w for w in ways if w[0] == 3)
+    assert all(set(w[2]) & {drive[2][-1]} for w in ways if w[0] < 0)
+
+
+def test_a_damaged_osm_way_stops_the_merge():
+    ways = osm(GRID)[0]
+    M._check_intact(ways, [(10, {}, [1, -1, 2]), (10, {"name": "x"}, [2, 3]), ways[1], (-1, {}, [-1, 9])])
+    for damaged in ([ways[0]], [(10, {}, [1, 3]), ways[1]], [(10, {}, [1, 2]), ways[1]]):
+        with pytest.raises(RuntimeError):
+            M._check_intact(ways, damaged)
+
+
+def test_a_layer_bent_by_some_metres_is_straightened():
+    streets = [(k + 1, {"highway": "residential"}, [(x, 100 * k) for x in range(0, 1501, 100)]) for k in range(16)]
+    streets += [(k + 101, {"highway": "residential"}, [(100 * k, y) for y in range(0, 1501, 100)]) for k in range(16)]
+    user = [([(x + 5 * math.sin(y / 300), y + 5 * math.sin(x / 300)) for x, y in line[2]], {"highway": "residential"})
+            for line in streets]
+    data = osm(streets)
+    rep = M.merge(*data, [([ll(*p) for p in pts], t) for pts, t in user], log=quiet)[4]
+    assert rep["bent"] and rep["new"] == 0 and rep["match_m"] == 6.0
