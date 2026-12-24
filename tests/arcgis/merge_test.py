@@ -106,7 +106,11 @@ def main(work, source):
               "new_streets": int(arcpy.management.GetCount(new)[0]), "review_points": int(arcpy.management.GetCount(review)[0])}
     networks = {}
     for name, path in (("Full", full), ("Less", less), ("Merged", merged)):
-        networks[name] = arcpy.osm2network.CreateOSMNetworkDataset(path, gdb, name, name + "_ND")[0]
+        own = os.path.join(work, name + ".gdb")     # feature class names are unique in a geodatabase
+        if arcpy.Exists(own):
+            arcpy.management.Delete(own)
+        arcpy.management.CreateFileGDB(work, name + ".gdb")
+        networks[name] = arcpy.osm2network.CreateOSMNetworkDataset(path, own, name, name + "_ND")[0]
     # Full, Less and Merged share no junction ids: compare the times between the same places
     rnd = random.Random(3)
     kept = sorted({r for w in ways if w[0] not in hidden and w[1].get("highway") in ("residential", "tertiary", "secondary")
@@ -118,7 +122,15 @@ def main(work, source):
         close = [abs(got[k] - t) <= 0.05 * t for k, t in base.items() if t > 0.1 and k in got]
         result[name.lower() + "_within_5_percent"] = round(100.0 * sum(close) / max(1, sum(t > 0.1 for t in base.values())), 1)
         result[name.lower() + "_missing"] = sum(k not in got for k in base)
-    result["pass"] = bool(not result["warnings"] and result["new_streets"] and result["merged_within_5_percent"] >= 90
+    # hidden streets that are islands in the extract itself stay islands: that warning is right
+    result["other_warnings"] = [w for w in result["warnings"].splitlines() if w and "not connected to the network" not in w]
+    try:        # a field the layer does not have must stop the tool
+        arcpy.osm2network.MergeStreetsWithOSM(less, layer, os.path.join(work, "wrong.osm"), [["name", "NO_SUCH_FIELD"]])
+        result["wrong_field_refused"] = False
+    except arcpy.ExecuteError:
+        result["wrong_field_refused"] = True
+    result["pass"] = bool(not result["other_warnings"] and result["wrong_field_refused"] and not result["merged_missing"]
+                          and result["new_streets"] and result["merged_within_5_percent"] >= 90
                           and result["merged_within_5_percent"] > result["less_within_5_percent"])
     with open(os.path.join(work, "merge_result.json"), "w", encoding="utf-8") as f:
         json.dump(result, f, indent=1)

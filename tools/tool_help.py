@@ -278,7 +278,7 @@ TOOLS = {
         "params": {
             "in_osm_file": _OSM_FILE,
             "in_streets": ("Your street layer: a line feature class or shapefile in any coordinate system. Lines "
-                           "outside the area of the OSM file are left out.", None),
+                           "more than 3 km from every street of the OSM file are left out.", None),
             "out_osm_file": ("The merged copy to write, of the same type as the input: .osm.pbf or .osm. The input "
                              "file is never changed.", None),
             "field_map": ("Which of your fields holds the value of an OSM key. For example highway: your street "

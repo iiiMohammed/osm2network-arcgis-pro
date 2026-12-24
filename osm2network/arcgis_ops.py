@@ -1158,9 +1158,9 @@ _ATTRIBUTES = ("String", "Integer", "SmallInteger", "Double", "Single", "BigInte
 
 
 def has_fields(layer, fields):
-    """Whether the layer has every one of the fields (names or Field objects) and at least one is given."""
-    names = {f.name for f in arcpy.ListFields(layer)}
-    return bool(fields) and all(str(getattr(f, "value", f)) in names for f in fields)
+    """Whether the layer has every one of the fields."""
+    names = {f.name.lower() for f in arcpy.ListFields(layer)}
+    return all(str(f).lower() in names for f in fields)
 
 
 def suggest_streets(streets, fields=None, limit=20000):
@@ -1180,28 +1180,24 @@ def suggest_streets(streets, fields=None, limit=20000):
     return F.to_tables(F.suggest(rows, labels, fields), labels)
 
 
-def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None, default_class="residential",
-                  names="user", out_streets=None, out_review=None):
-    """Write a copy of an OSM file that also has the user's streets. Returns the merge report."""
-    if field_table is None:
-        field_table, value_table = suggest_streets(streets)
-    used = sorted({str(f) for _, f in field_table})
-    labels = _labels(streets, used)
-    try:
-        mapping = F.from_tables(field_table, value_table or [], labels)
-    except ValueError as e:
-        raise arcpy.ExecuteError(str(e)) from None
-    _progress("Reading your streets")
-    source, wgs84 = arcpy.Describe(streets).spatialReference, arcpy.SpatialReference(4326)
-    if source is None or source.name == "Unknown":
-        raise arcpy.ExecuteError("Your streets have no coordinate system. Run Define Projection first.")
+def _read_streets(streets, source, used, mapping, default_class, box, user, oids):
+    """Fill user with (coords, tags) and oids with the object id of each line part in the box, and list lost values."""
+    wgs84 = arcpy.SpatialReference(4326)
     change = arcpy.ListTransformations(source, wgs84)
-    user, oids, rows, empty = [], [], [], 0
-    with arcpy.da.SearchCursor(streets, ["OID@", "SHAPE@"] + used, spatial_reference=wgs84,
-                               datum_transformation=change[0] if change else None) as cur:
+    w, s, e, n = box
+    step = [k / 10.0 for k in range(11)]
+    ring = ([(w + (e - w) * k, s) for k in step] + [(e, s + (n - s) * k) for k in step]
+            + [(e - (e - w) * k, n) for k in step] + [(w, n - (n - s) * k) for k in step])
+    area = arcpy.Polygon(arcpy.Array([arcpy.Point(*p) for p in ring]), wgs84).projectAs(source)
+    names, rows = ["OID@", "SHAPE@"] + used, []
+    options = {"spatial_reference": wgs84, "datum_transformation": change[0] if change else None}
+    try:
+        cursor = arcpy.da.SearchCursor(streets, names, spatial_filter=area, **options)
+    except TypeError:       # older releases have no spatial filter
+        cursor = arcpy.da.SearchCursor(streets, names, **options)
+    with cursor as cur:
         for row in cur:
             if row[1] is None:
-                empty += 1
                 continue
             values = dict(zip(used, row[2:]))
             rows.append(values)
@@ -1210,26 +1206,52 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
             for part in shape:
                 user.append(([(p.X, p.Y) for p in part if p], tags))
                 oids.append(row[0])
-    if not user:
-        raise arcpy.ExecuteError("Your layer has no streets.")
-    if empty:
-        _msg("%d features without a shape were left out" % empty)
     for key, field, value, count in sorted(F.check(rows, mapping), key=lambda r: -r[3])[:20]:
         if field is not None:
             arcpy.AddWarning("%s = %s has no OSM value for %s (%d features)" % (field, value, key, count))
-    del rows
-    _progress("Comparing your streets with OpenStreetMap")
+
+
+def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None, default_class="residential",
+                  names="user", out_streets=None, out_review=None):
+    """Write a copy of an OSM file that also has the user's streets. Returns the merge report."""
+    if field_table is None:
+        field_table, value_table = suggest_streets(streets)
+    by_name = {f.name.lower(): f.name for f in arcpy.ListFields(streets)}
+    field_table = [[k, by_name.get(str(f).lower(), str(f))] for k, f in field_table]
+    used = sorted({f for _, f in field_table})
+    labels = _labels(streets, used)
     try:
-        rep, added, issues = M.merge_file(osm_file, out_osm, user, M.Options(names=names), log=_msg)
+        mapping = F.from_tables(field_table, value_table or [], labels)
+    except ValueError as e:
+        raise arcpy.ExecuteError(str(e)) from None
+    missing = [f for f in used if not has_fields(streets, [f])]
+    if missing:
+        raise arcpy.ExecuteError("Your layer has no field %s. Correct the field mapping." % ", ".join(missing))
+    source = arcpy.Describe(streets).spatialReference
+    if source is None or source.name == "Unknown":
+        raise arcpy.ExecuteError("Your streets have no coordinate system. Run Define Projection first.")
+    user, oids = [], []
+
+    def read(box):
+        _progress("Reading your streets")
+        _read_streets(streets, source, used, mapping, default_class, box, user, oids)
+        _progress("Comparing your streets with OpenStreetMap")
+        return user
+
+    _progress("Reading OSM ways and nodes")
+    try:
+        rep, added, issues = M.merge_file(osm_file, out_osm, read, M.Options(names=names), log=_msg)
     except ValueError as e:
         raise arcpy.ExecuteError(str(e)) from None
     if rep["outside"]:
-        _msg("%d lines lie outside the area of the OSM file and were left out" % rep["outside"])
+        _msg("%d lines are more than %d km from every street of the OSM file and were left out"
+             % (rep["outside"], M.NEAR_KM))
     if rep.get("direction_ignored"):
         arcpy.AddWarning("The directions in your layer contradict OSM on more than one in five one-way "
                          "streets and were not used.")
     if rep["not_connected"]:
         arcpy.AddWarning("%d new streets are not connected to the network. See the review points." % rep["not_connected"])
+    wgs84 = arcpy.SpatialReference(4326)
     if out_streets:
         _new_points_or_lines(out_streets, "POLYLINE", _STREET_FIELDS)
         with arcpy.da.InsertCursor(out_streets, [f[0] for f in _STREET_FIELDS] + ["SHAPE@"]) as cur:

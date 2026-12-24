@@ -323,6 +323,8 @@ How it decides:
   of a bridge, a tunnel, a motorway or a trunk road.
 - One line in the middle of a divided road stands for both sides. The U-turns of OpenStreetMap stay.
 - Without a direction field, a new street is open in both directions.
+- Streets more than 3 km from every street of the OSM file are left out, so a layer of the whole
+  country works with a city file.
 
 The better your lines are drawn, the better the result. With lines within about 1 m of the true
 street, most routes match a complete network. Lines that are 3 m off, or that stop short of the

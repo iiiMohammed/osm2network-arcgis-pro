@@ -1533,21 +1533,34 @@ ADVICE = {
 }
 
 
+NEAR_KM = 3
+
+
 def merge_file(source, target, user, options=None, log=print):
     """Merge user streets into a copy of an OSM file.
 
-    user: [(coords, tags)] as in merge(). Returns (report, streets, issues): streets are the added ones as
+    user: [(coords, tags)] as in merge(), or a function that returns them for the area of the file as
+    (west, south, east, north). Streets more than NEAR_KM from every street of the file are left out: a
+    layer of a whole country often goes with the file of one city.
+
+    Returns (report, streets, issues): streets are the added ones as
     [(user line, tags, coords)], issues are [(kind, priority, user line or None, detail or None, (lon, lat))].
     """
     ways, ids, lons, lats = E.read_osm(source, log=log, extra_tags=("bridge", "tunnel", "layer"))
     if not ways or not len(ids):
         raise ValueError("no routable roads found in " + source)
-    # a layer of a whole country against a city file: keep what is near the streets of the file
-    box = lons.min() - 0.01, lats.min() - 0.01, lons.max() + 0.01, lats.max() + 0.01
+    # squares of 1 km with an OSM street within NEAR_KM
+    dy = 1 / 110.574
+    dx = 1 / (111.32 * math.cos(math.radians(float(np.median(lats)))))
+    if callable(user):
+        m = NEAR_KM + 1
+        user = user((lons.min() - m * dx, lats.min() - m * dy, lons.max() + m * dx, lats.max() + m * dy))
+    squares = set(map(tuple, np.unique(np.floor(np.column_stack([lons / dx, lats / dy])).astype(int), axis=0).tolist()))
+    around = [(i, j) for i in range(-NEAR_KM, NEAR_KM + 1) for j in range(-NEAR_KM, NEAR_KM + 1)]
+    squares = {(a + i, b + j) for a, b in squares for i, j in around}
     near = []
     for n, (c, _) in enumerate(user):
-        a = np.asarray(c, float)
-        if not _usable(c) or (a.max(0) >= box[:2]).all() and (a.min(0) <= box[2:]).all():
+        if not _usable(c) or any((math.floor(p[0] / dx), math.floor(p[1] / dy)) in squares for p in c):
             near.append(n)
     if not near:
         raise ValueError("none of your streets lies in the area of " + source)

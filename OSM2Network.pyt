@@ -547,8 +547,7 @@ class MergeStreetsWithOSM(object):
         if not streets.value:
             return
         try:
-            fresh = streets.altered and not streets.hasBeenValidated
-            if fresh and not (fields.altered and arcgis_ops.has_fields(streets.value, [f for _, f in fields.values or []])):
+            if streets.altered and not streets.hasBeenValidated and not fields.values:
                 fields.values, values.values = arcgis_ops.suggest_streets(streets.value)
             elif fields.altered and not fields.hasBeenValidated and fields.values:
                 # another field for the class or direction: propose its values, keep what the user has set
@@ -566,11 +565,30 @@ class MergeStreetsWithOSM(object):
                 parameters[2].setErrorMessage("Choose another file. The input file is never changed.")
             elif osm.lower().endswith(".pbf") != out.lower().endswith(".pbf"):
                 parameters[2].setErrorMessage("Use the type of the input file: .osm.pbf or .osm.")
+        fields, values = self._tables(parameters)
+        try:
+            fieldmap.from_tables(fields, [])
+        except ValueError as e:
+            parameters[3].setErrorMessage(str(e))
+        else:
+            try:
+                fieldmap.from_tables(fields, values)
+            except ValueError as e:
+                parameters[4].setErrorMessage(str(e))
+        if parameters[1].value and fields:
+            missing = [f for _, f in fields if not arcgis_ops.has_fields(parameters[1].value, [f])]
+            if missing:
+                parameters[3].setErrorMessage("Your layer has no field %s. Correct the table, or clear it and choose the "
+                                              "layer again for a new proposal." % ", ".join(missing))
+
+    @staticmethod
+    def _tables(p):
+        return ([[str(k), str(getattr(f, "value", f))] for k, f in p[3].values or [] if k and f],
+                [[str(k), str(v), str(o or "")] for k, v, o in p[4].values or [] if k])
 
     def execute(self, parameters, messages):
         p = parameters
-        fields = [[str(k), str(getattr(f, "value", f))] for k, f in p[3].values or [] if k and f]
-        values = [[str(k), str(v), str(o or "")] for k, v, o in p[4].values or [] if k]
+        fields, values = self._tables(p)
         arcgis_ops.merge_streets(p[0].valueAsText, p[1].value, p[2].valueAsText, fields or None, values or None,
                                  p[5].valueAsText or "residential", self.NAMES.get(p[6].valueAsText, "user"),
                                  p[7].valueAsText, p[8].valueAsText)

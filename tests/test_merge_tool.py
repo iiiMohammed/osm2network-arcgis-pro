@@ -56,11 +56,25 @@ def test_dialog_proposes_the_mapping_and_keeps_the_choices_of_the_user(dialog):
     tool.updateParameters(p)
     assert ops.suggest_streets.call_args.args == ("layer", {"highway": "CLASS"})
     assert p[4].values == [["highway", "A", "trunk"], ["highway", "B", "tertiary"]]
-    # another layer without the mapped fields starts again
-    p[1].hasBeenValidated, p[3].values = False, [["highway", "GONE"]]
-    ops.suggest_streets.return_value = ([["name", "N"]], [])
+    # another layer without the mapped fields: nothing is replaced silently
+    p[1].hasBeenValidated, p[3].hasBeenValidated, p[3].values = False, True, [["highway", "GONE"]]
+    tool.updateParameters(p)
+    tool.updateMessages(p)
+    assert p[3].values == [["highway", "GONE"]] and "no field GONE" in p[3].error
+    # an empty table asks for a new proposal
+    p[3].values, ops.suggest_streets.return_value = None, ([["name", "N"]], [])
     tool.updateParameters(p)
     assert p[3].values == [["name", "N"]]
+
+
+def test_dialog_explains_wrong_rows(dialog):
+    tool, p, _ = dialog
+    p[3].values = [["name", "A"], ["name", "B"]]
+    tool.updateMessages(p)
+    assert "two fields" in p[3].error
+    p[3].values, p[4].values = [["oneway", "A"]], [["oneway", "x", "primary"]]
+    tool.updateMessages(p)
+    assert "cannot be primary" in p[4].error
 
 
 def test_dialog_never_writes_over_the_input(dialog):
@@ -133,6 +147,8 @@ def test_streets_with_coded_values_reach_the_output_file(ops, tmp_path):
     assert added and all(w[1]["highway"] == "secondary" and w[1]["name"] == "New Street" for w in added)
     warnings = " ".join(str(c.args[0]) for c in api.AddWarning.call_args_list)
     assert "ROADCLASS = 9" in warnings and "ROADCLASS = 3" not in warnings
+    with pytest.raises(api.ExecuteError, match="no field OTHER"):
+        ops.merge_streets(AMS, "layer", out, [["name", "OTHER"]])
 
 
 def test_wrong_tables_are_refused():
