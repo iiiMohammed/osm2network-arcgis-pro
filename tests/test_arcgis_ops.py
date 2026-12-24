@@ -328,3 +328,94 @@ def test_rebuild_empties_only_its_own_traffic_table(ops, monkeypatch, traffic):
     ops._replace_without_network("nd", "city.gdb", ["roads"], [], "roads", traffic)
     emptied = [c.args[0] for c in ops.arcpy.management.TruncateTable.call_args_list]
     assert emptied == ["roads"] + ([os.path.join("city.gdb", ops.T.TRAFFIC_JOIN_TABLE)] if traffic else [])
+
+
+def _nearest(ops, routes, count=1, types=("Metro",), matrix=(), extra=(), restrictions=(), max_minutes=None):
+    """Run nearest_stations with the rows of its three solvers; returns (solvers, inserted rows, result)."""
+    api = ops.arcpy
+    points = [(1, "p1", "node/1", "A", None, None, "Metro", "entrance", "1"),
+              (2, "p2", "node/1", "A", None, None, "Metro", "entrance", "2"),
+              (3, "p3", "node/9", "B", None, None, "Metro; Train", "station", None),
+              (4, "p4", "node/7", None, None, None, "Bus", "stop", None),
+              (5, "p5", "node/8", "C", None, None, "Metro", "station", None)]
+    api.ListFields.return_value = [SimpleNamespace(name=n) for n in ops.S.FIELD_NAMES]
+    cursors = [MagicMock(), MagicMock()]
+    cursors[0].__enter__.return_value = points
+    cursors[1].__enter__.return_value = [(10, "o10"), (11, "o11")]
+    api.da.SearchCursor.side_effect = cursors
+    api.CheckExtension.return_value = "Available"
+    api.nax.GetTravelModes.return_value = {"Walking": SimpleNamespace(
+        attributeParameters={("Walking: Avoid Private Roads", "Restriction Usage"): 5}, restrictions=list(restrictions))}
+    solvers = []
+    for name, rows in (("ClosestFacility", routes), ("OriginDestinationCostMatrix", matrix), ("Route", extra)):
+        solver = getattr(api.nax, name).return_value
+        solver.solve.return_value.solverMessages.return_value = []
+        solver.solve.return_value.searchCursor.return_value.__enter__.return_value = rows
+        solvers.append(solver)
+    ops._gap = lambda *_: 0.0
+    result = ops.nearest_stations("nd", "origins", "stations", "gdb/out", count=count, types=types, max_minutes=max_minutes)
+    cursor = api.da.InsertCursor.return_value.__enter__.return_value
+    return solvers, [c.args[0] for c in cursor.insertRow.call_args_list], result
+
+
+def _inserted(solver):
+    return [c.args[0] for c in solver.insertCursor.return_value.__enter__.return_value.insertRow.call_args_list]
+
+
+AVOID = ["Walking: Not Allowed", "Walking: Avoid Private Roads"]
+
+
+def test_nearest_stations_keeps_the_best_entrance_of_each_station(ops):
+    routes = [("10", "2", 3.0, 0.25, "r1"), ("10", "1", 4.0, 0.33, "r2"), ("10", "3", 9.0, 0.75, "r3")]
+    solvers, rows, result = _nearest(ops, routes, count=2)
+    assert solvers[0].defaultTargetFacilityCount == 3  # both entrances of A, then B
+    assert [(r[0], r[1], r[2], r[8], r[10], r[11]) for r in rows] == [
+        (10, 1, "node/1", "2", 3.0, 250.0), (10, 2, "node/9", None, 9.0, 750.0)]
+    assert result == (1, 2)
+    assert "1 origins reach no station" in ops.arcpy.AddWarning.call_args.args[0]
+    assert not solvers[1].solve.called  # the mode avoids nothing
+
+
+def test_nearest_stations_finds_a_faster_station_over_a_road_to_avoid(ops):
+    routes = [("10", "2", 3.0, 0.25, "r1"), ("10", "1", 4.0, 0.33, "r2"), ("10", "3", 9.0, 0.75, "r3")]
+    matrix = [("10", "1", 2.0), ("10", "2", 3.0), ("10", "5", 7.0), ("10", "3", 9.0)]
+    solvers, rows, _ = _nearest(ops, routes, 2, matrix=matrix, extra=[("10_5", 8.0, 0.6, "r5")], restrictions=AVOID)
+    assert ops.arcpy.nax.TravelMode.return_value.restrictions == ["Walking: Not Allowed"]
+    assert _inserted(solvers[1])[0] == ("10", pytest.approx(9.001), "o10")  # only as far as the second station
+    assert _inserted(solvers[2]) == [("10_5", 1, "o10"), ("10_5", 2, "p5")]
+    assert [(r[1], r[2], r[10]) for r in rows] == [(1, "node/1", 3.0), (2, "node/8", 8.0)]
+
+
+def test_nearest_stations_applies_the_time_limit_to_the_real_time(ops):
+    routes = [("10", "2", 3.0, 0.25, "r1"), ("10", "3", 9.0, 0.75, "r3")]
+    solvers, rows, result = _nearest(ops, routes, 2, restrictions=AVOID, max_minutes=5)
+    assert _inserted(solvers[1])[0][1] == pytest.approx(5.001)
+    assert [r[2] for r in rows] == ["node/1"] and result == (1, 2)
+
+
+def test_nearest_stations_ignores_other_types(ops):
+    solvers, _, _ = _nearest(ops, [])
+    assert [r[0] for r in _inserted(solvers[0])] == ["1", "2", "3", "5", "10", "11"]
+
+
+def _order(ops, line_rows, stop_rows, **kw):
+    cursors = [MagicMock(), MagicMock()]
+    cursors[0].__enter__.return_value, cursors[1].__enter__.return_value = line_rows, stop_rows
+    ops.arcpy.da.SearchCursor.side_effect = cursors
+    ops.order_line_stops("lines", ["no", "dir"], "stops", ["no", "dir"], "gdb/out", "name", **kw)
+    cursor = ops.arcpy.da.InsertCursor.return_value.__enter__.return_value
+    return [c.args[0] for c in cursor.insertRow.call_args_list]
+
+
+def test_order_line_stops_matches_numbers_and_text(ops):
+    line = [[SimpleNamespace(X=46.70, Y=24.7), SimpleNamespace(X=46.71, Y=24.7)]]
+    rows = _order(ops, [(line, 250.0, 1)], [(7, (46.708, 24.6999), "250", "1", "B"), (8, (46.702, 24.6999), "250", "1", None),
+                                            (9, (46.702, 24.7), None, "1", "C")])
+    assert [r[:5] for r in rows] == [("250 / 1", 1, 8, None, 1), ("250 / 1", 2, 7, "B", 1)]
+    assert "1 stops are left out: 1 name no line" in ops.arcpy.AddWarning.call_args.args[0]
+
+
+def test_order_line_stops_needs_one_feature_per_direction(ops):
+    line = [[SimpleNamespace(X=46.70, Y=24.7), SimpleNamespace(X=46.71, Y=24.7)]]
+    with pytest.raises(RuntimeError, match="Two features have the line 1 / 1"):
+        _order(ops, [(line, 1, 1), (line, 1, 1)], [])

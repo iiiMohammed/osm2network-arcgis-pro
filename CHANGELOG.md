@@ -6,15 +6,27 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Import OSM Transit Lines** writes metro, train, tram and bus lines with their stops in
+  travel order. There are no timetables in OSM, so lines have no times.
+- **Order Stops Along Lines** puts the stops of your own transit data in travel order, for data
+  without a usable stop sequence.
+- **Import OSM Stations** writes metro, train, tram and bus stations, their entrances and bus
+  stops as points. **Find Nearest Stations** finds the nearest ones of each origin on foot, by
+  car or by bicycle and saves the routes. A station with mapped entrances is reached at its
+  best entrance, and counts once even if it is mapped twice.
+- Groundwork for public transit, not yet a tool: `osm2network/gtfs.py` checks a GTFS timetable
+  and clips it to one area, and `tests/arcgis/transit_trial.py` builds a separate transit
+  network in ArcGIS Pro and compares it with the timetable. Walking inside stations takes
+  time there; Esri's tutorial template makes it free.
+- `tools/gps_check.py` compares the travel times of both speed profiles with your own GPX tracks.
+
 ### Changed
 - **Saudi Arabia** car speeds no longer drop in cities. The profile uses the OpenStreetMapSpeeds
   `rural` table everywhere instead of choosing a slower table by road density. Against 3.7 hours
   of public GPS drives, network times were 53% too long in both Al Khobar and Riyadh, and are now
   within about 5% on average. The sample is small. Run **Update OSM Network Dataset** to get the new
   speeds in an existing network. **Generic** is unchanged.
-
-### Added
-- `tools/gps_check.py` compares the travel times of both speed profiles with your own GPX tracks.
 
 ### Fixed
 - Crossings, kerbs and gates on footpaths are closed to cars, and points on roads a mode cannot

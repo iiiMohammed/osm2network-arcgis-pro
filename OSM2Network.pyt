@@ -16,10 +16,10 @@ if _HERE not in sys.path:
 
 import osm2network  # noqa: E402
 from osm2network import publishing as pub, service_checks  # noqa: E402
-from osm2network import arcgis_ops, edges, quality, routing_services, rules, template, traffic  # noqa: E402
+from osm2network import arcgis_ops, edges, lines, quality, routing_services, rules, stations, template, traffic  # noqa: E402
 
 # Pick up code edits without restarting Pro (Refresh the toolbox in Catalog).
-for _m in (rules, edges, quality, traffic, template, routing_services, pub, service_checks, arcgis_ops):
+for _m in (rules, edges, quality, stations, lines, traffic, template, routing_services, pub, service_checks, arcgis_ops):
     importlib.reload(_m)
 
 
@@ -87,6 +87,15 @@ def _time_zone_param():
     return p
 
 
+def _station_types_param():
+    p = _param("station_types", "Station Types", "GPString", required=False)
+    p.multiValue = True
+    p.filter.type = "ValueList"
+    p.filter.list = list(stations.TYPES)
+    p.values = list(stations.TYPES)
+    return p
+
+
 class Toolbox(object):
     def __init__(self):
         self.label = "OSM2Network"
@@ -95,6 +104,8 @@ class Toolbox(object):
                             "Cycling travel modes from OpenStreetMap data. Version %s."
                             % osm2network.__version__)
         self.tools = [CreateOSMNetworkDataset, UpdateOSMNetworkDataset, CheckOSMNetwork, CheckOSMDataQuality,
+                      ImportOSMStations, ImportOSMTransitLines, OrderStopsAlongLines,
+                      FindNearestStations,
                       DownloadOSMExtract, ImportOSMRoads, AddOSMAttributeIndexes,
                       BuildOSMNetworkDataset, PublishOSMRoutingServices]
 
@@ -488,3 +499,112 @@ class CheckOSMDataQuality(object):
     def execute(self, parameters, messages):
         p = parameters
         arcgis_ops.quality_report(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText)
+
+
+class ImportOSMStations(object):
+    def __init__(self):
+        self.label = "Import OSM Stations"
+        self.description = ("Reads metro, train, tram and bus stations, their entrances and bus stops from an "
+                            "OSM file and writes them as points. Use them with Find Nearest Stations.")
+        self.category = "Stations"
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        osm = _osm_file_param()
+        out = _param("out_stations", "Output Stations", "DEFeatureClass", direction="Output")
+        types = _station_types_param()
+        return [osm, out, types]
+
+    def execute(self, parameters, messages):
+        p = parameters
+        arcgis_ops.import_stations(p[0].valueAsText, p[1].valueAsText, p[2].values or stations.TYPES)
+
+
+class ImportOSMTransitLines(object):
+    def __init__(self):
+        self.label = "Import OSM Transit Lines"
+        self.description = ("Reads metro, train, tram and bus lines from an OSM file and writes them with their "
+                            "stops in travel order. There are no timetables in OSM.")
+        self.category = "Stations"
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        osm = _osm_file_param()
+        out = _param("out_lines", "Output Lines", "DEFeatureClass", direction="Output")
+        stops = _param("out_line_stops", "Output Line Stops", "DEFeatureClass", direction="Output")
+        types = _station_types_param()
+        return [osm, out, stops, types]
+
+    def execute(self, parameters, messages):
+        p = parameters
+        arcgis_ops.import_lines(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText, p[3].values or stations.TYPES)
+
+
+class OrderStopsAlongLines(object):
+    def __init__(self):
+        self.label = "Order Stops Along Lines"
+        self.description = ("Puts the stops of your own transit data in travel order along its lines, for data "
+                            "without a usable stop sequence.")
+        self.category = "Stations"
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        lines_in = _param("in_lines", "Input Lines", "GPFeatureLayer")
+        lines_in.filter.list = ["Polyline"]
+        line_fields = _param("line_fields", "Line Fields", "Field")
+        line_fields.multiValue = True
+        line_fields.parameterDependencies = ["in_lines"]
+        stops_in = _param("in_stops", "Input Stops", "GPFeatureLayer")
+        stops_in.filter.list = ["Point"]
+        stop_fields = _param("stop_line_fields", "Line Fields of the Stops", "Field")
+        stop_fields.multiValue = True
+        stop_fields.parameterDependencies = ["in_stops"]
+        out = _param("out_line_stops", "Output Line Stops", "DEFeatureClass", direction="Output")
+        name = _param("stop_name_field", "Stop Name Field", "Field", required=False)
+        name.parameterDependencies = ["in_stops"]
+        side = _driving_side_param()
+        return [lines_in, line_fields, stops_in, stop_fields, out, name, side]
+
+    def execute(self, parameters, messages):
+        p = parameters
+        arcgis_ops.order_line_stops(p[0].valueAsText, p[1].valueAsText.split(";"), p[2].valueAsText,
+                                    p[3].valueAsText.split(";"), p[4].valueAsText, p[5].valueAsText,
+                                    p[6].valueAsText or "Right")
+
+
+class FindNearestStations(object):
+    def __init__(self):
+        self.label = "Find Nearest Stations"
+        self.description = ("Finds the nearest metro, train, tram or bus stations of each origin on an OSM "
+                            "network, on foot, by car or by bicycle, and saves the routes to them. A station "
+                            "with mapped entrances is reached at its best entrance.")
+        self.category = "Stations"
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        nd = _param("in_network", "Input Network Dataset", "DENetworkDataset")
+        origins = _param("in_origins", "Input Origins", "GPFeatureLayer")
+        origins.filter.list = ["Point"]
+        st = _param("in_stations", "Input Stations", "GPFeatureLayer")
+        st.filter.list = ["Point"]
+        out = _param("out_routes", "Output Routes", "DEFeatureClass", direction="Output")
+        mode = _param("travel_mode", "Travel Mode", "GPString", required=False)
+        mode.filter.type = "ValueList"
+        mode.filter.list = ["Walking", "Driving", "Cycling"]
+        mode.value = "Walking"
+        n = _param("station_count", "Stations per Origin", "GPLong", required=False)
+        n.filter.type = "Range"
+        n.filter.list = [1, 100]
+        n.value = 1
+        cut = _param("max_minutes", "Maximum Travel Time (minutes)", "GPDouble", required=False)
+        types = _station_types_param()
+        return [nd, origins, st, out, mode, n, cut, types]
+
+    def isLicensed(self):
+        return arcpy.CheckExtension("Network") == "Available"
+
+    def execute(self, parameters, messages):
+        p = parameters
+        arcgis_ops.nearest_stations(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText, p[3].valueAsText,
+                                    p[4].valueAsText or "Walking", int(p[5].value or 1), p[6].value,
+                                    p[7].values or stations.TYPES)

@@ -466,6 +466,65 @@ if the extract needs more slots. Older two-edge networks still accept two-edge t
 An [upgrade](user-guide.md#preview-and-apply-an-upgrade) adds the `edge_count` field if
 missing and widens the turn source as needed without reducing its existing capacity.
 
+## Stations
+
+**Import OSM Stations** writes one point per station, entrance and stop:
+
+| Kind | OSM tags |
+|---|---|
+| `station` | [`railway=station`](https://wiki.openstreetmap.org/wiki/Tag:railway%3Dstation), `railway=halt` or `amenity=bus_station`, as a node or an area (its centre) |
+| `entrance` | [`railway=subway_entrance`](https://wiki.openstreetmap.org/wiki/Tag:railway%3Dsubway_entrance) and [`railway=train_station_entrance`](https://wiki.openstreetmap.org/wiki/Tag:railway%3Dtrain_station_entrance) |
+| `stop` | `railway=tram_stop` and [`highway=bus_stop`](https://wiki.openstreetmap.org/wiki/Tag:highway%3Dbus_stop) |
+
+- **Types.** [`station=*`](https://wiki.openstreetmap.org/wiki/Key:station) gives the type;
+  without it, tags such as `subway=yes` do. A railway station without them is a train station, as the wiki says.
+- **Where routes end.** `access_pt` is 1 for the points a route can end at. A station with
+  entrances is reached only at them, because its node may lie on an underground platform
+  ([Metro Mapping](https://wiki.openstreetmap.org/wiki/Metro_Mapping)).
+- **Which station an entrance belongs to.** The one in its `public_transport=stop_area` relation.
+  Without a relation, the nearest station of a fitting type within 300 m, the distance used by the
+  [metro validator](https://github.com/mapsme/subways) that the wiki links to. `link` shows the
+  rule and `station_m` the distance.
+- **One station, many objects.** In some cities each entrance building is also tagged as a metro
+  station. A metro station outside every `stop_area` relation is left out when a metro station that
+  has one lies within 200 m: such a relation has
+  [one station object only](https://wiki.openstreetmap.org/wiki/Metro_Mapping). The distance was measured in Riyadh, where all such parts are within
+  200 m and real stations at least 450 m apart. The tool reports how many it leaves out.
+- **Left out.** Entrances for leaving only (`entrance=exit` or the role `exit_only`), stations with
+  `disused=yes` or `abandoned=yes`, and station areas that hold a node of the same station.
+  Stations mapped as multipolygon relations, and platforms without a `highway=bus_stop` or
+  `railway=tram_stop`, are not read.
+
+**Import OSM Transit Lines** writes one line per
+[`type=route`](https://wiki.openstreetmap.org/wiki/Buses) relation, which is one direction of a line,
+and one point per stop of a line:
+
+- **Types.** `route=subway`, `train`, `light_rail`, `tram`, `monorail`, `funicular`, `bus` and
+  `trolleybus`. [`route=railway`](https://wiki.openstreetmap.org/wiki/Tag:route%3Drailway) is the
+  track, not a service, and is not read.
+- **Order.** `stop_order` is the order of the stops in the relation, which is the travel order. A
+  stop listed both as a stopping point and as a platform counts once.
+- **Getting on and off.** `can_board` and `can_alight` are 0 for the roles `stop_exit_only` and
+  `stop_entry_only`, usually the last and first stop.
+- **Station.** The `station` key comes from the stop's `stop_area` relation, or else is the nearest
+  station of the same type within 200 m. A stop without a station keeps its own key.
+- **Cut lines.** `ways_missing` and `stops_missing` count the members outside the file.
+
+**Order Stops Along Lines** projects each stop on its line and sorts by the distance along it. The
+limits (60 m to the stop's own line, 30 m and 45 degrees to other lines) were checked on Riyadh's
+official bus data of 2024, with 117 lines and 3,010 stops: 99% of the steps along a street follow the
+stop numbers.
+
+**Find Nearest Stations** solves a Closest Facility analysis to these points. An origin's nearest
+points can all be entrances of one station, so the analysis asks for enough points to always
+include the requested number of stations, and keeps the best entrance of each. The solver picks
+points by a cost that is raised on roads to avoid
+([Restriction attributes](https://pro.arcgis.com/en/pro-app/latest/help/analysis/networks/restriction-attributes.htm)),
+so it can leave out a station that is faster to reach over a private road. A second solve without
+the Avoid restrictions finds such stations, and the ranking is by real travel time. `minutes` ends at
+the entrance or stop: walking inside the station and waiting are not included. `origin_gap` and
+`end_gap` are the straight distances that the route does not cover.
+
 ## Not included (yet)
 
 - Conditional turn restrictions.
