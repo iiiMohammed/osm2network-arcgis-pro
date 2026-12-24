@@ -133,6 +133,11 @@ def _by_words(field, values, label):
     return "lanes" if words & {"lanes", "lane", "مسارات"} else None
 
 
+def _other_number(code, description):
+    """Whether a coded value stands for something else than its own number: 3 for "60 km/h", 1 for "fast"."""
+    return all(float(n) != rules.given_speed(code) for n in re.findall(r"\d+(?:\.\d+)?", description))
+
+
 def suggest(rows, labels=None, chosen=None):
     """Proposed mapping {"fields": {osm key: field}, "values": {osm key: {value: osm value or None}}}.
 
@@ -148,8 +153,10 @@ def suggest(rows, labels=None, chosen=None):
     out, used = {}, set()
 
     def usable(key, f):
-        """An empty field gives nothing, and a road number that never repeats is a record id."""
+        """An empty field gives nothing, a road number that never repeats is a record id, and a speed is no code."""
         v = filled[f]
+        if "speed" in key and any(_other_number(c, d) for c, d in labels.get(f, {}).items()):
+            return False
         return bool(v) and not (key == "ref" and len(v) >= 100 and len(set(v)) > 0.9 * len(v))
 
     if chosen is not None:
@@ -168,7 +175,7 @@ def suggest(rows, labels=None, chosen=None):
     order = sorted(found, key=lambda f: -len(set(filled[f]) if (found[f] or "").startswith("name") else filled[f]))
     for f in order:
         key = found[f]
-        if key and key not in out:
+        if key and key not in out and usable(key, f):
             out[key] = f
             used.add(f)
     values = {k: {v: _guess(k, labels.get(f, {}).get(v, v)) for v in sorted({_text(r[f]) for r in rows} - {None})}
@@ -193,12 +200,12 @@ def tags(row, mapping, default_class=None):
             v = None
         if v is not None:
             out[rules.SPEED_TAG if key == "average_speed" else key] = v
+    if "highway" not in out and default_class:
+        out["highway"] = default_class
     if out.get("highway") == "crossing":
         out.update(highway="footway", footway="crossing")
     if out.get("highway") == "footbridge":
         out.update(highway="footway", bridge="yes")
-    if "highway" not in out and default_class:
-        out["highway"] = default_class
     if "name" not in out:
         name = out.get("name:ar") or out.get("name:en")
         if name:

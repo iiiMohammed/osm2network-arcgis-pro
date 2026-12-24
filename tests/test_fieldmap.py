@@ -102,3 +102,16 @@ def test_a_driving_speed_is_not_a_speed_limit():
 def test_plausible_driving_speeds():
     assert [F.rules.given_speed(v) for v in ("45", "45,5", "30 mph", "0", "999", "nan", "fast", None)] == [
         45, 45.5, 48.28, None, None, None, None, None]
+
+
+def test_a_speed_field_with_codes_for_classes_is_not_proposed():
+    rows = [{"SPEED": 1}, {"SPEED": 2}]
+    assert "maxspeed" not in F.suggest(rows, {"SPEED": {1: "Slow", 2: "60 km/h"}})["fields"]
+    rows = [{"SPEED": 60}, {"SPEED": 80}]
+    assert F.suggest(rows, {"SPEED": {60: "60 km/h", 80: "80"}})["fields"] == {"maxspeed": "SPEED"}
+
+
+def test_a_layer_of_footbridges_or_crossings_needs_no_class_field():
+    mapping = {"fields": {}, "values": {}}
+    assert F.tags({}, mapping, "footbridge") == {"highway": "footway", "bridge": "yes"}
+    assert F.tags({}, mapping, "crossing") == {"highway": "footway", "footway": "crossing"}

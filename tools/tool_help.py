@@ -308,7 +308,12 @@ TOOLS = {
             "A street that only you have is added and joined to the streets it meets. It never opens a new junction "
             "on a bridge, in a tunnel or on a motorway or trunk road.",
             "A street of yours that OpenStreetMap has only as a way for walking or cycling is not added. The place is "
-            "in the review points. Leave footpaths and cycle paths out of your layer with a definition query.",
+            "in the review points.",
+            "Footbridges, crossings and footpaths are added for walking only. Map their values to footbridge, "
+            "crossing or footway. The ends of a footbridge or crossing join the nearest way for walking up to 15 m "
+            "away, and a footbridge does not join the road below it. A line without a class counts as a street: "
+            "leave such footpaths out with a definition query, or put them in a layer of their own and choose "
+            "footway under Class of Streets Without a Class.",
             "One line of yours can stand for both sides of a divided road. The two sides, their directions and the "
             "U-turns of OpenStreetMap are kept.",
             "When you choose your layer, the tool proposes which field holds the name, class, direction and speed "
@@ -337,7 +342,7 @@ TOOLS = {
                           "in the geodatabase are shown by their description.",
                           "A list of [OSM key, your value, OSM value]."),
             "default_class": ("The OpenStreetMap class of new streets that have no class in your layer. The default "
-                              "is residential.", None),
+                              "is residential. For a layer that holds only footbridges, choose footbridge.", None),
             "street_names": ("Use my names (the default): your names replace the names in OpenStreetMap. Keep OSM "
                              "names: your names only fill in where OpenStreetMap has none.", None),
             "out_streets": ("A line feature class (WGS 84) for the streets that were added, to look at them on the "
