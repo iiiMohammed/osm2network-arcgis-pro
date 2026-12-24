@@ -1512,15 +1512,19 @@ def _access_points(stations, types):
                 if row[1] is not None and wanted & set(row[6].split("; "))}
 
 
-def _solve(solver, inputs, output, fields):
-    """Rows of a solved analysis; inputs: [(input type, fields, rows)]. No rows when nothing was found."""
+def _solve(solver, inputs, output, fields, quiet=None):
+    """Rows of a solved analysis; inputs: [(input type, fields, rows)]. No rows when nothing was found.
+
+    quiet: the start of warnings that are not passed on.
+    """
     for kind, names, rows in inputs:
         with solver.insertCursor(kind, names) as cur:
             for row in rows:
                 cur.insertRow(row)
     res = solver.solve()
     for _, text in res.solverMessages(arcpy.nax.MessageSeverity.Warning):
-        arcpy.AddWarning(text)
+        if not quiet or not text.startswith(quiet):
+            arcpy.AddWarning(text)
     if not res.solveSucceeded:
         return []
     with res.searchCursor(output, fields) as cur:
@@ -1746,8 +1750,14 @@ def _matrix(nd, mode, starts, goals, cutoff=None):
     rows = _solve(od, [(kinds.Origins, columns, [(str(k), v) for k, v in starts.items()]),
                        (kinds.Destinations, columns, [(str(k), v) for k, v in goals.items()])],
                   arcpy.nax.OriginDestinationCostMatrixOutputDataType.Lines,
-                  ["OriginName", "DestinationName", "Total_Time"])
+                  ["OriginName", "DestinationName", "Total_Time"],
+                  quiet='No "Destinations" found')       # one per start without a goal in reach; the caller says so
     return {(int(a), int(b)): t for a, b, t in rows}
+
+
+def _lonlat(shape):
+    p = shape.projectAs(arcpy.SpatialReference(4326)).firstPoint
+    return p.X, p.Y
 
 
 def _routes(nd, mode, pairs, starts, goals):
@@ -1791,7 +1801,10 @@ def park_and_walk(nd, origins, destinations, parking, out_routes, max_walk=10.0,
         places = {k: v[0] for k, v in lots.items()}
         _progress("Finding the parking places within a %g-minute walk of %d destinations" % (max_walk, len(goals)))
         # the solver compares its limit with a cost that roads to avoid raise up to 5 times (AVOID_HIGH)
-        walk = {k: t for k, t in _matrix(nd, modes["Walking"], places, goals, 5 * max_walk).items() if t <= max_walk}
+        close = K.close_places({k: _lonlat(v) for k, v in places.items()}, [_lonlat(v) for v in goals.values()], max_walk)
+        close = {k: places[k] for k in close}
+        walk = {} if not close else {
+            k: t for k, t in _matrix(nd, modes["Walking"], close, goals, 5 * max_walk).items() if t <= max_walk}
         near = {k: places[k] for k in sorted({p for p, _ in walk})}
         trips = {}
         if near:

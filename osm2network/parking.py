@@ -15,17 +15,19 @@ import math
 
 import numpy as np
 
-from . import edges as E
+from . import edges as E, rules
 from .merge import CELL, _Index
 from .stations import _center
 
-__all__ = ["Lot", "FIELDS", "FIELD_NAMES", "read_parking", "combine", "find_access", "read_roads", "best_places"]
+__all__ = ["Lot", "FIELDS", "FIELD_NAMES", "read_parking", "combine", "find_access", "read_roads", "close_places",
+           "best_places"]
 
 # A place farther than this from every road is not used. A choice of this tool, not of OSM.
 REACH_M = 50.0
 ENTRANCE_M = 5.0    # an entrance this close to the edge of an area belongs to it
 SAME_M = 30.0       # a point of the user and a point of OSM this close are the same place
 STEP_M = 2.0
+OFF_ROAD_M = 500.0
 # Not open to the public (https://wiki.openstreetmap.org/wiki/Key:access). access=customers stays: people who
 # visit the place are its customers.
 CLOSED = {"private", "no", "permit", "employees", "residents", "delivery", "military", "agricultural", "forestry"}
@@ -293,6 +295,21 @@ def _nearest_road(points, segs, index):
         return None
     n = int(np.where(g >= 0, d, np.inf).argmin())
     return segs[g[n], :2] + (segs[g[n], 2:] - segs[g[n], :2]) * t[n]
+
+
+def close_places(places, goals, minutes):
+    """The keys of places {key: (lon, lat)} that are near enough to one of the goals [(lon, lat)] for such a walk.
+
+    Straight distance at walking speed. OFF_ROAD_M is added because routes start and end on the road nearest to a
+    point, and the way there takes no time. It saves the solver a search from every parking place of a city.
+    """
+    keys, reach = list(places), minutes / 60.0 * 1000.0 * max(rules.WALK_SPEED, rules.FERRY_SPEED) + OFF_ROAD_M
+    if not keys or not goals:
+        return []
+    p, keep = np.array([places[k] for k in keys], float), np.zeros(len(keys), bool)
+    for lon, lat in goals:
+        keep |= np.hypot(*((p - (lon, lat)) * _metres(lat)).T) <= reach
+    return [k for k, near in zip(keys, keep) if near]
 
 
 def best_places(drive, walk, count=1):

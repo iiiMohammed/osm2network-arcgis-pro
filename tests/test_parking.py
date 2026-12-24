@@ -122,3 +122,10 @@ def test_best_place_has_the_shortest_drive_and_walk_together():
     assert P.best_places(drive, walk) == {
         (1, 8): [(9.0, "near", 7.0, 2.0)], (1, 9): [(8.0, "near", 7.0, 1.0)], (2, 9): [(7.0, "far", 1.0, 6.0)]}
     assert [r[1] for r in P.best_places(drive, walk, 2)[1, 9]] == ["near", "far"]
+
+
+def test_only_places_within_walking_distance_are_compared():
+    at = {k: (LON + metres * MX, LAT) for k, metres in (("near", 100), ("edge", 1300), ("far", 3000))}
+    assert P.close_places(at, [(LON, LAT)], 10) == ["near", "edge"]
+    assert P.close_places(at, [(LON, LAT), at["far"]], 10) == ["near", "edge", "far"]
+    assert P.close_places(at, [], 10) == P.close_places({}, [(LON, LAT)], 10) == []
