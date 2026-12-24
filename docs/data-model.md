@@ -589,8 +589,8 @@ smallest sum. Looking for a free space, parking and fees are not part of the tim
 **Check Streets With GPS Tracks** compares recorded drives with the streets that are open to cars. The
 limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapillary.
 
-- **Which recordings count.** A recording is a drive when a tenth of its steps reach 25 km/h. One driver on
-  one day is one drive; for your own tracks, one file is one driver. Recordings are cut where 30 seconds or 150 m are missing.
+- **Which recordings count.** A recording is a drive when a tenth of its steps reach 25 km/h. One Mapillary
+  user on one day is one drive, and so is one day of your own tracks. Recordings are cut where 30 seconds or 150 m are missing.
 - **On a street.** A step is on a street within 18 m and 30 degrees, in a permitted direction. Only when
   there is none is it compared with the closed direction.
 - **Wrong direction.** Two drives or more against a one-way street, on at least half of its length and
@@ -598,8 +598,10 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
 - **Missing link.** Two drives or more go on from the end of a street to another street of the same level,
   up to 40 m away. Motorways and trunk roads get no new junction.
 - **Missing street.** Two drives or more follow the same line for 60 m, mostly more than 20 m from every
-  street. The line lies in the middle of the drives and joins the streets at its ends. `sure` is 0 when OSM
-  has roadworks there, when it is in a car park, or when no end meets a street.
+  street. The line lies in the middle of the drives and joins the streets at its ends.
+- **Sure or not.** `sure` is 0, and `note` says why, when OSM has roadworks there, when the line is in a car
+  park, when no end meets a street (or only one, with two drives), when all drives are of one Mapillary user,
+  or when the street was edited in OpenStreetMap after the last drive.
 - **Direction of what is added.** A new street is open only in the directions that were driven.
 - **Mapillary.** The tool reads the image positions of the
   [`mly1_public` vector tiles](https://www.mapillary.com/developer/api-documentation), which are the original

@@ -98,7 +98,7 @@ def town(work):
     print(arcpy.GetMessages())
     kinds = rows(repairs, ["kind", "source", "sure", "drives", "back"])
     check("proposals", sorted(set(map(list_of, kinds))), sorted([
-        "missing link|own|1|2|0", "missing street|own|1|2|0", "wrong direction|own|1|4|0"]))
+        "missing link|own|1|2|0", "missing street|own|1|2|0", "wrong direction|own|1|2|0"]))
     states = {r[0] for r in rows(driven, ["status"])}
     check("driven streets", sorted(states), ["confirmed", "driven against its direction"])
 

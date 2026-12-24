@@ -585,7 +585,8 @@ TOOLS = {
             "65% of the motorway length and on less than 1% of the residential streets (December 2026).",
             "A drive proves that a street exists and is open in the driven direction. A street without a drive is not wrong, "
             "it is only not confirmed.",
-            "Only drives by car count: a tenth of the recording must reach 25 km/h. One driver on one day is one drive.",
+            "Only drives by car count: a tenth of the recording must reach 25 km/h. One day of your own tracks is one "
+            "drive.",
             "Three repairs are proposed, each from two drives or more: a one-way street with the wrong direction, a missing "
             "link where a street just ends, and a missing street. Look at them before you use them.",
             "Turn on Repair the Streets to write a copy of the OSM file with the sure proposals. To choose them yourself, "

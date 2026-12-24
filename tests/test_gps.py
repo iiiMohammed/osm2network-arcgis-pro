@@ -136,7 +136,46 @@ def test_own_and_mapillary_drives_do_not_add_up_to_a_proposal(tmp_path):
     one = [drive(back, 0), drive(back, 1, 7, gps.MAPILLARY)]
     assert not gps.check(path, one, **quiet)[1]
     _, repairs, _ = gps.check(path, one + [drive(back, 2, 8, gps.MAPILLARY)], **quiet)
-    assert [r.source for r in repairs] == [gps.MAPILLARY]
+    assert [(r.source, r.sure) for r in repairs] == [(gps.MAPILLARY, True)]
+    _, repairs, _ = gps.check(path, [drive(back, d, 7, gps.MAPILLARY) for d in (0, 1)], **quiet)
+    assert [(r.note, r.sure) for r in repairs] == [(gps.ONE_PERSON, False)]
+
+
+def test_two_files_of_one_day_are_one_drive(tmp_path):
+    back = [(1090, 300), (110, 300)]
+    streets, repairs, rep = gps.check(town(tmp_path / "a.osm"), [drive(back, 0, n) for n in "ab"], **quiet)
+    assert rep["drives"] == 1 and not repairs and streets[0]["against"] == 1
+
+
+@pytest.mark.parametrize("year, sure", [(2020, True), (2030, False)])
+@pytest.mark.parametrize("kind", ["osm", "osm.pbf"])
+def test_a_street_that_was_edited_since_is_not_sure(tmp_path, year, sure, kind):
+    path = town(tmp_path / "a.osm")
+    when = datetime(year, 1, 1, tzinfo=timezone.utc)
+    if kind == "osm":
+        text = (tmp_path / "a.osm").read_text().replace("<way id='2'", "<way id='2' timestamp='%d-01-01T00:00:00Z'" % year)
+        (tmp_path / "a.osm").write_text(text)
+    else:
+        path = _pbf(path, str(tmp_path / "a.osm.pbf"), int(when.timestamp()))
+    assert gps._edited(path, {2}) == {2: when.timestamp()}
+    _, repairs, _ = gps.check(path, [drive([(1090, 300), (110, 300)], d) for d in (0, 1)], **quiet)
+    assert [r.sure for r in repairs] == [sure]
+
+
+def _pbf(source, target, seconds):
+    """The file as PBF, with one edit time for all ways."""
+    from osm2network import osmwrite as W, pbf
+    ways, ids, lons, lats = E.read_osm(source, **quiet)
+    field, block, out = W._field, W._way_block(ways), []
+    for fn, _, v in pbf._fields(memoryview(block)):
+        if fn == 2:
+            v = b"".join(field(3, bytes(w) + field(4, field(2, seconds))) for _, _, w in pbf._fields(v))
+        out.append(field(fn, v))
+    with open(target, "wb") as f:
+        f.write(W._blob("OSMHeader", field(4, b"OsmSchema-V0.6") + field(4, b"DenseNodes")))
+        f.write(W._blob("OSMData", W._node_block(list(zip(ids.tolist(), lons.tolist(), lats.tolist())))))
+        f.write(W._blob("OSMData", b"".join(out)))
+    return target
 
 
 def test_read_gpx(tmp_path):

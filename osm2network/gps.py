@@ -8,8 +8,9 @@ What a drive can prove, and what it cannot:
   a street was driven in this direction  -> the street exists and is open that way
   a street was never driven              -> nothing
   a street was driven in one direction   -> nothing about the other direction
-Every proposal therefore needs two drives or more. One driver on one day is one drive, however many
-recordings it has. A street that is added gets only the directions that were driven.
+Every proposal therefore needs two drives or more. One Mapillary user on one day is one drive, and so is one
+day of the user's own tracks, however many recordings it has. A street that is added gets only the
+directions that were driven.
 
 numpy only, no ArcGIS dependency.
 """
@@ -49,6 +50,7 @@ JOIN_M = 30.0           # the end of a missing street joins a street up to this 
 LINK_M = 40.0           # longest missing link
 WELD_M = 3.0            # an existing point this close is the junction
 AREA_M = 40.0           # roadworks this close are named in the note
+ONE_PERSON = "all drives are of one Mapillary user"
 NO_NEW_JUNCTION = {"motorway", "motorway_link", "trunk"}
 
 TILES = "https://tiles.mapillary.com/maps/vtp/mly1_public/2/14/%d/%d"
@@ -268,7 +270,11 @@ class _Streets(object):
         if not ways or not len(ids):
             raise ValueError("no routable roads found in " + path)
         self.plane = _Plane(lons, lats)
-        self.box = bounds(path) or (lons.min(), lats.min(), lons.max(), lats.max())
+        self.box = bounds(path)
+        if not self.box:
+            # drives beside the outermost street are drives on it
+            x, y = OFF_M / self.plane.k
+            self.box = lons.min() - x, lats.min() - y, lons.max() + x, lats.max() + y
         ix = {n: i for i, n in enumerate(E.FIELD_NAMES)}
         self.edges = [e for e in E.build_edges(ways, ids, lons, lats)
                       if e.values[ix["car_ok"]] and e.values[ix["highway"]] != "ferry"]
@@ -338,6 +344,36 @@ def _areas(path, plane):
     return _Index(np.concatenate(works)) if works else None, parks
 
 
+def _edited(path, wanted):
+    """{way id: seconds of its last edit} of the wanted ways. Many files have no edit times."""
+    out = {}
+    if not wanted:
+        return out
+    if not path.lower().endswith(".pbf"):
+        for _, el in ET.iterparse(path, events=("end",)):
+            if el.tag == "way" and int(el.get("id")) in wanted and el.get("timestamp"):
+                out[int(el.get("id"))] = datetime.fromisoformat(el.get("timestamp").replace("Z", "+00:00")).timestamp()
+            if el.tag in ("way", "node", "relation"):
+                el.clear()
+        return out
+    for data in pbf._primitive_blocks(path):
+        unit, groups = 1000, []
+        for fn, _, v in pbf._fields(memoryview(data)):
+            if fn == 2:
+                groups.append(v)
+            elif fn == 18:
+                unit = v
+        for group in groups:
+            for fn, _, v in pbf._fields(group):
+                if fn == 3:
+                    way = {f: x for f, _, x in pbf._fields(v) if f in (1, 4)}
+                    if pbf.signed(way[1]) in wanted:
+                        when = {f: x for f, _, x in pbf._fields(way.get(4, b""))}.get(2)
+                        if when:
+                            out[pbf.signed(way[1])] = when * unit / 1000.0
+    return out
+
+
 def _inside(points, ring):
     (x1, y1), (x2, y2) = ring[:-1].T, ring[1:].T
     x, y = points[:, :1], points[:, 1:]
@@ -378,7 +414,7 @@ class _Steps(object):
                 continue
             self.kept += 1
             for i, j, r in pieces:
-                key = (track.source, track.driver, int(t[i] // 86400))
+                key = (track.source, None if track.source == OWN else track.driver, int(t[i] // 86400))
                 d = self.drives.setdefault(key, len(self.drives))
                 m = int(math.ceil(math.dist(xy[i], xy[j]) / PIECE_M))
                 for q in range(m):
@@ -392,6 +428,11 @@ class _Steps(object):
         self.len = np.hypot(*(self.b - self.a).T)
         self.day = np.array([k[2] for k in self.drives], int)
         self.own = np.array([k[0] == OWN for k in self.drives], bool)
+        self.driver = [k[1] for k in self.drives]
+
+    def one_person(self, drives):
+        """Whether all of these Mapillary drives are of one user, who may repeat one mistake."""
+        return len({self.driver[d] for d in drives}) == 1 and not self.own[list(drives)].any()
 
 
 def _date(day):
@@ -432,6 +473,11 @@ def check(path, tracks, log=print):
             repairs += _directions(net, st, ways, against, dist, mine, source, repairs)
             repairs += _links(net, st, seg, mine, source, repairs)
             repairs += _missing(net, st, (seg < 0) & (against < 0), far, mine, source, repairs, works, parks)
+    edited = _edited(path, {r.osm_id for r in repairs if r.osm_id is not None})
+    for r in repairs:
+        last = r.last.replace(tzinfo=timezone.utc).timestamp() + 86400
+        if not r.note and edited.get(r.osm_id, 0) > last:
+            r.note = "street edited in OSM since the drives"
     report["repairs"] = len(repairs)
     return streets, repairs, report
 
@@ -487,7 +533,8 @@ def _directions(net, st, ways, against, dist, mine, source, known):
             continue
         for e in es:
             out.append(Repair(REVERSE, source, net.edges[e].coords, osm_id=int(w), name=net.names[e], drives=len(drives),
-                              back=0, against=0, last=_date(max(st.day[d] for d in drives)), joins=2))
+                              back=0, against=0, last=_date(max(st.day[d] for d in drives)), joins=2,
+                              note=ONE_PERSON if st.one_person(drives) else None))
     return out
 
 
@@ -530,7 +577,8 @@ def _links(net, st, seg, mine, source, known):
             continue
         a, b = (go, come) if go else (come, go)
         out.append(Repair(LINK, source, line, osm_id=int(net.way[owner[n]]), name=net.names[owner[n]], drives=len(a),
-                          back=len(b), against=0, last=_date(max(st.day[d] for d in set(a) | set(b))), joins=2))
+                          back=len(b), against=0, last=_date(max(st.day[d] for d in set(a) | set(b))), joins=2,
+                          note=ONE_PERSON if st.one_person(set(a) | set(b)) else None))
     return out
 
 
@@ -606,6 +654,10 @@ def _missing(net, st, loose, far, mine, source, known, works, parks):
             note = "inside a car park"
         elif not joins:
             note = "not beside a street at either end"
+        elif joins == 1 and len(set(fw) | set(bw)) < DRIVES + 1:
+            note = "two drives, and only one end meets a street"
+        elif st.one_person(set(fw) | set(bw)):
+            note = ONE_PERSON
         done.append(line)
         if not fw:
             line, fw, bw = line[::-1], bw, fw
