@@ -433,3 +433,19 @@ def test_a_street_that_strays_from_osm_in_one_part_is_not_added_there():
             ([(0, 100), (600, 100)], {"highway": "residential"})]
     _, (_, _, _, _, rep) = run(streets, user)
     assert rep["new"] == 0
+
+
+def test_a_far_off_street_is_the_same_only_when_nothing_else_fits():
+    streets = [(k + 1, {"highway": "residential"}, [(0, 100 * k), (600, 100 * k)]) for k in range(12)]
+    streets.append((50, {"highway": "primary"}, [(0, 1300), (600, 1300)]))
+
+    def row(y, off):
+        return [(0, y + off), (600, y + off)], {"highway": "residential"}
+
+    offs = [0, 8, 0, -7, 1, 7, 0, -8, 0, 5, 1]      # most are right, some far off
+    user = [row(100 * k, off) for k, off in enumerate(offs)] + [row(1100, 0), row(1109, 0), row(1309, 0)]
+    _, (_, _, _, _, rep) = run(streets, user, match_m=6.0)
+    assert rep["offset_m"][1] > 4.0
+    # a second line beside a street that has its own line, and a local street beside a main road, are new
+    assert sorted(rep["new_ways"]) == [12, 13]
+    assert kinds(rep).count("far from the OSM street, taken as the same") >= 1

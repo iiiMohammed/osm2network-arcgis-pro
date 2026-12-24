@@ -28,6 +28,8 @@ CELL = 30.0
 PRIORITY = {"new streets not connected": 1, "end not connected": 1, "near miss": 1, "joined in your data, not in OSM": 1,
             "OSM street ends near your street": 1, "passes over or under": 3, "class differs": 3,
             "crosses a highway, not joined": 3, "read as the centreline of a divided road": 3}
+BIG = {"motorway", "trunk", "primary", "secondary"}
+LOCAL = {"residential", "living_street", "service", "unclassified"}
 OVERHANG = 3.0   # metres a point may lie past the end of a segment and still be beside it
 
 
@@ -649,6 +651,17 @@ def _merge(ways, ids, lons, lats, user, options, log):
                     got = paths.find(n, s[a:b], _at(lines[n], cum, a * w), _at(lines[n], cum, b * w), (b - a) * w,
                                      rules.oneway(user[n][1]), pool[n],
                                      min(12.0 + 4 * worst, 20.0) if a > 0 and b < len(at) else 12.0)
+                if got is None and worst > 4.0 and opt.match_m < 10.0 and pool[n] is car:
+                    # some streets of this layer are far off: look further, but not for a local street beside
+                    # a bigger road, and find() refuses a street that another user line already follows
+                    got = paths.find(n, s[a:b], _at(lines[n], cum, a * w), _at(lines[n], cum, b * w), (b - a) * w,
+                                     rules.oneway(user[n][1]), pool[n], 10.0)
+                    if got is not None:
+                        big = np.mean([ways[own[g]][1].get("highway") in BIG for g in got.tolist()]) > 0.5
+                        if big and user[n][1].get("highway", "residential") in LOCAL:
+                            got = None
+                        else:
+                            rep["issues"].append(("far from the OSM street, taken as the same", n, None, s[(a + b) // 2]))
                 if got is None and n in centre:
                     beside, _, _ = index.nearest(s[a:b], opt.divided_m, u[a:b], opt.angle, car & (flow != 0))
                     if (beside >= 0).mean() > 0.8:
@@ -876,7 +889,7 @@ def _merge(ways, ids, lons, lats, user, options, log):
     out += added
     doubt = [n for n in doubt if n not in centre]
     out += _missing_links(out, doubt, lines, user, ids, node_xy, new_nodes, weld_node, len(added),
-                          _Corners(vid, meets, segs, index, spread), car, unknown, opt, rep)
+                          _Corners(vid, meets, segs, index, spread, sp, flow), car, unknown, opt, rep)
     _check_intact(ways, out)
     _islands(out, rep, new_nodes)
     if new_nodes:
@@ -898,8 +911,8 @@ class _Corners(object):
     Distance alone picks a wrong node in a rough drawing; the streets that meet at the junction do not.
     """
 
-    def __init__(self, vid, meets, segs, index, spread):
-        self.vid, self.meets, self.segs, self.index = vid, meets, segs, index
+    def __init__(self, vid, meets, segs, index, spread, sp, flow):
+        self.vid, self.meets, self.segs, self.index, self.sp, self.flow = vid, meets, segs, index, sp, flow
         self.sigma = min(max(spread / 3, 1.0), 5.0)
 
     def best(self, n, k, p, near, where):
@@ -985,6 +998,15 @@ def _missing_links(ways, doubt, lines, user, ids, node_xy, new_nodes, weld_node,
                     heapq.heappush(heap, (c + w, v))
         return False
 
+    def runs_through(n, i, j, limit):
+        """Do the OSM streets that line n follows at its ends i and j lead from one to the other?"""
+        got = []
+        for k in (i, j):
+            gs = set(corners.meets.get(corners.vid[n][k], {}).get(n, ()))
+            got.append((gs, {int(r) for g in gs for r in ids[corners.sp[g]]}))
+        (g1, r1), (g2, r2) = got
+        return bool(g1 & g2) or any(x != y and reach(x, y, limit) for x in r1 for y in r2)
+
     # a detour this much longer than the user's line is still the same street, from the drawing error
     slack = 4 * max(corners.sigma, 1.0) if opt.links else 4 * opt.match_m
     out, chain = [], []
@@ -1028,7 +1050,12 @@ def _missing_links(ways, doubt, lines, user, ids, node_xy, new_nodes, weld_node,
         straight = ln <= 1.1 * float(np.hypot(*(q[-1] - q[0])))
         if not opt.links or blocked or (ln > opt.noise_m and not (stops and straight)) or not (sure_a and sure_b)\
                 or abs(np.hypot(*(where[a] - where[b])) - np.hypot(*(q[-1] - q[0]))) > opt.match_m:
-            rep["issues"].append(("joined in your data, not in OSM", n, round(ln), q[len(q) // 2]))
+            if ln > opt.noise_m and all(runs_through(n, *((0, -1) if p == (a, b) else (-1, 0)), limit) for p in lost):
+                continue        # not the right nodes: the OSM streets beside both ends are joined
+            sides = [g for k in (0, -1) for gs in corners.meets.get(corners.vid[n][k], {}).values() for g in gs]
+            divided = any(corners.flow[g] for g in sides)
+            rep["issues"].append(("not joined across a one-way or divided OSM road" if divided else
+                                  "joined in your data, not in OSM", n, round(ln), q[len(q) // 2]))
             continue
         add(n, a, b, ln)
     # several short lines in a row that OSM lacks: added when they join places the network does not join
