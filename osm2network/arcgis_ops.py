@@ -1760,17 +1760,28 @@ def _lonlat(shape):
     return p.X, p.Y
 
 
-def _routes(nd, mode, pairs, starts, goals):
-    """{(start, goal): (minutes, km, shape)} of the routes between the given pairs."""
-    route = arcpy.nax.Route(nd)
-    route.travelMode = mode
-    route.timeUnits = arcpy.nax.TimeUnits.Minutes
-    route.routeShapeType = arcpy.nax.RouteShapeType.TrueShape
-    stops = [row for a, b in pairs
-             for row in (("%d_%d" % (a, b), 1, starts[a]), ("%d_%d" % (a, b), 2, goals[b]))]
-    rows = _solve(route, [(arcpy.nax.RouteInputDataType.Stops, ["RouteName", "Sequence", "SHAPE@"], stops)],
-                  arcpy.nax.RouteOutputDataType.Routes, ["Name", "Total_Minutes", "Total_Kilometers", "SHAPE@"])
-    return {tuple(map(int, name.split("_"))): tuple(values) for name, *values in rows}
+def _routes(nd, mode, pairs, starts, goals, cutoff=None):
+    """{(start, goal): (minutes, km, shape)} of the routes between the given pairs.
+
+    Closest Facility searches once from each start for all its goals, so it is about 20 times faster than one
+    route for each pair. It is asked for every goal: with fewer it could leave out one over a road to avoid.
+    """
+    cf = arcpy.nax.ClosestFacility(nd)
+    cf.travelMode = mode
+    cf.travelDirection = arcpy.nax.TravelDirection.ToFacility
+    cf.timeUnits = arcpy.nax.TimeUnits.Minutes
+    cf.routeShapeType = arcpy.nax.RouteShapeType.TrueShape
+    if cutoff is not None:
+        cf.defaultImpedanceCutoff = cutoff
+    from_, to = ({p[k] for p in pairs} for k in (0, 1))
+    cf.defaultTargetFacilityCount = len(to)
+    kinds, columns = arcpy.nax.ClosestFacilityInputDataType, ["Name", "ID", "SHAPE@"]
+    rows = _solve(cf, [(kinds.Facilities, columns, [(str(k), str(k), goals[k]) for k in sorted(to)]),
+                       (kinds.Incidents, columns, [(str(k), str(k), starts[k]) for k in sorted(from_)])],
+                  arcpy.nax.ClosestFacilityOutputDataType.Routes,
+                  ["IncidentID", "FacilityID", "Total_Minutes", "Total_Kilometers", "SHAPE@"])
+    found = {(int(a), int(b)): tuple(values) for a, b, *values in rows}
+    return {k: found[k] for k in pairs if k in found}
 
 
 def park_and_walk(nd, origins, destinations, parking, out_routes, max_walk=10.0, count=1):
@@ -1813,9 +1824,10 @@ def park_and_walk(nd, origins, destinations, parking, out_routes, max_walk=10.0,
         _progress("Solving the routes")
         chosen = [(o, d, rank) + row for (o, d), rows in trips.items() for rank, row in enumerate(rows, 1)]
         legs = {}
-        for leg, mode, pairs, ends in (("Drive", "Driving", {(o, r[1]) for o, _, _, *r in chosen}, (starts, places)),
-                                       ("Walk", "Walking", {(r[1], d) for _, d, _, *r in chosen}, (places, goals))):
-            legs[leg] = _routes(nd, modes[mode], sorted(pairs), *ends) if pairs else {}
+        for leg, mode, pairs, *how in (
+                ("Drive", "Driving", {(o, r[1]) for o, _, _, *r in chosen}, starts, places),
+                ("Walk", "Walking", {(r[1], d) for _, d, _, *r in chosen}, places, goals, 5 * max_walk)):
+            legs[leg] = _routes(nd, modes[mode], pairs, *how) if pairs else {}
         folder, name = os.path.split(out_routes)
         if arcpy.Exists(out_routes):
             arcpy.management.Delete(out_routes)

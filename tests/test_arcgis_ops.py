@@ -455,7 +455,7 @@ def test_park_and_walk_takes_the_fastest_place_and_a_real_walk_within_the_limit(
     api.nax.GetTravelModes.return_value = {"Walking": "walking", "Driving": "driving"}
     answers = {"OriginDestinationCostMatrix": [[("1", "20", 9.0), ("2", "20", 1.0), ("3", "20", 11.0)],
                                                [("10", "1", 3.0), ("10", "2", 8.0)]],
-               "Route": [[("10_2", 8.0, 6.0, "drive")], [("2_20", 1.0, 0.1, "walk")]]}
+               "ClosestFacility": [[("10", "2", 8.0, 6.0, "drive")], [("2", "20", 1.0, 0.1, "walk")]]}
     solvers = []
     for name, results in answers.items():
         made = [MagicMock() for _ in results]
