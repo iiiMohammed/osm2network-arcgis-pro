@@ -332,6 +332,13 @@ How it decides:
 - A street of yours that OpenStreetMap has as a pedestrian street, or that lies right on a footpath or
   cycle path, is not added. It would let cars through. The place is in the review points.
 - Without a direction field, a new street is open in both directions.
+- Footbridges, crossings and footpaths can be in the same layer or in one of their own: map their value
+  to `footbridge`, `crossing` or `footway` in **Value Mapping**. They are for walking and never open a road
+  to cars. A line without a class counts as a street, so choose `footbridge`, `crossing` or
+  `footway` under **Class of Streets Without a Class** for a layer that holds only those.
+- Each end of a footbridge or crossing joins the nearest way for walking, up to 15 m away, and the loose
+  end of a footpath up to 5 m. A footbridge does not join the road below it. An end with nothing to join
+  is in the review points.
 - Streets more than 3 km from every street of the OSM file are left out, so a layer of the whole
   country works with a city file.
 

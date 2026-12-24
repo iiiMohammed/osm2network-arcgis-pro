@@ -22,9 +22,10 @@ the network. You need no data of your own: both files are in
    | `frc` | Functional road class: 3 is a main road, 7 the smallest street |
    | `rijrichtng` | Driving direction: `H` along the line, `T` against it, `B` both, `O` unknown |
 
-Does your own layer also hold footpaths, cycle paths, parking places or planned streets? Keep only the
-streets that cars may use, with a definition query on the layer. The tool cannot know that a line
-without a class is a footpath.
+Does your own layer also hold footpaths, footbridges or crossings? Map their values to `footway`,
+`footbridge` or `crossing`. Leave out parking places, planned streets and footpaths without a class of
+their own, with a definition query on the layer. The tool cannot know that a line without a class is a
+footpath.
 
 ## 2. Open Merge Streets With OSM
 

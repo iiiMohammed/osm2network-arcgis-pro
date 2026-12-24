@@ -209,6 +209,36 @@ def test_footbridge_joins_the_sidewalks_and_not_the_road_below():
     assert all([e.values[k] for k in ok] == [0, 1] for e in edges)
 
 
+def test_footbridge_that_stops_short_joins_the_sidewalks_and_a_path_does_not():
+    streets = [(1, {"highway": "trunk"}, [(0, 0), (200, 0)]),
+               (2, {"highway": "footway"}, [(0, 30), (200, 30)]),
+               (3, {"highway": "footway"}, [(0, -30), (200, -30)])]
+    line = [(100, 20), (100, -20)]
+    for tags, joined in (({"bridge": "yes"}, [2, 3]), ({}, [])):
+        _, (ways, *_, rep) = run(streets, [(line, {"highway": "footway", **tags})])
+        new, = [w for w in ways if w[0] < 0]
+        assert [w[0] for w in ways if w[0] > 0 and set(w[2]) & set(new[2])] == joined
+        assert kinds(rep) == ([] if joined else ["near miss", "near miss"])
+
+
+def test_footbridge_far_from_every_walkable_way_is_reported():
+    streets = [(1, {"highway": "primary"}, [(0, 0), (200, 0)])]
+    _, (*_, rep) = run(streets, [([(100, 60), (100, -60)], {"highway": "footway", "bridge": "yes"})])
+    assert kinds(rep) == ["end not connected", "end not connected"]
+
+
+def test_footbridge_and_crossing_are_not_the_path_beside_them():
+    """A path 3 m from the line is another way, a footbridge or crossing of OSM is the same one."""
+    paths = [(1, {"highway": "footway"}, [(0, 0), (0, 40)]), (2, {"highway": "footway"}, [(0, 0), (-50, 0)]),
+             (3, {"highway": "footway"}, [(0, 40), (-50, 40)])]
+    for tags in ({"bridge": "yes"}, {"footway": "crossing"}):
+        mine = ([(3, 0), (3, 40)], {"highway": "footway", **tags})
+        rep = run(paths, [mine])[1][-1]
+        assert (rep["new"], rep["same"]) == (1, 0)
+        rep = run([(1, {"highway": "footway", **tags}, paths[0][2])] + paths[1:], [mine])[1][-1]
+        assert (rep["new"], rep["same"]) == (0, 1)
+
+
 def test_hidden_streets_come_back_from_a_shifted_layer():
     """Hide 15% of real streets and give all streets back shifted by 5 m with 1 m noise."""
     path = os.path.join(HERE, "data", "amsterdam-centre-roads.osm.pbf")

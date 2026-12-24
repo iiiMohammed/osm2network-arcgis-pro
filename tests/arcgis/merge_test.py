@@ -64,9 +64,9 @@ def write_layer(gdb, ways, nodes):
     return fc
 
 
-def times(nd, points):
+def times(nd, points, mode="Driving"):
     od = arcpy.nax.OriginDestinationCostMatrix(nd)
-    od.travelMode = arcpy.nax.GetTravelModes(nd)["Driving"]
+    od.travelMode = arcpy.nax.GetTravelModes(nd)[mode]
     od.searchTolerance = 20
     for kind in (arcpy.nax.OriginDestinationCostMatrixInputDataType.Origins,
                  arcpy.nax.OriginDestinationCostMatrixInputDataType.Destinations):
