@@ -320,6 +320,8 @@ If you have recorded drives, compare the streets with them before you create or 
 
 1. Run **GPS Tracks** > **Check Streets With GPS Tracks** with the OSM file and your GPX files. Every
    point needs a time.
+   Tracks in a point layer work too, for example from your vehicles or your own street-level images: choose
+   the layer and its **Time Field**, and the fields that tell trips and vehicles apart if it has them.
 2. To add Mapillary, [register an application](https://www.mapillary.com/dashboard/developers) and give its
    client token. Mapillary has few drives on local streets, so your own tracks help more.
 3. Look at **Output Driven Streets** (what the drives confirm) and **Output Proposed Repairs**.

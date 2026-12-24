@@ -580,13 +580,18 @@ TOOLS = {
         "summary": "Compares the streets of an OpenStreetMap file with recorded drives, shows which streets they "
                    "confirm, and proposes repairs.",
         "usage": [
-            "Use your own tracks as GPX files, the positions of Mapillary images, or both. Every track point needs a time.",
+            "Use your own tracks as GPX files or as a point layer, the positions of Mapillary images, or several of them. "
+            "Every track point needs a time.",
+            "A point layer can come from a vehicle tracking system or from your own street-level images. For a folder of "
+            "photos, run Geotagged Photos To Points first and choose DateTime as the Time Field. The order in time gives "
+            "the direction, so no direction field is needed. Do not use a layer made from Mapillary here: it "
+            "is not your own data, and its terms apply.",
             "Your own tracks help most. Mapillary covers main roads well but few local streets: in Riyadh it had drives on "
             "65% of the motorway length and on less than 1% of the residential streets (December 2026).",
             "A drive proves that a street exists and is open in the driven direction. A street without a drive is not wrong, "
             "it is only not confirmed.",
             "Only drives by car count: a tenth of the recording must reach 25 km/h. One day of your own tracks is one "
-            "drive.",
+            "drive, or one drive per vehicle when you choose the Vehicle or Driver Field.",
             "Three repairs are proposed, each from two drives or more: a one-way street with the wrong direction, a missing "
             "link where a street just ends, and a missing street. Look at them before you use them.",
             "Turn on Repair the Streets to write a copy of the OSM file with the sure proposals. To choose them yourself, "
@@ -594,6 +599,10 @@ TOOLS = {
             "Repairs are applied only where your own tracks support them. The Mapillary terms do not allow use in connection "
             "with real-time navigation or route guidance, but they allow editing OpenStreetMap. The field edit_url opens "
             "the place in the OpenStreetMap editor.",
+            "More drives per repair give fewer proposals, but not clearly better ones: in a test on Riyadh with streets "
+            "damaged on purpose, 9 to 10% of the proposed missing streets were wrong with 2 or 3 drives and 7 to 8% with 4 or "
+            "5, while 5 drives found only a quarter of the streets that 2 drives found. Raise the number when the tracks are "
+            "many, and look at the proposals in any case.",
             "Old tracks can follow roads that were rebuilt since. Keep Oldest Track Date recent.",
             "No network dataset or extension is needed. Name Mapillary (CC BY-SA 4.0) as the source when you share results "
             "made with it.",
@@ -603,12 +612,23 @@ TOOLS = {
             "in_osm_file": _OSM_FILE,
             "in_gpx": ("GPX files of drives by car, with a time on every point. A point every second is best. They are read on "
                        "your computer and are not sent anywhere.", None),
+            "in_points": ("Your own track points, for example from vehicles or street-level cameras. They are read on your "
+                          "computer and are not sent anywhere. A selection or a layer filter limits them.", None),
+            "time_field": ("The date and time of each point: a date field, a text such as 2026-01-31T08:00:00Z, or seconds or "
+                           "milliseconds since 1970. Needed with a point layer. Without a time zone it is read as UTC. "
+                           "Shapefile date fields hold no time of day.", None),
+            "trip_field": ("What tells one recording from another, for example a trip or a sequence of images. Choose it when "
+                           "the layer has several at the same time.", None),
+            "vehicle_field": ("What tells the vehicles or drivers apart. Two vehicles on one street on one day are then two "
+                              "drives. The values are never written.", None),
             "mapillary_token": ("The client token of your own application. Register it for free at "
                                 "https://www.mapillary.com/dashboard/developers. It is sent only to tiles.mapillary.com. "
                                 "Leave it empty to use only your own tracks.", None),
             "mapillary_extent": ("The area in which to read Mapillary. The default is the area of the OSM file. One run reads "
                                  "up to 5,000 tiles, about 150 by 150 km near Riyadh.", None),
             "oldest_date": ("Older track points are left out. The default is two years ago.", None),
+            "min_drives": ("How many drives a repair needs, from 2 (default) to 5. They must be of one source: your own "
+                           "tracks and Mapillary are counted apart.", None),
             "out_streets": ("The driven streets as lines, with the number of drives in and against the permitted direction "
                             "and the day of the last one.", None),
             "out_repairs": ("The proposed repairs as lines, drawn in the driven direction. sure = 1 means that nothing "

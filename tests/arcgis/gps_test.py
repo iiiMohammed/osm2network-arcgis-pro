@@ -19,6 +19,7 @@ import arcpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from stations_test import REPO, WGS84, at, new_gdb  # noqa: E402
+from osm2network import gps  # noqa: E402
 
 TODAY = datetime.now(timezone.utc).replace(hour=8, minute=0, second=0, microsecond=0)
 
@@ -101,6 +102,27 @@ def town(work):
         "missing link|own|1|2|0", "missing street|own|1|2|0", "wrong direction|own|1|2|0"]))
     states = {r[0] for r in rows(driven, ["status"])}
     check("driven streets", sorted(states), ["confirmed", "driven against its direction"])
+
+    # the same drives as a point layer: two vehicles on one day
+    layer = os.path.join(gdb, "TrackPoints")
+    arcpy.management.CreateFeatureclass(gdb, "TrackPoints", "POINT", spatial_reference=arcpy.SpatialReference(3857))
+    for name, kind in (("seen", "DATE"), ("trip", "TEXT"), ("car", "LONG")):
+        arcpy.management.AddField(layer, name, kind)
+    with arcpy.da.InsertCursor(layer, ["SHAPE@", "seen", "trip", "car"]) as cur:
+        for path in gpx:
+            day, trip = int(path[-5]), os.path.basename(path)
+            for p in gps.read_gpx([path])[0].points:
+                when = datetime.fromtimestamp(p[0], timezone.utc).replace(tzinfo=None) + timedelta(days=day)
+                cur.insertRow([arcpy.PointGeometry(arcpy.Point(*p[1:]), WGS84).projectAs(arcpy.SpatialReference(3857)),
+                               when, trip, day])
+    for least in (2, 3):
+        found = os.path.join(gdb, "Repairs%d" % least)
+        tb.CheckStreetsWithGPSTracks(osm, in_points=layer, time_field="seen", trip_field="trip", vehicle_field="car",
+                                     min_drives=least, out_repairs=found)
+        print(arcpy.GetMessages())
+        got = sorted(set(map(list_of, rows(found, ["kind", "source", "sure", "drives", "back"]))))
+        check("proposals from a point layer, %d drives" % least, got, [] if least == 3 else [
+            "missing link|own|1|2|0", "missing street|own|1|2|0", "wrong direction|own|1|2|0"])
 
     trips = [[(1000, 300), (200, 300)], [(450, 0), (450, 300)], [(800, 200), (800, 0)]]
     fixed = os.path.join(work, "gpstown-fixed.osm")

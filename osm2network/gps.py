@@ -1,6 +1,6 @@
 """Compare the streets of an OSM file with drives recorded by GPS, and propose repairs.
 
-Drives come from GPX files or from Mapillary (https://www.mapillary.com/developer/api-documentation):
+Drives come from GPX files, from a point layer of the user or from Mapillary (https://www.mapillary.com/developer/api-documentation):
 the vector tiles "mly1_public" hold the original GPS position and time of every image. The tiles
 "mly1_computed_public" are map-matched, so they would not be independent evidence.
 
@@ -9,8 +9,8 @@ What a drive can prove, and what it cannot:
   a street was never driven              -> nothing
   a street was driven in one direction   -> nothing about the other direction
 Every proposal therefore needs two drives or more. One Mapillary user on one day is one drive, and so is one
-day of the user's own tracks, however many recordings it has. A street that is added gets only the
-directions that were driven.
+day of the user's own tracks (of one vehicle, where the layer names it), however many recordings it has. A
+street that is added gets only the directions that were driven.
 
 numpy only, no ArcGIS dependency.
 """
@@ -18,6 +18,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 import math
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -29,7 +30,7 @@ import numpy as np
 from . import edges as E, osmwrite, pbf, rules
 from .merge import _Index
 
-__all__ = ["Track", "Repair", "read_gpx", "read_mapillary", "tiles_of", "bounds", "area", "check",
+__all__ = ["Track", "Repair", "read_gpx", "read_points", "read_mapillary", "tiles_of", "bounds", "area", "check",
            "apply_repairs", "REVERSE", "LINK", "STREET"]
 
 OWN, MAPILLARY = "own", "Mapillary"
@@ -42,7 +43,7 @@ CAR_MS = 7.0            # 25 km/h in a tenth of the steps: a car, not a walk or 
 MIN_STEPS = 10
 STEP_M, PIECE_M = 8.0, 20.0
 GAP_S, GAP_M, MAX_MS = 30.0, 150.0, 60.0    # a recording is cut here
-DRIVES = 2              # drives that a proposal needs
+DRIVES = 2              # drives that a proposal needs, unless the user asks for more
 SIDE_M = 8.0            # a wrong direction: the drives must lie on the street, not on one beside it
 SAME_M = 12.0           # drives this close and parallel are on the same missing street
 STREET_M = 60.0         # shortest missing street
@@ -60,7 +61,7 @@ MAX_TILES = 5000        # a tenth of the documented limit of 50,000 requests per
 
 
 class Track(object):
-    """One recording. driver tells drivers apart and is never written; points: [(seconds, lon, lat)] by time."""
+    """One recording. driver tells drivers apart (None: not known) and is never written; points: [(seconds, lon, lat)] by time."""
     __slots__ = ("source", "driver", "points")
 
     def __init__(self, source, driver, points):
@@ -108,10 +109,54 @@ def read_gpx(paths, since=None, log=print):
                 except (AttributeError, TypeError, ValueError):
                     lost += 1
             if len(points) > 1:
-                out.append(Track(OWN, os.path.abspath(path), [points[t] for t in sorted(points)]))
+                out.append(Track(OWN, None, [points[t] for t in sorted(points)]))
     if lost:
         log("%d track points have no usable time and were left out" % lost)
     return out
+
+
+def _seconds(value):
+    """Seconds since 1970 of a field value: a date, a text (ISO 8601, or 2026:01:31 08:00:00 as cameras write it) or
+    a number of seconds or milliseconds. Without a time zone it is read as UTC."""
+    if isinstance(value, str):
+        text = value.strip().replace("Z", "+00:00")
+        if re.match(r"\d{4}:\d\d:\d\d ", text):
+            text = text[:10].replace(":", "-") + text[10:]
+        try:
+            value = datetime.fromisoformat(text)
+        except ValueError:
+            value = float(text)
+    if isinstance(value, datetime):
+        return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).timestamp()
+    value = float(value)
+    return value / 1000.0 if value > 1e11 else value
+
+
+def read_points(rows, since=None, log=print):
+    """Tracks of the user's own points. rows: (time, lon, lat, trip, vehicle); trip and vehicle may be None."""
+    recordings, lost, read, days = defaultdict(dict), 0, 0, 0
+    now = time.time()
+    for when, lon, lat, trip, vehicle in rows:
+        read += 1
+        try:
+            t, lon, lat = _seconds(when), float(lon), float(lat)
+        except (TypeError, ValueError, OverflowError):
+            lost += 1
+            continue
+        if not 1e8 < t <= now + 86400:
+            lost += 1
+            continue
+        days += t % 86400 == 0
+        if since is None or t >= since:
+            recordings[trip, vehicle][t] = (t, lon, lat)
+    if read and lost == read:
+        raise ValueError("No track point has a usable time. Choose a field with the date and the time of day.")
+    if days > 1 and days == read - lost:
+        raise ValueError("The time field has dates without a time of day, so the direction of the drives is not known. "
+                         "Shapefiles do not keep the time: use a geodatabase or a text field.")
+    if lost:
+        log("%d track points have no usable time or place and were left out" % lost)
+    return [Track(OWN, vehicle, [p[t] for t in sorted(p)]) for (_, vehicle), p in recordings.items() if len(p) > 1]
 
 
 def _tile(lon, lat):
@@ -415,7 +460,7 @@ class _Steps(object):
                 continue
             self.kept += 1
             for i, j, r in pieces:
-                key = (track.source, None if track.source == OWN else track.driver, int(t[i] // 86400))
+                key = (track.source, track.driver, int(t[i] // 86400))
                 d = self.drives.setdefault(key, len(self.drives))
                 m = int(math.ceil(math.dist(xy[i], xy[j]) / PIECE_M))
                 for q in range(m):
@@ -440,9 +485,10 @@ def _date(day):
     return datetime.fromtimestamp(int(day) * 86400, timezone.utc).replace(tzinfo=None)
 
 
-def check(path, tracks, log=print):
+def check(path, tracks, log=print, least=DRIVES):
     """Compare drives with the streets of an OSM file.
 
+    least: the number of drives that a proposal needs, 2 or more.
     Returns (streets, repairs, report). streets: one dict per piece of street between junctions with evidence.
     """
     net = _Streets(path, log)
@@ -471,9 +517,9 @@ def check(path, tracks, log=print):
     # your own drives first: a proposal needs enough drives of one source, because the sources have different terms
     for source, mine in ((OWN, st.own), (MAPILLARY, ~st.own)):
         if mine.any():
-            repairs += _directions(net, st, ways, against, dist, mine, source, repairs)
-            repairs += _links(net, st, seg, mine, source, repairs, works)
-            repairs += _missing(net, st, (seg < 0) & (against < 0), far, mine, source, repairs, works, parks)
+            repairs += _directions(net, st, ways, against, dist, mine, source, repairs, least)
+            repairs += _links(net, st, seg, mine, source, repairs, works, least)
+            repairs += _missing(net, st, (seg < 0) & (against < 0), far, mine, source, repairs, works, parks, least)
     edited = _edited(path, {r.osm_id for r in repairs if r.osm_id is not None})
     for r in repairs:
         last = r.last.replace(tzinfo=timezone.utc).timestamp() + 86400
@@ -510,7 +556,7 @@ def _evidence(net, st, good, bad):
     return rows
 
 
-def _directions(net, st, ways, against, dist, mine, source, known):
+def _directions(net, st, ways, against, dist, mine, source, known, least):
     """One-way streets that were driven only against their direction, since the first of these drives."""
     done = {r.osm_id for r in known if r.kind == REVERSE}
     good, bad = ways
@@ -524,7 +570,7 @@ def _directions(net, st, ways, against, dist, mine, source, known):
     for w in sorted({net.way[e] for e in bad}):
         es = of_way[w]
         drives = {d for e in es for d in bad.get(e, ()) if mine[d]}
-        if w in done or len(drives) < DRIVES or not net.oneway[es].all() or net.round[es].any():
+        if w in done or len(drives) < least or not net.oneway[es].all() or net.round[es].any():
             continue
         first = min(st.day[d] for d in drives)
         if any(st.day[d] >= first for e in es for d in good.get(e, ())):     # any source may object
@@ -539,7 +585,7 @@ def _directions(net, st, ways, against, dist, mine, source, known):
     return out
 
 
-def _links(net, st, seg, mine, source, known, works):
+def _links(net, st, seg, mine, source, known, works, least):
     """Places where drives go on from a street that just ends onto another street."""
     if not net.dead:
         return []
@@ -564,7 +610,7 @@ def _links(net, st, seg, mine, source, known, works):
     out = []
     best = {}
     for (n, other), (go, come) in found.items():
-        if len(set(go) | set(come)) >= DRIVES:
+        if len(set(go) | set(come)) >= least:
             score = len(set(go) | set(come))
             if n not in best or score > best[n][0]:
                 best[n] = score, other, go, come
@@ -594,7 +640,7 @@ def _to_line(p, line):
     return c[k], float(math.dist(c[k], p))
 
 
-def _missing(net, st, loose, far, mine, source, known, works, parks):
+def _missing(net, st, loose, far, mine, source, known, works, parks, least):
     """Lines that two drives or more followed away from every street."""
     loose = loose & mine[st.drive]
     # a stretch: steps in a row off the streets
@@ -636,7 +682,7 @@ def _missing(net, st, loose, far, mine, source, known, works, parks):
             ahead.append(fw)
             back.append(bw)
             shift[q] = np.median(list(sides.values())) if sides else 0.0
-        ok = np.array([len(f | b) >= DRIVES for f, b in zip(ahead, back)])
+        ok = np.array([len(f | b) >= least for f, b in zip(ahead, back)])
         q = _longest(ok, st.len[part])
         if q is None:
             continue
@@ -644,7 +690,7 @@ def _missing(net, st, loose, far, mine, source, known, works, parks):
         line = points[q] + np.column_stack([-dirs[q, 1], dirs[q, 0]]) * shift[q, None]
         fw = [d for d in set().union(*(ahead[i] for i in q)) if sum(d in ahead[i] for i in q) >= len(q) / 2]
         bw = [d for d in set().union(*(back[i] for i in q)) if sum(d in back[i] for i in q) >= len(q) / 2]
-        if len(set(fw) | set(bw)) < DRIVES:
+        if len(set(fw) | set(bw)) < least:
             continue
         line, joins = _join(net, line)
         line = _simplify(line, 2.0)
@@ -657,7 +703,7 @@ def _missing(net, st, loose, far, mine, source, known, works, parks):
             note = "inside a car park"
         elif not joins:
             note = "not beside a street at either end"
-        elif joins == 1 and not (fw and bw and len(set(fw) | set(bw)) > DRIVES):
+        elif joins == 1 and not (fw and bw and len(set(fw) | set(bw)) >= 3):
             # driven one way only, it would lead no trip anywhere
             note = "only one end meets a street"
         elif st.one_person(set(fw) | set(bw)):

@@ -497,6 +497,15 @@ def test_repairs_from_mapillary_only_are_not_applied(ops, monkeypatch):
         ops.check_with_gps("a.osm")
 
 
+def test_track_points_come_with_the_fields_that_were_chosen(ops):
+    cursor = ops.arcpy.da.SearchCursor
+    cursor.return_value.__enter__.return_value = [("t", 46.1, 24.1, "v")]
+    assert list(ops._point_rows("layer", "seen", None, "car")) == [("t", 46.1, 24.1, None, "v")]
+    assert cursor.call_args.args == ("layer", ["seen", "SHAPE@X", "SHAPE@Y", "car"])
+    cursor.return_value.__enter__.return_value = [("t", 46.1, 24.1, "7", "v")]
+    assert list(ops._point_rows("layer", "seen", "trip", "car")) == [("t", 46.1, 24.1, "7", "v")]
+
+
 def test_the_editor_link_opens_the_way_or_the_place(ops):
     line = [(46.1, 24.1), (46.2, 24.2), (46.3, 24.3)]
     assert ops._edit_url(12, line).endswith("edit?way=12")

@@ -203,9 +203,10 @@ def _check_osm_copy(source, target):
 class CheckStreetsWithGPSTracks(object):
     def __init__(self):
         self.label = "Check Streets With GPS Tracks"
-        self.description = ("Compares the streets of an OSM file with recorded drives: your own GPX files, or the image "
-                            "positions of Mapillary with your own access token. Shows which streets drives confirm, "
-                            "proposes repairs, and repairs a copy of the file if you turn that on.")
+        self.description = ("Compares the streets of an OSM file with recorded drives: your own GPX files or "
+                            "point layer, or the image positions of Mapillary with your own access token. "
+                            "Shows which streets drives confirm, proposes repairs, and repairs a copy of the file if you "
+                            "turn that on.")
         self.category = "GPS Tracks"
         self.canRunInBackground = True
 
@@ -214,10 +215,21 @@ class CheckStreetsWithGPSTracks(object):
         gpx = _param("in_gpx", "Your GPS Tracks (GPX)", "DEFile", required=False)
         gpx.multiValue = True
         gpx.filter.list = ["gpx"]
+        points = _param("in_points", "Your Track Points (optional)", "GPFeatureLayer", required=False)
+        points.filter.list = ["Point"]
+        when = _param("time_field", "Time Field", "Field", required=False)
+        trip = _param("trip_field", "Trip Field (optional)", "Field", required=False)
+        vehicle = _param("vehicle_field", "Vehicle or Driver Field (optional)", "Field", required=False)
+        for field in (when, trip, vehicle):
+            field.parameterDependencies = [points.name]
         token = _param("mapillary_token", "Mapillary Access Token (optional)", "GPStringHidden", required=False)
         extent = _param("mapillary_extent", "Mapillary Extent (optional)", "GPExtent", required=False)
         since = _param("oldest_date", "Oldest Track Date", "GPDate", required=False)
         since.value = datetime.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0) - datetime.timedelta(730)
+        least = _param("min_drives", "Fewest Drives for a Repair", "GPLong", required=False)
+        least.filter.type = "Range"
+        least.filter.list = [2, 5]
+        least.value = 2
         streets = _param("out_streets", "Output Driven Streets (optional)", "DEFeatureClass", direction="Output",
                          required=False)
         repairs = _param("out_repairs", "Output Proposed Repairs (optional)", "DEFeatureClass", direction="Output",
@@ -227,36 +239,49 @@ class CheckStreetsWithGPSTracks(object):
         out = _repaired_osm_param(False)
         cls = _new_street_class_param()
         out.enabled = cls.enabled = False
-        return [osm, gpx, token, extent, since, streets, repairs, repair, out, cls]
+        return [osm, gpx, points, when, trip, vehicle, token, extent, since, least, streets, repairs, repair, out, cls]
 
     def updateParameters(self, parameters):
-        parameters[3].enabled = bool(parameters[2].value)
-        parameters[8].enabled = parameters[9].enabled = bool(parameters[7].value)
+        p = {q.name: q for q in parameters}
+        for name in ("time_field", "trip_field", "vehicle_field"):
+            p[name].enabled = bool(p["in_points"].value)
+        p["mapillary_extent"].enabled = bool(p["mapillary_token"].value)
+        p["out_osm_file"].enabled = p["street_class"].enabled = bool(p["repair_streets"].value)
 
     def updateMessages(self, parameters):
-        p = parameters
-        if p[0].value and not p[1].value and not p[2].value:
-            p[1].setErrorMessage("Give your own GPS tracks, a Mapillary access token, or both.")
-        if p[7].value:
-            if not p[8].value:
-                p[8].setErrorMessage("Choose the file for the repaired copy, or turn off Repair the Streets.")
-            _check_osm_copy(p[0], p[8])
-            if not p[1].value and p[2].value:
-                p[7].setWarningMessage("Repairs need your own GPS tracks. Proposals that rest on Mapillary only are "
-                                       "listed for correction in OpenStreetMap.")
+        p = {q.name: q for q in parameters}
+        own = p["in_gpx"].value or p["in_points"].value
+        if p["in_osm_file"].value and not own and not p["mapillary_token"].value:
+            p["in_gpx"].setErrorMessage("Give your own GPS tracks, a Mapillary access token, or both.")
+        if p["in_points"].value and not p["time_field"].value:
+            p["time_field"].setErrorMessage("Choose the field with the date and time of the points.")
+        if p["repair_streets"].value:
+            if not p["out_osm_file"].value:
+                p["out_osm_file"].setErrorMessage("Choose the file for the repaired copy, or turn off Repair the Streets.")
+            _check_osm_copy(p["in_osm_file"], p["out_osm_file"])
+            if not own and p["mapillary_token"].value:
+                p["repair_streets"].setWarningMessage(
+                    "Repairs need your own GPS tracks. Proposals that rest on Mapillary only are listed for "
+                    "correction in OpenStreetMap.")
 
     def execute(self, parameters, messages):
-        p = parameters
-        box = None
-        if p[2].value and p[3].value:
-            e = p[3].value
-            if e.spatialReference and e.spatialReference.factoryCode not in (0, 4326):
-                e = e.projectAs(arcpy.SpatialReference(4326))
-            box = (e.XMin, e.YMin, e.XMax, e.YMax)
+        p = {q.name: q for q in parameters}
+        box, extent, token = None, p["mapillary_extent"].value, (p["mapillary_token"].valueAsText or "").strip()
+        if token and extent:
+            if extent.spatialReference and extent.spatialReference.factoryCode not in (0, 4326):
+                extent = extent.projectAs(arcpy.SpatialReference(4326))
+            box = (extent.XMin, extent.YMin, extent.XMax, extent.YMax)
+        points = None
+        if p["in_points"].value:
+            points = (p["in_points"].value,) + tuple(
+                p[name].valueAsText or None for name in ("time_field", "trip_field", "vehicle_field"))
+            if not points[1]:
+                raise arcpy.ExecuteError("Choose the field with the date and time of the track points.")
         arcgis_ops.check_with_gps(
-            p[0].valueAsText, [str(f) for f in p[1].values or []], (p[2].valueAsText or "").strip() or None, box, p[4].value,
-            p[5].valueAsText, p[6].valueAsText, p[8].valueAsText if p[7].value else None,
-            p[9].valueAsText or "residential")
+            p["in_osm_file"].valueAsText, [str(f) for f in p["in_gpx"].values or []], token or None, box,
+            p["oldest_date"].value, p["out_streets"].valueAsText, p["out_repairs"].valueAsText,
+            p["out_osm_file"].valueAsText if p["repair_streets"].value else None,
+            p["street_class"].valueAsText or "residential", points, p["min_drives"].value or 2)
 
 
 class ApplyGPSRepairs(object):

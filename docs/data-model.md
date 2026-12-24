@@ -590,7 +590,19 @@ smallest sum. Looking for a free space, parking and fees are not part of the tim
 limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapillary.
 
 - **Which recordings count.** A recording is a drive when a tenth of its steps reach 25 km/h. One Mapillary
-  user on one day is one drive, and so is one day of your own tracks. Recordings are cut where 30 seconds or 150 m are missing.
+  user on one day is one drive, and so is one day of your own tracks, or of one vehicle when your point layer has a
+  field for it. Recordings are cut where 30 seconds or 150 m are missing.
+- **How many drives.** A repair needs 2 drives, or up to 5 if you choose so with **Fewest Drives for a Repair**.
+  The table shows what that changes, with 360 directions turned around and 360 streets removed in Riyadh.
+  All of them had two Mapillary drives or more. More drives find less, and the share of wrong lines hardly
+  changes. So the default is 2, and the notes below matter more than the count.
+
+  | Fewest drives | Turned directions found | Wrong ones | Removed streets found | Lines more than 10 m off |
+  |---|---|---|---|---|
+  | 2 | 154 | 2 | 106 | 19 of 199 |
+  | 3 | 93 | 1 | 60 | 11 of 113 |
+  | 4 | 67 | 1 | 39 | 5 of 69 |
+  | 5 | 46 | 0 | 27 | 4 of 49 |
 - **On a street.** A step is on a street within 18 m and 30 degrees, in a permitted direction. Only when
   there is none is it compared with the closed direction.
 - **Wrong direction.** Two drives or more against a one-way street, on at least half of its length and

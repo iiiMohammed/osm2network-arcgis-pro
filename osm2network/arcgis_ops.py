@@ -1787,14 +1787,15 @@ def _write_lines(path, fields, rows, credit):
 
 
 def check_with_gps(osm_file, gpx=(), token=None, box=None, since=None, out_streets=None, out_repairs=None, out_osm=None,
-                   highway="residential"):
+                   highway="residential", points=None, least=gps.DRIVES):
     """Compare the streets of an OSM file with drives, and with out_osm write a repaired copy.
 
     gpx: GPX files. token: the user's own Mapillary client token. box: (west, south, east, north) for Mapillary.
-    since: datetime of the oldest track to use. Only repairs that the user's own tracks support are applied.
-    Returns the report.
+    points: (point layer, time field, trip field or None, vehicle field or None) of the user's own track points.
+    least: the number of drives that a proposal needs. since: datetime of the oldest track to use.
+    Only repairs that the user's own tracks support are applied. Returns the report.
     """
-    if not gpx and not token:
+    if not (gpx or token or points):
         raise arcpy.ExecuteError("Give your own GPS tracks, a Mapillary access token, or both.")
     oldest = since.timestamp() if since else None
 
@@ -1806,12 +1807,15 @@ def check_with_gps(osm_file, gpx=(), token=None, box=None, since=None, out_stree
         if gpx:
             _progress("Reading your GPS tracks")
             tracks += gps.read_gpx(gpx, oldest, log=_msg)
+        if points:
+            _progress("Reading your track points")
+            tracks += gps.read_points(_point_rows(*points), oldest, log=_msg)
         if token:
             _progress("Reading the image positions of Mapillary")
             tracks += gps.read_mapillary(box or gps.area(osm_file), token, oldest, log=_msg, tick=tick)
             _msg(MAPILLARY_CREDIT)
         _progress("Comparing the drives with the streets")
-        streets, repairs, rep = gps.check(osm_file, tracks, log=_msg)
+        streets, repairs, rep = gps.check(osm_file, tracks, log=_msg, least=least)
     except ValueError as e:
         raise arcpy.ExecuteError(str(e)) from None
     if not rep["by_car"]:
@@ -1837,6 +1841,16 @@ def check_with_gps(osm_file, gpx=(), token=None, box=None, since=None, out_stree
     if out_osm:
         rep["applied"] = _repair(osm_file, out_osm, [r for r in repairs if r.sure], highway)
     return rep
+
+
+def _point_rows(layer, when, trip=None, vehicle=None):
+    """(time, longitude, latitude, trip, vehicle) of the points of a layer."""
+    extra = [f for f in (trip, vehicle) if f]
+    with arcpy.da.SearchCursor(layer, [when, "SHAPE@X", "SHAPE@Y"] + extra,
+                               spatial_reference=arcpy.SpatialReference(4326)) as cur:
+        for row in cur:
+            more = dict(zip(extra, row[3:]))
+            yield row[0], row[1], row[2], more.get(trip), more.get(vehicle)
 
 
 def _repair(osm_file, out_osm, repairs, highway):

@@ -31,7 +31,7 @@ def town(path, ways=(), nodes=()):
     return str(path)
 
 
-def drive(corners, day=0, driver="a", source=gps.OWN, ms=12.0, aside=0.0):
+def drive(corners, day=0, driver=None, source=gps.OWN, ms=12.0, aside=0.0):
     """A point per second along the corners (metres)."""
     t, out = 1.79e9 + day * 86400, []
     for (x1, y1), (x2, y2) in zip(corners, corners[1:]):
@@ -58,7 +58,7 @@ def test_wrong_direction_needs_two_drives_and_no_later_one_with_it(tmp_path, day
     back = [(1090, 300), (110, 300)]
     tracks = [drive(back, d) for d in days]
     if forward is not None:
-        tracks.append(drive(back[::-1], forward, "b"))
+        tracks.append(drive(back[::-1], forward))
     path = town(tmp_path / "a.osm")
     _, repairs, _ = gps.check(path, tracks, **quiet)
     assert [(r.kind, r.osm_id, r.sure) for r in repairs] == ([(gps.REVERSE, 2, True)] if found else [])
@@ -158,8 +158,42 @@ def test_own_and_mapillary_drives_do_not_add_up_to_a_proposal(tmp_path):
 
 def test_two_files_of_one_day_are_one_drive(tmp_path):
     back = [(1090, 300), (110, 300)]
-    streets, repairs, rep = gps.check(town(tmp_path / "a.osm"), [drive(back, 0, n) for n in "ab"], **quiet)
+    streets, repairs, rep = gps.check(town(tmp_path / "a.osm"), [drive(back, 0), drive(back, 0)], **quiet)
     assert rep["drives"] == 1 and not repairs and streets[0]["against"] == 1
+    # two vehicles on one day are two drives
+    _, repairs, _ = gps.check(str(tmp_path / "a.osm"), [drive(back, 0, n) for n in "ab"], **quiet)
+    assert [(r.kind, r.drives, r.sure) for r in repairs] == [(gps.REVERSE, 2, True)]
+
+
+@pytest.mark.parametrize("least", [2, 3])
+def test_the_user_may_ask_for_more_drives(tmp_path, least):
+    ways, nodes = {9: ([60, 61], {"highway": "residential"})}, {60: (800, 25), 61: (800, 200)}
+    path = town(tmp_path / "a.osm", ways.items(), nodes.items())
+    routes = ([(1090, 300), (110, 300)], [(110, 0), (550, 0), (550, 300), (1090, 300)], [(800, 190), (800, 0), (1090, 0)])
+    # the first route must not meet drives with the street, so each route is checked alone
+    for route, kind in zip(routes, (gps.REVERSE, gps.STREET, gps.LINK)):
+        for days, found in ((2, least == 2), (3, True)):
+            _, repairs, _ = gps.check(path, [drive(route, d, ms=8.0) for d in range(days)], least=least, **quiet)
+            assert [r.kind for r in repairs] == ([kind] if found else [])
+
+
+def test_read_points():
+    t = datetime(2026, 1, 31, 8, 0, 2, tzinfo=timezone.utc)
+    same = (t, t.replace(tzinfo=None), "2026-01-31T08:00:02Z", "2026-01-31 11:00:02+03:00", "2026:01:31 08:00:02",
+            t.timestamp(), t.timestamp() * 1000, str(int(t.timestamp() * 1000)))
+    assert {gps._seconds(v) for v in same} == {t.timestamp()}
+    said, first = [], t.timestamp() - 1
+    rows = [(t, 46.2, 24, 1, "x"), (first, 46.1, 24, 1, "x"), (t, 46.5, 24, 2, "y"), (first, 46.4, 24, 2, "y"),
+            (None, 46, 24, 1, "x"), ("soon", 46, 24, 1, "x"), (t, None, None, 1, "x")]
+    tracks = gps.read_points(rows, None, said.append)
+    assert [(k.source, k.driver, [p[1] for p in k.points]) for k in tracks] == [
+        (gps.OWN, "x", [46.1, 46.2]), (gps.OWN, "y", [46.4, 46.5])]
+    assert said == ["3 track points have no usable time or place and were left out"]
+    assert not gps.read_points(rows, t.timestamp(), said.append)
+    with pytest.raises(ValueError, match="without a time of day"):
+        gps.read_points([(datetime(2026, 1, d), 46, 24, None, None) for d in (1, 2)])
+    with pytest.raises(ValueError, match="usable time"):
+        gps.read_points([(None, 46, 24, None, None)])
 
 
 @pytest.mark.parametrize("year, sure", [(2020, True), (2030, False)])
