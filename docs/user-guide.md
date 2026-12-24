@@ -56,6 +56,7 @@ separate workflows. See [Enterprise geodatabases](enterprise-geodatabases.md).
 | Update OSM Network Dataset | yes | Basic | Standard |
 | Check OSM Network | yes | Basic | Standard to save the routes in it |
 | Publish OSM Routing Services | yes | Basic | Basic |
+| Solve OD Cost Matrix in Parallel | yes | Basic | Standard to save the table in it |
 
 Where these come from in the Esri documentation:
 
@@ -126,6 +127,7 @@ breaks the toolbox.
 | **Create OSM Network Dataset** | Build a new network dataset from an OSM file. This is the tool most people need |
 | **Update OSM Network Dataset** | Refresh roads, upgrade the current network or create an upgraded copy |
 | **Check OSM Network** | Solve random test routes and report how many succeed |
+| **Solve OD Cost Matrix in Parallel** | Find the exact time and distance between many origins and destinations |
 | **Step by step** > 1 to 4 | Run the same process one stage at a time |
 
 Every tool has built-in help, like the ArcGIS Pro system tools: in a tool's dialog, hover over

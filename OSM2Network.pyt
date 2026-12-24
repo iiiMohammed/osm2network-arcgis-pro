@@ -16,10 +16,11 @@ if _HERE not in sys.path:
 
 import osm2network  # noqa: E402
 from osm2network import publishing as pub, service_checks  # noqa: E402
-from osm2network import arcgis_ops, edges, lines, quality, routing_services, rules, stations, template, traffic  # noqa: E402
+from osm2network import arcgis_ops, edges, lines, od_matrix, quality, routing_services, rules, stations, template, traffic  # noqa: E402
 
 # Pick up code edits without restarting Pro (Refresh the toolbox in Catalog).
-for _m in (rules, edges, quality, stations, lines, traffic, template, routing_services, pub, service_checks, arcgis_ops):
+for _m in (rules, edges, quality, stations, lines, traffic, template, routing_services, pub, service_checks, od_matrix,
+           arcgis_ops):
     importlib.reload(_m)
 
 
@@ -107,7 +108,7 @@ class Toolbox(object):
                       ImportOSMStations, ImportOSMTransitLines, OrderStopsAlongLines,
                       FindNearestStations,
                       DownloadOSMExtract, ImportOSMRoads, AddOSMAttributeIndexes,
-                      BuildOSMNetworkDataset, PublishOSMRoutingServices]
+                      BuildOSMNetworkDataset, PublishOSMRoutingServices, SolveODCostMatrix]
 
 
 class DownloadOSMExtract(object):
@@ -354,6 +355,45 @@ class CheckOSMNetwork(object):
         arcgis_ops.check_network(p[0].valueAsText, int(p[1].value),
                                  int(p[2].value) if p[2].value is not None else 42,
                                  p[3].valueAsText)
+
+
+class SolveODCostMatrix(object):
+    def __init__(self):
+        self.label = "Solve OD Cost Matrix in Parallel"
+        self.description = ("Finds the exact travel time and distance from every origin to every "
+                            "destination. Shares the origins between several processes to finish sooner.")
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        nd = _param("in_network", "Input Network Dataset", "DENetworkDataset")
+        origins = _param("origins", "Origins", "GPFeatureLayer")
+        destinations = _param("destinations", "Destinations", "GPFeatureLayer")
+        for p in (origins, destinations):
+            p.filter.list = ["Point"]
+        out = _param("out_table", "Output Table", "DETable", direction="Output")
+        mode = _param("travel_mode", "Travel Mode", "GPString", required=False)
+        mode.value = od_matrix.DEFAULT_MODE
+        workers = _param("processes", "Number of Processes", "GPLong", required=False)
+        workers.value = od_matrix.DEFAULT_WORKERS
+        workers.filter.type = "Range"
+        workers.filter.list = [1, od_matrix.MAX_WORKERS]
+        cutoff = _param("cutoff", "Cutoff", "GPDouble", required=False)
+        nearest = _param("destination_count", "Number of Destinations to Find", "GPLong", required=False)
+        return [nd, origins, destinations, out, mode, workers, cutoff, nearest]
+
+    def isLicensed(self):
+        return arcpy.CheckExtension("Network") == "Available"
+
+    def updateMessages(self, parameters):
+        for p in parameters[6:8]:
+            if p.value is not None and p.value <= 0:
+                p.setErrorMessage("Enter a value above 0, or leave it empty.")
+
+    def execute(self, parameters, messages):
+        p = parameters
+        arcgis_ops.solve_od_matrix(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText, p[3].valueAsText,
+                                   p[4].valueAsText or od_matrix.DEFAULT_MODE, p[5].value,
+                                   p[6].value, p[7].value)
 
 
 class PublishOSMRoutingServices(object):

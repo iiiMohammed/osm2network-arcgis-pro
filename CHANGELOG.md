@@ -7,6 +7,8 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Solve OD Cost Matrix in Parallel** finds the exact time and distance between all origins and
+  destinations. It shares the origins between processes and gives the results of one solve.
 - Driving directions show exit numbers, route numbers and destinations from the OSM `destination`,
   `destination:ref`, `destination:street` and `junction:ref` tags, in Arabic and English where OSM has
   both. File geodatabases only. Upgrade an existing network to add them.

@@ -216,6 +216,48 @@ TOOLS = {
             '    r"C:\\GIS\\AlKhobar\\AlKhobar.gdb\\CheckRoutes")\n',
         )],
     },
+    "SolveODCostMatrix": {
+        "summary": "Finds the exact travel time and distance from every origin to every destination, "
+                   "sharing the work between several processes.",
+        "usage": [
+            "Each process solves part of the origins against all destinations on the whole network, "
+            "so the results equal those of one solve with the same travel mode.",
+            "It helps with large matrices. Every process first starts Python and opens the "
+            "network, which takes several seconds, so a small matrix can finish sooner with one process.",
+            "Each process needs its own memory: about 0.8 GB for a city such as Riyadh and 2.5 GB for "
+            "all of Saudi Arabia. Use fewer processes if memory is short.",
+            "The output table has OriginOID and DestinationOID (the object IDs of your points), "
+            "DestinationRank (1 is the nearest), Total_Minutes and Total_Kilometers. A pair without a "
+            "route is left out, and the solver's warnings are shown.",
+            "For a much faster but approximate matrix, use the Driving With Hierarchy travel mode.",
+            "Requires the Network Analyst extension.",
+        ],
+        "tags": ["OD cost matrix", "parallel", "travel time", "distance", "Network Analyst"],
+        "params": {
+            "in_network": ("The network dataset to solve on. Do not edit or rebuild it while the tool runs.", None),
+            "origins": ("The points to start from. If the layer has a selection, only the selected points "
+                        "are used.", None),
+            "destinations": ("The points to travel to. If the layer has a selection, only the selected "
+                             "points are used.", None),
+            "out_table": ("The table to write, for example in a file geodatabase.", None),
+            "travel_mode": ("The name of a travel mode of the network, for example Driving or Walking. "
+                            "Default: Driving.", None),
+            "processes": ("How many processes to use (1 to 32). The tool never starts more than there are "
+                          "origins or processor cores. Default: 4.", None),
+            "cutoff": ("Leave out destinations beyond this cost: minutes for a travel mode based on "
+                       "time, kilometers for one based on distance. Leave it empty for no limit.", None),
+            "destination_count": ("Find only this many nearest destinations per origin. Leave it empty "
+                                  "to find all of them.", None),
+        },
+        "examples": [(
+            "SolveODCostMatrix example (stand-alone script)",
+            "Solves all pairs between two point layers in four processes.",
+            _IMPORT + 'arcpy.osm2network.SolveODCostMatrix(\n'
+            '    r"C:\\GIS\\Riyadh\\Riyadh.gdb\\OSM\\OSM_ND", r"C:\\GIS\\Riyadh\\Riyadh.gdb\\Depots",\n'
+            '    r"C:\\GIS\\Riyadh\\Riyadh.gdb\\Customers", r"C:\\GIS\\Riyadh\\Riyadh.gdb\\TravelTimes",\n'
+            '    "Driving", 4)\n',
+        )],
+    },
     "CheckOSMDataQuality": {
         "summary": "Reports how complete the roads in an OpenStreetMap file are before you build a "
                    "network.",
