@@ -544,3 +544,27 @@ def test_a_driving_speed_of_the_user_sets_the_time_with_every_profile(profile):
     mine = [k for k in times if k[1] == 36]
     assert sorted(k[0] for k in mine) == [-1, 10] and {k[1] for k in times if k[0] == 10} == {36, 50}
     assert all(t == pytest.approx(60 / 36, abs=1e-3) for k in mine for t in times[k])
+
+
+def test_nearest_segment_equals_a_plain_search(monkeypatch):
+    rng = np.random.default_rng(5)
+    a = rng.uniform(0, 300, (150, 2))
+    segs = np.hstack([a, a + rng.uniform(-60, 60, (150, 2))])
+    segs[7] = segs[3]       # of two equal segments the first one counts
+    pts, turn, ok = rng.uniform(-20, 320, (400, 2)), rng.uniform(0, 7, 400), rng.random(150) < 0.8
+    dirs, index = np.column_stack([np.cos(turn), np.sin(turn)]), M._Index(segs)
+    for pairs in (1, 500, M.PAIRS):     # the parts it works in do not matter
+        monkeypatch.setattr(M, "PAIRS", pairs)
+        for heading in (None, dirs):
+            seg, dist, pos = index.nearest(pts, 25.0, heading, ok=ok)
+            for k, p in enumerate(pts):
+                along = ((p - segs[:, :2]) * index.dir).sum(1)
+                t = np.clip(along, 0, index.len)
+                d = np.where(ok, np.hypot(*(p - segs[:, :2] - index.dir * t[:, None]).T), np.inf)
+                if heading is not None:
+                    d[(np.abs(index.dir @ dirs[k]) < np.cos(np.radians(30))) | (np.abs(along - t) > M.OVERHANG)] = np.inf
+                g = int(d.argmin())
+                assert seg[k] == (g if d[g] <= 25 else -1)
+                if d[g] <= 25:
+                    assert abs(dist[k] - d[g]) < 1e-9 and abs(pos[k] - t[g] / index.len[g]) < 1e-9
+    assert (seg >= 0).sum() > 50 and [len(x) for x in index.nearest(np.empty((0, 2)), 25.0)] == [0, 0, 0]
