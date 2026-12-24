@@ -76,7 +76,7 @@ def test_rebuild_checks_sources_before_schema_changes(ops, monkeypatch, busy, en
     monkeypatch.setattr(ops, "_line_source", lambda _: sources[0])
     monkeypatch.setattr(ops, "extra_names", lambda _: sources[1:])
     monkeypatch.setattr(ops, "_is_enterprise", lambda _: enterprise)
-    monkeypatch.setattr(ops, "_read_all", lambda *_: ([],) * 6)
+    monkeypatch.setattr(ops, "_read_all", lambda *_: ([],) * 7)
     monkeypatch.setattr(ops, "_make_edges", lambda *_: [])
     monkeypatch.setattr(ops.E, "build_turns", lambda *args, **kwargs: [])
     monkeypatch.setattr(ops, "_check_turn_capacity", lambda *_: None)
@@ -197,7 +197,7 @@ def test_enterprise_upgrade_requires_owner_and_default(ops, monkeypatch):
 
 
 def test_oversized_turn_stops_before_overwrite(ops, monkeypatch):
-    monkeypatch.setattr(ops, "_read_all", MagicMock(return_value=([], [], [], [], [], [])))
+    monkeypatch.setattr(ops, "_read_all", MagicMock(return_value=([],) * 7))
     monkeypatch.setattr(ops, "_make_edges", MagicMock(return_value=[]))
     build = MagicMock(side_effect=ValueError("turn exceeds 50 edges"))
     monkeypatch.setattr(ops.E, "build_turns", build)
@@ -248,7 +248,7 @@ def test_refresh_blocks_partial_source_schema_before_edit_session(ops, monkeypat
     api.ListFields.side_effect = lambda fc: [SimpleNamespace(name=f[0]) for f in (
         old + [("ft_delay",)] if fc == "roads" else ops.E.BARRIER_FIELDS)]
     monkeypatch.setattr(ops, "_line_source", lambda _: "roads")
-    monkeypatch.setattr(ops, "_read_all", lambda *_: ([],) * 6)
+    monkeypatch.setattr(ops, "_read_all", lambda *_: ([],) * 7)
     with pytest.raises(RuntimeError, match="Partial routing schema"):
         ops.update_network(os.path.join("test.sde", "OSM", "Network"), "new.osm", method=method)
     api.da.Editor.assert_not_called()
@@ -419,3 +419,26 @@ def test_order_line_stops_needs_one_feature_per_direction(ops):
     line = [[SimpleNamespace(X=46.70, Y=24.7), SimpleNamespace(X=46.71, Y=24.7)]]
     with pytest.raises(RuntimeError, match="Two features have the line 1 / 1"):
         _order(ops, [(line, 1, 1), (line, 1, 1)], [])
+
+
+def test_signposts_reference_the_inserted_roads_in_travel_direction(ops, monkeypatch):
+    monkeypatch.setattr(ops, "_edge_fcid", lambda _: 6)
+    cursor = ops.arcpy.da.InsertCursor.return_value.__enter__.return_value
+    cursor.insertRow.side_effect = [41, None, None]
+    sign = ops.G.Signpost([(5.0, 52.0), (5.1, 52.0)], (None,) * len(ops.G.FIELDS), [(1, False), (0, True)])
+    ops._write_signposts(os.path.join("city.gdb", "OSM", "Roads"), [sign], [100, 200])
+    assert [c.args[0] for c in cursor.insertRow.call_args_list[1:]] == [
+        [41, 1, 6, 200, 1.0, 0.0], [41, 2, 6, 100, 0.0, 1.0]]
+    assert [c.args[0] for c in ops.arcpy.da.InsertCursor.call_args_list] == [
+        os.path.join("city.gdb", "OSM", "Roads_Signposts"), os.path.join("city.gdb", "Roads_Signposts_Streets")]
+
+
+def test_only_the_toolbox_signposts_are_replaced(ops):
+    roads = os.path.join("city.gdb", "OSM", "Roads")
+    ops.arcpy.Exists.return_value = True
+    own = ops.T._signpost_names(("ROADS_Signposts", "Roads_Signposts_Streets"))
+    assert ops._owns_signposts(own, roads)
+    assert not ops._owns_signposts(ops.T._signpost_names(("MySigns", "MySigns_Streets")), roads)
+    assert not ops._owns_signposts("", roads)
+    ops.arcpy.Exists.return_value = False
+    assert not ops._owns_signposts(own, roads)

@@ -211,6 +211,7 @@ pedestrian areas.
     ├── Roads           one line per network edge, with OSM attributes and travel times
     ├── Roads_Barriers  gates, bollards and other barriers, closed per travel mode
     ├── Roads_Turns     turn restrictions (no left turn, only straight on, ...)
+    ├── Roads_Signposts exit numbers and destinations for driving directions
     ├── OSM_ND          network dataset
     └── OSM_ND_Junctions
 ```

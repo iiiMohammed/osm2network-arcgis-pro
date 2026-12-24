@@ -27,6 +27,7 @@ file (`.sde`) as **Output Geodatabase**.
 | Names | `Roads`, `Roads_Turns` | qualified by the owner, for example `OWNER.Roads` or `database.owner.Roads` |
 | Versioning | not applicable | the feature dataset is created **nonversioned**, then registered as **traditional versioned** once the network is built |
 | Refresh existing network | Recreates the network from its own template | **Rebuild** (default) temporarily unregisters versioning. **In place** edits the connection's version |
+| Exit signs in directions | Written from OSM destination tags | Not supported |
 | Upgrade current network | Requires a recovery backup and exclusive access | Also requires the data owner connected to Default, with no other versions |
 | Create upgraded copy | Empty target file geodatabase | Dedicated empty owner schema in a separate workspace |
 

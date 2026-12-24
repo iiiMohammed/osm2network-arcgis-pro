@@ -33,6 +33,17 @@ VALHALLA_CLASS = {
 URBAN_DENSITY = 8           # speed_assigner.h kMaxRuralDensity: Generic urban factors above this
 # a link with signposting is an exit (Valhalla sets the sign flag from destination tags)
 SIGN_TAGS = ("destination", "destination:ref", "destination:street", "destination:ref:to", "junction:ref")
+# What the exit signs of the network are made of (signposts.py), from the OSM wiki pages
+# Key:destination and Key:junction:ref: the text of a one-way road, or of one direction of a
+# two-way road. Names can be tagged per language (destination:lang:ar, also seen as destination:ar).
+SIGN_LANGUAGES = ("ar", "en")
+SIGN_DIRECTIONS = ("", ":forward", ":backward")
+SIGN_NAME_KEYS = tuple((key, tuple((lang, (key + ":lang:" + lang, key + ":" + lang)) for lang in SIGN_LANGUAGES))
+                       for key in ("destination", "destination:street"))
+EXIT_SIGN_TAGS = tuple(
+    k + d for d in SIGN_DIRECTIONS
+    for k in ("destination:ref", "junction:ref") + tuple(
+        k for key, langs in SIGN_NAME_KEYS for k in (key,) + tuple(v for _, vs in langs for v in vs)))
 # OpenStreetMapSpeeds default_speeds.json, "rural" tables: the world entry (no country) and
 # Saudi Arabia (SA).
 # Arrays: way = motorway..service (8), link_* = motorway..tertiary (5), roundabout (8).
@@ -152,7 +163,8 @@ TAGS = ("highway", "route", "ferry", "duration", "name", "ref", "oneway", "onewa
         "maxspeed", "maxspeed:forward", "maxspeed:backward", "maxspeed:type", "source:maxspeed", "access",
         "motor_vehicle", "motorcar",
         "vehicle", "foot", "bicycle", "service", "area", "motorroad", "surface", "tracktype", "toll",
-        "name:ar", "name:en", "layer", "bridge", "tunnel", "interval") + SIGN_TAGS
+        "name:ar", "name:en", "layer", "bridge", "tunnel", "interval") + SIGN_TAGS + tuple(
+            k for k in EXIT_SIGN_TAGS if k not in SIGN_TAGS)
 
 # highway areas that can be walked around (along their outline)
 WALK_AREAS = {"pedestrian", "footway", "platform"}
@@ -473,6 +485,11 @@ CONTROL_HIGHWAYS = {"traffic_signals", "stop", "give_way", "crossing"}
 def is_barrier(tags):
     """True for nodes the network needs: barriers and traffic control (signals, stop, give way, crossings)."""
     return "barrier" in tags or tags.get("highway") in CONTROL_HIGHWAYS
+
+
+def is_exit_node(tags):
+    """True for a motorway junction with an exit number (OSM wiki: Tag:highway=motorway_junction)."""
+    return tags.get("highway") == "motorway_junction" and bool((tags.get("ref") or "").strip())
 
 
 def control(tags):

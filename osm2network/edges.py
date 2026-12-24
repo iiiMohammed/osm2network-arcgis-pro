@@ -742,7 +742,7 @@ class Turn(object):
         self.edge_count = edge_count
 
 
-def read_extras(path, ways, log=print, profile=rules.DEFAULT_PROFILE, nodes=None, *, audit=None):
+def read_extras(path, ways, log=print, profile=rules.DEFAULT_PROFILE, nodes=None, *, audit=None, exits=None):
     """Read the barriers and traffic control nodes on routable ways and the turn restrictions between them.
 
     Returns (barriers, restrictions): a list of Barrier (barriers, signals,
@@ -753,13 +753,18 @@ def read_extras(path, ways, log=print, profile=rules.DEFAULT_PROFILE, nodes=None
     or a tuple of way IDs. Each entry represents one approach/exit pair.
     Pass the same audit list to this function and build_turns to include
     both membership failures and movement outcomes.
+    Pass a dict as exits to collect {node ID: exit number} of the motorway junctions on the ways.
     """
     rd = _reader(path)
     on_ways = {r for _, _, refs in ways for r in refs}
     way_ids = {w for w, _, _ in ways}
     barriers = []
-    for nid, lon, lat, tags in rd.read_tagged_nodes(path, rules.is_barrier):
+    for nid, lon, lat, tags in rd.read_tagged_nodes(path, lambda t: rules.is_barrier(t) or rules.is_exit_node(t)):
         if nid not in on_ways:
+            continue
+        if exits is not None and rules.is_exit_node(tags):
+            exits[nid] = tags["ref"].strip()
+        if not rules.is_barrier(tags):
             continue
         barriers.append(_barrier(nid, lon, lat, tags, profile))
     if nodes is not None and (rules.NODE_DELAYS.get(profile) or {}).get("infer_signals"):
