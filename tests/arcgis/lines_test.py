@@ -89,7 +89,8 @@ def main(work, osm, *types):
             by_master.setdefault(int(master), []).append(i)
     opposite = {rows[ids[0]][1]: [r[1] for r in stops.get(ids[0], [])] == [r[1] for r in stops.get(ids[1], [])][::-1]
                 for ids in by_master.values() if len(ids) == 2}
-    result = {"arcgis_pro": arcpy.GetInstallInfo()["Version"], "pass": same and bool(rows) and known == ["out 1", "out 2", "back 1", "back 2"], "known_line": known,
+    result = {"arcgis_pro": arcpy.GetInstallInfo()["Version"], "known_line": known,
+              "pass": same and bool(rows) and known == ["out 1", "out 2", "back 1", "back 2"],
               "opposite_order": opposite, "lines": report, "messages": messages}
     with open(os.path.join(work, "lines_result.json"), "w", encoding="utf-8") as f:
         json.dump(result, f, indent=1, ensure_ascii=False)
