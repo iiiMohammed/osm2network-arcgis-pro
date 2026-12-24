@@ -16,6 +16,10 @@ All notable changes are listed here. The format follows
 - **Import Parking** writes the parking places of OpenStreetMap and of your own layer as points on
   the road where a car reaches them. **Drive, Park and Walk** finds for each trip the place with the
   shortest drive and walk together and saves both routes.
+- **Check Streets With GPS Tracks** compares the streets of an OSM file with your own GPX drives, or with
+  the image positions of Mapillary and your own access token. It shows which streets drives confirm and
+  proposes repairs: wrong one-way directions, missing links and missing streets. Turn on **Repair the
+  Streets** to write a repaired copy, or choose the proposals yourself with **Apply GPS Repairs**.
 - **Solve OD Cost Matrix in Parallel** finds the exact time and distance between all origins and
   destinations. It shares the origins between processes and gives the results of one solve.
 - Driving directions show exit numbers, route numbers and destinations from the OSM `destination`,

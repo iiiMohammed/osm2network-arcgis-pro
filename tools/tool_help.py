@@ -576,6 +576,87 @@ TOOLS = {
             '    10, 3)\n',
         )],
     },
+    "CheckStreetsWithGPSTracks": {
+        "summary": "Compares the streets of an OpenStreetMap file with recorded drives, shows which streets they "
+                   "confirm, and proposes repairs.",
+        "usage": [
+            "Use your own tracks as GPX files, the positions of Mapillary images, or both. Every track point needs a time.",
+            "Your own tracks help most. Mapillary covers main roads well but few local streets: in Riyadh it had drives on "
+            "65% of the motorway length and on less than 1% of the residential streets (December 2026).",
+            "A drive proves that a street exists and is open in the driven direction. A street without a drive is not wrong, "
+            "it is only not confirmed.",
+            "Only drives by car count: a tenth of the recording must reach 25 km/h. One driver on one day is one drive.",
+            "Three repairs are proposed, each from two drives or more: a one-way street with the wrong direction, a missing "
+            "link where a street just ends, and a missing street. Look at them before you use them.",
+            "Turn on Repair the Streets to write a copy of the OSM file with the sure proposals. To choose them yourself, "
+            "leave it off and run Apply GPS Repairs on the proposals that you select. The input file is never changed.",
+            "Repairs are applied only where your own tracks support them. The Mapillary terms do not allow use in connection "
+            "with real-time navigation or route guidance, but they allow editing OpenStreetMap. The field edit_url opens "
+            "the place in the OpenStreetMap editor.",
+            "Old tracks can follow roads that were rebuilt since. Keep Oldest Track Date recent.",
+            "No network dataset or extension is needed. Name Mapillary (CC BY-SA 4.0) as the source when you share results "
+            "made with it.",
+        ],
+        "tags": ["GPS", "GPX", "tracks", "Mapillary", "data quality", "OpenStreetMap", "repair"],
+        "params": {
+            "in_osm_file": _OSM_FILE,
+            "in_gpx": ("GPX files of drives by car, with a time on every point. A point every second is best. They are read on "
+                       "your computer and are not sent anywhere.", None),
+            "mapillary_token": ("The client token of your own application. Register it for free at "
+                                "https://www.mapillary.com/dashboard/developers. It is sent only to tiles.mapillary.com. "
+                                "Leave it empty to use only your own tracks.", None),
+            "mapillary_extent": ("The area in which to read Mapillary. The default is the area of the OSM file. One run reads "
+                                 "up to 5,000 tiles, about 150 by 150 km near Riyadh.", None),
+            "oldest_date": ("Older track points are left out. The default is two years ago.", None),
+            "out_streets": ("The driven streets as lines, with the number of drives in and against the permitted direction "
+                            "and the day of the last one.", None),
+            "out_repairs": ("The proposed repairs as lines, drawn in the driven direction. sure = 1 means that nothing "
+                            "speaks against the proposal; note tells what does.", None),
+            "repair_streets": ("Write a copy of the OSM file with the sure proposals that your own tracks support.",
+                               "Boolean. True writes the repaired copy to out_osm_file. False (default) only checks."),
+            "out_osm_file": ("The repaired copy, of the same type as the input file. Use it to create or update the network "
+                             "dataset.", None),
+            "street_class": ("The road class of missing streets and links. It sets their default speed.", None),
+        },
+        "examples": [(
+            "CheckStreetsWithGPSTracks example (stand-alone script)",
+            "Checks a city with two recorded drives and writes a repaired copy.",
+            _IMPORT +
+            'arcpy.osm2network.CheckStreetsWithGPSTracks(\n'
+            '    r"C:\\GIS\\City\\city.osm.pbf", r"C:\\GIS\\Drives\\monday.gpx;C:\\GIS\\Drives\\tuesday.gpx",\n'
+            '    out_streets=r"C:\\GIS\\City\\City.gdb\\Driven", out_repairs=r"C:\\GIS\\City\\City.gdb\\Repairs",\n'
+            '    repair_streets=True, out_osm_file=r"C:\\GIS\\City\\city-repaired.osm.pbf")\n',
+        )],
+    },
+    "ApplyGPSRepairs": {
+        "summary": "Writes a copy of an OpenStreetMap file with the proposed repairs that you accept.",
+        "usage": [
+            "The input is the Output Proposed Repairs of Check Streets With GPS Tracks. Select the proposals to apply, or "
+            "set a definition query. Without either, all of them are applied, also those that are not sure.",
+            "You may edit the lines and the fields drives and back before. A line with back = 0 becomes one-way in the "
+            "direction in which it is drawn.",
+            "Proposals that rest on Mapillary only are left out, because its terms do not allow use in connection with route "
+            "guidance. Correct them in OpenStreetMap with edit_url instead.",
+            "Use the same OSM file that was checked. It is never changed.",
+        ],
+        "tags": ["GPS", "tracks", "repair", "OpenStreetMap"],
+        "params": {
+            "in_osm_file": _OSM_FILE,
+            "in_repairs": ("The proposed repairs. Selected features or a layer filter limit the proposals used.", None),
+            "out_osm_file": ("The repaired copy, of the same type as the input file. Use it to create or update the network "
+                             "dataset.", None),
+            "street_class": ("The road class of missing streets and links. It sets their default speed.", None),
+        },
+        "examples": [(
+            "ApplyGPSRepairs example (stand-alone script)",
+            "Applies only the wrong directions.",
+            _IMPORT +
+            'layer = arcpy.management.MakeFeatureLayer(\n'
+            '    r"C:\\GIS\\City\\City.gdb\\Repairs", "accepted", "kind = \'wrong direction\'")\n'
+            'arcpy.osm2network.ApplyGPSRepairs(\n'
+            '    r"C:\\GIS\\City\\city.osm.pbf", layer, r"C:\\GIS\\City\\city-repaired.osm.pbf")\n',
+        )],
+    },
     "DownloadOSMExtract": {
         "summary": "Downloads an OpenStreetMap extract (.osm.pbf) from a URL.",
         "usage": [

@@ -475,3 +475,30 @@ def test_park_and_walk_takes_the_fastest_place_and_a_real_walk_within_the_limit(
     assert [r[0] for r in _inserted(solvers[0])] == ["1", "2", "3", "20", "21"]     # D is 100 km away
     assert _inserted(solvers[1]) == [("10", "o10"), ("1", "p1"), ("2", "p2")]       # C is too far to walk
     assert "1 trips have no parking place" in api.AddWarning.call_args.args[0]
+
+
+def test_repairs_from_mapillary_only_are_not_applied(ops, monkeypatch):
+    api, g = ops.arcpy, ops.gps
+    line = [(46.7, 24.7), (46.71, 24.7)]
+    found = [g.Repair(g.REVERSE, source, line, osm_id=n, drives=2, back=0, joins=2)
+             for n, source in ((5, g.OWN), (6, g.MAPILLARY))]
+    monkeypatch.setattr(g, "read_gpx", lambda *a, **k: ["track"])
+    monkeypatch.setattr(g, "check", lambda *a, **k: ([], found, {
+        "recordings": 1, "by_car": 1, "drives": 2, "km": 1.0, "with_pct": 90.0, "against_pct": 10.0, "off_pct": 0.0,
+        "driven_km": 1.0, "street_km": 9.0}))
+    applied = []
+    monkeypatch.setattr(g, "apply_repairs", lambda src, dst, r, *a, **k: applied.extend(r) or {g.REVERSE: len(r)})
+    ops.check_with_gps("a.osm", ["a.gpx"], out_osm="b.osm")
+    assert [r.osm_id for r in applied] == [5]
+    assert "1 proposals rest on Mapillary only" in api.AddWarning.call_args.args[0]
+    ops.check_with_gps("a.osm", ["a.gpx"])
+    assert len(applied) == 1        # nothing is written unless it is asked for
+    with pytest.raises(RuntimeError, match="your own GPS tracks"):
+        ops.check_with_gps("a.osm")
+
+
+def test_the_editor_link_opens_the_way_or_the_place(ops):
+    line = [(46.1, 24.1), (46.2, 24.2), (46.3, 24.3)]
+    assert ops._edit_url(12, line).endswith("edit?way=12")
+    for no_way in (None, -4):
+        assert ops._edit_url(no_way, line).endswith("edit#map=19/24.200000/46.200000")

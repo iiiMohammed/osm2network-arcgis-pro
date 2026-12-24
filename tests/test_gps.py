@@ -1,0 +1,200 @@
+"""Drives on a made-up town: what they confirm, what is proposed and what a repaired file holds."""
+from datetime import datetime, timezone
+import math
+
+import pytest
+
+from osm2network import edges as E, gps, rules
+
+K = 111320.0
+
+
+def at(x, y):
+    return 46.0 + x / (K * math.cos(math.radians(24.0))), 24.0 + y / 110574.0
+
+
+# a main street of 1 km with a node every 100 m, a one-way street 300 m north of it, and joins at both ends
+NODES = dict([(i, (100.0 * i, 0.0)) for i in range(1, 12)] + [(20 + i, (100.0 * i, 300.0)) for i in range(1, 12)])
+MAIN, NORTH = list(range(1, 12)), list(range(21, 32))
+
+
+def town(path, ways=(), nodes=()):
+    ways = {1: (MAIN, {"highway": "secondary"}), 2: (NORTH, {"highway": "tertiary", "oneway": "yes"}),
+            3: ([1, 21], {"highway": "tertiary"}), 4: ([11, 31], {"highway": "tertiary"}), **dict(ways)}
+    points = {**NODES, **dict(nodes)}
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("<osm>" + "".join("<node id='%d' lon='%.8f' lat='%.8f'/>" % ((n,) + at(*p)) for n, p in points.items()))
+        for w, (refs, tags) in ways.items():
+            f.write("<way id='%d'>%s%s</way>" % (w, "".join("<nd ref='%d'/>" % r for r in refs), "".join(
+                "<tag k='%s' v='%s'/>" % t for t in tags.items())))
+        f.write("</osm>")
+    return str(path)
+
+
+def drive(corners, day=0, driver="a", source=gps.OWN, ms=12.0, aside=0.0):
+    """A point per second along the corners (metres)."""
+    t, out = 1.79e9 + day * 86400, []
+    for (x1, y1), (x2, y2) in zip(corners, corners[1:]):
+        n = max(1, int(math.dist((x1, y1), (x2, y2)) / ms))
+        for i in range(n):
+            t += 1
+            out.append((t,) + at(x1 + (x2 - x1) * i / n + aside, y1 + (y2 - y1) * i / n + aside))
+    return gps.Track(source, driver, out)
+
+
+quiet = {"log": lambda *_: None}
+
+
+def test_drives_confirm_their_direction_and_nothing_else(tmp_path):
+    streets, repairs, rep = gps.check(town(tmp_path / "a.osm"), [drive([(110, 0), (1090, 0)])], **quiet)
+    assert [(s["osm_id"], s["status"], s["drives"]) for s in streets] == [(1, "confirmed", 1)]
+    assert not repairs and rep["with_pct"] > 99 and rep["drives"] == 1
+    assert rep["driven_km"] == pytest.approx(1.0, rel=0.01) and rep["street_km"] == pytest.approx(2.6, rel=0.01)
+
+
+@pytest.mark.parametrize("days, forward, found", [((0, 1), None, True), ((0, 0), None, False), ((0, 1), 2, False),
+                                                  ((3, 4), 0, True)])
+def test_wrong_direction_needs_two_drives_and_no_later_one_with_it(tmp_path, days, forward, found):
+    back = [(1090, 300), (110, 300)]
+    tracks = [drive(back, d) for d in days]
+    if forward is not None:
+        tracks.append(drive(back[::-1], forward, "b"))
+    path = town(tmp_path / "a.osm")
+    _, repairs, _ = gps.check(path, tracks, **quiet)
+    assert [(r.kind, r.osm_id, r.sure) for r in repairs] == ([(gps.REVERSE, 2, True)] if found else [])
+    if found:
+        out = str(tmp_path / "b.osm")
+        assert gps.apply_repairs(path, out, repairs, **quiet) == {gps.REVERSE: 1}
+        tags = {w[0]: w[1] for w in E.read_osm(out, **quiet)[0]}
+        assert rules.oneway(tags[2]) == "TF" and rules.oneway(tags[1]) == "B"
+        assert not gps.check(out, tracks[:2], **quiet)[1]
+
+
+def test_a_missing_street_joins_the_network_in_the_driven_direction(tmp_path):
+    path, out = town(tmp_path / "a.osm"), str(tmp_path / "b.osm")
+    route = [(110, 0), (550, 0), (550, 300), (1090, 300)]
+    tracks = [drive(route, d, aside=a) for d, a in ((0, 2), (1, -2))]
+    _, repairs, _ = gps.check(path, tracks, **quiet)
+    assert [(r.kind, r.joins, r.sure, r.drives, r.back) for r in repairs] == [(gps.STREET, 2, True, 2, 0)]
+    assert all(abs(x - at(550, 0)[0]) * K < 6 for x, _ in repairs[0].coords)
+    assert gps.apply_repairs(path, out, repairs, **quiet) == {gps.STREET: 1}
+    ways, ids, lons, lats = E.read_osm(out, **quiet)
+    new = next(w for w in ways if w[0] < 0)
+    assert new[1] == {"highway": "residential", "oneway": "yes"}
+    for end, way in ((new[2][0], 1), (new[2][-1], 2)):
+        assert end in next(w[2] for w in ways if w[0] == way)
+    edges = E.keep_largest_components(E.build_edges(ways, ids, lons, lats), **quiet)
+    ix = E.FIELD_NAMES.index
+    assert [e.values[ix("car_ok")] for e in edges if e.values[ix("osm_id")] < 0] == [1]
+
+
+def test_a_street_driven_both_ways_is_open_both_ways(tmp_path):
+    path = town(tmp_path / "a.osm", {2: (NORTH, {"highway": "tertiary"})}.items())
+    route = [(110, 0), (550, 0), (550, 300), (1090, 300)]
+    _, repairs, _ = gps.check(path, [drive(route, 0), drive(route[::-1], 1)], **quiet)
+    assert [(r.kind, r.drives, r.back) for r in repairs] == [(gps.STREET, 1, 1)]
+
+
+@pytest.mark.parametrize("extra, note", [
+    ({"highway": "construction"}, "roadworks in OSM"), ({"highway": "footway"}, None)])
+def test_roadworks_are_not_a_sure_street(tmp_path, extra, note):
+    nodes = {50: (550, 5), 51: (550, 295)}
+    path = town(tmp_path / "a.osm", {9: ([50, 51], extra)}.items(), nodes.items())
+    route = [(110, 0), (550, 0), (550, 300), (1090, 300)]
+    _, repairs, _ = gps.check(path, [drive(route, d) for d in (0, 1)], **quiet)
+    assert [(r.note, r.sure) for r in repairs] == [(note, note is None)]
+
+
+def test_a_gap_at_the_end_of_a_street_is_a_missing_link(tmp_path):
+    ways, nodes = {9: ([60, 61], {"highway": "residential"})}, {60: (500, 25), 61: (500, 200)}
+    path, out = town(tmp_path / "a.osm", ways.items(), nodes.items()), str(tmp_path / "b.osm")
+    route = [(500, 190), (500, 0), (1090, 0)]
+    _, repairs, _ = gps.check(path, [drive(route, d, ms=8.0) for d in (0, 1)], **quiet)
+    assert [(r.kind, r.osm_id, r.drives, r.back) for r in repairs] == [(gps.LINK, 9, 2, 0)]
+    gps.apply_repairs(path, out, repairs, **quiet)
+    new = next(w for w in E.read_osm(out, **quiet)[0] if w[0] < 0)
+    assert new[2] == [60, 5] and new[1]["oneway"] == "yes"
+
+
+def test_a_bridge_over_the_end_of_a_street_is_no_link(tmp_path):
+    ways = {9: ([60, 61], {"highway": "residential", "tunnel": "yes", "layer": "-1"})}
+    path = town(tmp_path / "a.osm", ways.items(), {60: (500, 25), 61: (500, 200)}.items())
+    assert not gps.check(path, [drive([(500, 190), (500, 0), (1090, 0)], d, ms=8.0) for d in (0, 1)], **quiet)[1]
+
+
+def test_walks_and_other_areas_do_not_count(tmp_path):
+    path = town(tmp_path / "a.osm")
+    walk = drive([(110, 0), (550, 0), (550, 300)], ms=1.5)
+    abroad = drive([(50000, 0), (52000, 0)])
+    streets, repairs, rep = gps.check(path, [walk, abroad], **quiet)
+    assert not streets and not repairs and rep["by_car"] == 0
+
+
+def test_own_and_mapillary_drives_do_not_add_up_to_a_proposal(tmp_path):
+    back = [(1090, 300), (110, 300)]
+    path = town(tmp_path / "a.osm")
+    one = [drive(back, 0), drive(back, 1, 7, gps.MAPILLARY)]
+    assert not gps.check(path, one, **quiet)[1]
+    _, repairs, _ = gps.check(path, one + [drive(back, 2, 8, gps.MAPILLARY)], **quiet)
+    assert [r.source for r in repairs] == [gps.MAPILLARY]
+
+
+def test_read_gpx(tmp_path):
+    f = tmp_path / "a.gpx"
+    f.write_text("<gpx xmlns='http://www.topografix.com/GPX/1/1'><trk><trkseg>"
+                 "<trkpt lon='46.2' lat='24'><time>2026-01-01T00:00:02.500Z</time></trkpt>"
+                 "<trkpt lon='46.1' lat='24'><time>2026-01-01T00:00:01Z</time></trkpt>"
+                 "<trkpt lon='46.3' lat='24'/><trkpt lon='46' lat='24'><time>2019-01-01T00:00:01Z</time></trkpt>"
+                 "</trkseg></trk></gpx>", encoding="utf-8")
+    said = []
+    tracks = gps.read_gpx([str(f)], datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp(), said.append)
+    assert [p[1] for p in tracks[0].points] == [46.1, 46.2] and said[0].startswith("1 track points")
+    f.write_text("no", encoding="utf-8")
+    with pytest.raises(ValueError, match="a.gpx is not a GPX file"):
+        gps.read_gpx([str(f)])
+
+
+def _tile(images, x, y):
+    from osm2network.osmwrite import _field, _varint, _zigzag
+    keys, values, body = [b"id", b"sequence_id", b"creator_id", b"captured_at"], [], b""
+    for n, (lon, lat, t, who) in enumerate(images):
+        tx, ty = gps._tile(lon, lat)
+        shape = [9, _zigzag(round((tx - x) * 4096)), _zigzag(round((ty - y) * 4096))]
+        values += [_field(5, n + 1), _field(1, b"s"), _field(5, who), _field(5, int(t * 1000))]
+        tags = b"".join(_varint(v) for k in range(4) for v in (k, 4 * n + k))
+        body += _field(2, _field(2, tags) + _field(3, 1) + _field(4, b"".join(_varint(v) for v in shape)))
+    layer = _field(1, b"image") + body + b"".join(_field(3, k) for k in keys) + b"".join(_field(4, v) for v in values)
+    return _field(3, layer + _field(5, 4096))
+
+
+def test_read_mapillary():
+    images = [(46.7, 24.7, 1.7e9, 5), (46.701, 24.7, 1.7e9 + 5, 5), (46.702, 24.7, 1.5e9, 5)]
+    box, asked = (46.7, 24.7, 46.702, 24.7), []
+    x, y = gps.tiles_of(box)[0]
+
+    def fetch(i, j):
+        asked.append((i, j))
+        return _tile(images, x, y) if (i, j) == (x, y) else b""
+    tracks = gps.read_mapillary(box, "secret", 1.6e9, lambda *_: None, fetch)
+    assert asked == gps.tiles_of(box) and len(tracks) == 1 and tracks[0].source == gps.MAPILLARY
+    assert [p[0] for p in tracks[0].points] == [1.7e9, 1.7e9 + 5]
+    assert tracks[0].points[0][1:] == pytest.approx((46.7, 24.7), abs=1e-5)
+    with pytest.raises(ValueError, match="smaller extent"):
+        gps.read_mapillary((30, 10, 60, 40), "secret", fetch=fetch)
+
+
+def test_the_token_is_not_in_an_error(monkeypatch):
+    def refuse(request, timeout):
+        raise gps.urllib.error.HTTPError(request.full_url, 403, "no", {}, None)
+    monkeypatch.setattr(gps.urllib.request, "urlopen", refuse)
+    with pytest.raises(ValueError) as e:
+        gps._download(1, 2, "MLY|secret")
+    assert "secret" not in str(e.value) and e.value.__cause__ is None and "HTTP 403" in str(e.value)
+
+
+def test_bounds(tmp_path):
+    f = tmp_path / "a.osm"
+    f.write_text("<osm><bounds minlat='1' minlon='2' maxlat='3' maxlon='4'/><node id='1' lon='2' lat='1'/></osm>")
+    assert gps.bounds(str(f)) == gps.area(str(f)) == (2, 1, 4, 3)
+    f.write_text("<osm><node id='1' lon='2' lat='1'/><node id='2' lon='5' lat='4'/></osm>")
+    assert gps.bounds(str(f)) is None and gps.area(str(f)) == (2, 1, 5, 4)

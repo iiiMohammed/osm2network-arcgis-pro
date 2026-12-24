@@ -584,6 +584,36 @@ An entrance in an area, or within 5 m of it, belongs to that area. Any other ent
 the longest walk, and by car from the origins to those places. For each trip it takes the place with the
 smallest sum. Looking for a free space, parking and fees are not part of the time.
 
+## GPS tracks
+
+**Check Streets With GPS Tracks** compares recorded drives with the streets that are open to cars. The
+limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapillary.
+
+- **Which recordings count.** A recording is a drive when a tenth of its steps reach 25 km/h. One driver on
+  one day is one drive; for your own tracks, one file is one driver. Recordings are cut where 30 seconds or 150 m are missing.
+- **On a street.** A step is on a street within 18 m and 30 degrees, in a permitted direction. Only when
+  there is none is it compared with the closed direction.
+- **Wrong direction.** Two drives or more against a one-way street, on at least half of its length and
+  8 m or less beside it, and no drive in its direction since the first of them. Roundabouts are left out.
+- **Missing link.** Two drives or more go on from the end of a street to another street of the same level,
+  up to 40 m away. Motorways and trunk roads get no new junction.
+- **Missing street.** Two drives or more follow the same line for 60 m, mostly more than 20 m from every
+  street. The line lies in the middle of the drives and joins the streets at its ends. `sure` is 0 when OSM
+  has roadworks there, when it is in a car park, or when no end meets a street.
+- **Direction of what is added.** A new street is open only in the directions that were driven.
+- **Mapillary.** The tool reads the image positions of the
+  [`mly1_public` vector tiles](https://www.mapillary.com/developer/api-documentation), which are the original
+  GPS positions. The computed positions are map-matched, so they would not be independent of a map. No image is
+  downloaded and no user id is written. The [terms](https://www.mapillary.com/terms) exclude use in connection
+  with real-time navigation or route guidance and allow editing OpenStreetMap, so only proposals that your own
+  tracks support are applied to a file. The positions are CC BY-SA 4.0.
+
+**How good are the proposals?** With the Mapillary drives of Riyadh (2014 to 2026), streets with two drives
+were damaged in a copy of the OSM file and the proposals compared with the original. Of 360 one-way streets that
+were turned around, 154 were found, with 2 wrong proposals. Of 360 streets that were removed, 106 were found; 180
+of 199 proposed lines lay within 10 m of a removed street. The others are mostly beside a parallel street, where a
+drive cannot tell them apart. The test covers mainly larger roads, because few local streets have drives.
+
 ## Not included (yet)
 
 - Conditional turn restrictions.

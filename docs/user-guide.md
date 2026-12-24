@@ -314,6 +314,23 @@ direction of travel.
 Each trip has a line for the drive and one for the walk, and `total_min` is the time of both. The time
 to look for a free space is not included. The rules are in the [data model](data-model.md#parking).
 
+### Confirm and repair streets with GPS tracks
+
+If you have recorded drives, compare the streets with them before you create or update the network.
+
+1. Run **GPS Tracks** > **Check Streets With GPS Tracks** with the OSM file and your GPX files. Every
+   point needs a time.
+2. To add Mapillary, [register an application](https://www.mapillary.com/dashboard/developers) and give its
+   client token. Mapillary has few drives on local streets, so your own tracks help more.
+3. Look at **Output Driven Streets** (what the drives confirm) and **Output Proposed Repairs**.
+4. Turn on **Repair the Streets** to write a copy of the OSM file with the proposals that have `sure` = 1.
+   To choose them yourself, select proposals and run **Apply GPS Repairs**.
+5. Create or update the network from the repaired copy.
+
+Repairs that rest on Mapillary only are not applied, because of its [terms](https://www.mapillary.com/terms).
+Open `edit_url` and correct the street in OpenStreetMap: everyone gets the repair, and you get it with your
+next extract. The rules are in the [data model](data-model.md#gps-tracks).
+
 ### Add your own streets
 
 Does your city have newer streets, or better names, than OpenStreetMap? Merge them into the OSM
