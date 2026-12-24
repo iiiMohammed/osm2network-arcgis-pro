@@ -7,10 +7,12 @@
 ├── TimeZones                table, one row: the network's time zone (when set)
 ├── OSM_DailyProfiles        hourly speed factors by day (with historical traffic)
 ├── OSM_Roads_DailyProfiles  road directions linked to profiles (with historical traffic)
+├── Roads_Signposts_Streets  road edges of each exit sign (file geodatabase)
 └── OSM                      feature dataset (projected coordinate system)
     ├── Roads                line feature class, one feature per edge
     ├── Roads_Barriers       point feature class, barrier nodes on the roads (junction source)
     ├── Roads_Turns          turn feature class, restricted turns (turn source)
+    ├── Roads_Signposts      line feature class, exit signs for directions (file geodatabase)
     └── OSM_ND               network dataset
 ```
 
@@ -348,6 +350,33 @@ solve again with the first route as a **scaled-cost line barrier** (`BarrierType
 for another way ([ArcGIS Pro: Route input data types, LineBarriers](https://pro.arcgis.com/en/pro-app/latest/arcpy/network-analyst/route-input-data-types.htm)).
 The reported time of that route includes the scaling on streets it still shares with the first.
 `tests/arcgis/alternatives_test.py` checks both approaches in ArcGIS Pro.
+
+## Exit signs
+
+Driving directions name the exit and its destinations when OSM has them, for example
+"Take exit 12 ... toward Port". The signs are in Esri's
+[signpost schema](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/signposts.html):
+`Roads_Signposts` holds the text and `Roads_Signposts_Streets` the road edges of each sign.
+
+| Signpost field | OSM source |
+|---|---|
+| `ExitName` | `junction:ref` of the road that leaves, else `ref` of the `highway=motorway_junction` node when a link leaves a road that is not a link |
+| `Branch0`-`Branch9` | `destination:ref` (class 1, route number), then `destination:street` (class 0) |
+| `Toward0`-`Toward9` | `destination` |
+
+- The text is read as the OSM wiki defines it for [Key:destination](https://wiki.openstreetmap.org/wiki/Key:destination)
+  and [Key:junction:ref](https://wiki.openstreetmap.org/wiki/Key:junction:ref): the plain key on
+  one-way roads, `:forward` and `:backward` on two-way roads, and `;` between names.
+- Arabic and English names come from `destination:lang:ar` and `destination:lang:en` (also seen as
+  `destination:ar` and `destination:en`), with their language set. When one of them is missing, the plain
+  value is kept without a language.
+- A sign belongs to one approach and the road that leaves. It is written only where the driver
+  has another way out besides a U-turn.
+- Signs per lane (`destination:lanes`) and `destination_sign` relations are not used.
+- Coverage depends on OSM. In the pinned benchmark extracts of 19 December 2026 the tool writes 3,288 signs
+  in Dubai, 1,081 in Berlin, 249 in Riyadh and 9 in Al Khobar.
+- Exit signs need a file geodatabase. An existing network gets them with **Upgrade current
+  network** or **Create upgraded copy**. **Refresh existing network** reloads them if it has them.
 
 ## Barriers and traffic control
 

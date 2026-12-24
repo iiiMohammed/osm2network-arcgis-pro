@@ -20,6 +20,7 @@ from . import publishing as P
 from . import service_checks
 from . import routing_services as R
 from . import rules
+from . import signposts as G
 from . import lines as L
 from . import stations as S
 from . import template as T
@@ -313,17 +314,18 @@ def _insert_edges(fc, edge_list):
     InsertCursor), so no scratch feature class or Project tool is needed. Measured in
     ArcGIS Pro 3.8 it is as fast as a WKT insert into a WGS 84 feature class alone,
     with identical coordinates. Networks made by 0.1.x lack the newer fields:
-    write the ones they have (E.NEWER_FIELDS).
+    write the ones they have (E.NEWER_FIELDS). Returns the ObjectID of each edge.
     """
     _progress("Writing %d edges to %s" % (len(edge_list), _dataset_name(fc)))
+    oids = []
     have = {f.name.lower() for f in arcpy.ListFields(fc)}
     keep = [k for k, n in enumerate(E.FIELD_NAMES) if n not in E.NEWER_FIELDS or n.lower() in have]
     with arcpy.da.InsertCursor(fc, ["SHAPE@JSON"] + [E.FIELD_NAMES[k] for k in keep]) as cur:
         for e in edge_list:
             js = ('{"paths":[[' + ",".join("[%.8f,%.8f]" % c for c in e.coords)
                   + ']],"spatialReference":{"wkid":4326}}')
-            cur.insertRow([js] + [e.values[k] for k in keep])
-    return fc
+            oids.append(cur.insertRow([js] + [e.values[k] for k in keep]))
+    return oids
 
 
 def _new_roads_fc(fds, name, spatial_ref):
@@ -336,6 +338,42 @@ def _new_roads_fc(fds, name, spatial_ref):
 def extra_names(roads):
     """Paths of the barrier and turn feature classes that go with a roads feature class."""
     return roads + "_Barriers", roads + "_Turns"
+
+
+def signpost_names(roads):
+    """Paths of the signpost feature class (beside the roads) and its streets table (in the geodatabase)."""
+    gdb = os.path.dirname(os.path.dirname(roads))
+    return roads + "_Signposts", os.path.join(gdb, os.path.basename(roads) + "_Signposts_Streets")
+
+
+def _has_signposts(roads):
+    return all(arcpy.Exists(p) for p in signpost_names(roads))
+
+
+def _create_signposts(roads, spatial_ref):
+    """Empty signpost feature class and streets table, with the fields and indexes Esri documents."""
+    fc, table = signpost_names(roads)
+    arcpy.management.CreateFeatureclass(os.path.dirname(fc), os.path.basename(fc), "POLYLINE",
+                                        spatial_reference=spatial_ref)
+    _add_fields(fc, G.FIELDS)
+    arcpy.management.CreateTable(*os.path.split(table))
+    _add_fields(table, G.STREET_FIELDS)
+    for f in G.INDEXED:
+        arcpy.management.AddIndex(table, [f], "idx_" + f)
+
+
+def _write_signposts(roads, signposts, oids):
+    """Fill the empty signpost feature class and streets table. oids: the ObjectID of each road edge."""
+    fc, table = signpost_names(roads)
+    fcid = _edge_fcid(roads)
+    with arcpy.da.InsertCursor(fc, ["SHAPE@JSON"] + [f[0] for f in G.FIELDS]) as cur:
+        ids = [cur.insertRow(['{"paths":[[' + ",".join("[%.8f,%.8f]" % c for c in s.coords)
+                              + ']],"spatialReference":{"wkid":4326}}', *s.values]) for s in signposts]
+    with arcpy.da.InsertCursor(table, [f[0] for f in G.STREET_FIELDS]) as cur:
+        for sid, s in zip(ids, signposts):
+            for k, (edge, forward) in enumerate(s.maneuver, 1):
+                cur.insertRow([sid, k, fcid, oids[edge], *((0.0, 1.0) if forward else (1.0, 0.0))])
+    _msg("Exit signs: %d" % len(signposts))
 
 
 @contextmanager
@@ -400,14 +438,16 @@ def _write_extras(b_fc, t_fc, barriers, turns, spatial_ref):
 
 
 def _read_all(osm_file, profile=rules.DEFAULT_PROFILE):
-    """Ways, nodes, barriers (and traffic control) and turn restrictions of an OSM file."""
+    """Ways, nodes, barriers (and traffic control), turn restrictions and exit numbers of an OSM file."""
     _progress("Reading OSM ways and nodes")
     ways, ids, lons, lats = E.read_osm(osm_file, log=_msg)
     if not ways or not len(ids):
         raise arcpy.ExecuteError("No routable roads found in " + osm_file)
     _progress("Reading barriers, traffic signals, crossings and turn restrictions")
-    barriers, restrictions = E.read_extras(osm_file, ways, log=_msg, profile=profile, nodes=(ids, lons, lats))
-    return ways, ids, lons, lats, barriers, restrictions
+    exits = {}
+    barriers, restrictions = E.read_extras(osm_file, ways, log=_msg, profile=profile, nodes=(ids, lons, lats),
+                                           exits=exits)
+    return ways, ids, lons, lats, barriers, restrictions, exits
 
 
 def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
@@ -422,7 +462,7 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
     Returns the path of the roads feature class.
     """
     t0 = time.time()
-    ways, ids, lons, lats, barriers, restrictions = _read_all(osm_file, speed_profile)
+    ways, ids, lons, lats, barriers, restrictions, exits = _read_all(osm_file, speed_profile)
 
     edge_list = _make_edges(ways, ids, lons, lats, keep_connected, barriers, speed_profile, urban_density)
     turns = E.build_turns(edge_list, restrictions, log=_msg, strict=True)
@@ -439,15 +479,25 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
         if not overwrite:
             raise arcpy.ExecuteError("%s already exists. Turn on Overwrite or choose another name." % fds)
         arcpy.management.Delete(fds)
-    for name in [roads_name] + [os.path.basename(p) for p in extra_names(roads_name)]:
+    signpost_fc, signpost_table = signpost_names(roads)
+    if arcpy.Exists(signpost_table) and not arcpy.Exists(signpost_fc):
+        # the table is outside the feature dataset, so it stays when that is deleted
+        arcpy.management.Delete(signpost_table)
+    for name in [roads_name] + [os.path.basename(p) for p in extra_names(roads_name)
+                                + (signpost_fc, signpost_table)]:
         if arcpy.Exists(os.path.join(gdb, name)):
             # feature class names are unique across a whole geodatabase
             raise arcpy.ExecuteError("A feature class named %s already exists in %s. "
                                      "Use another geodatabase." % (name, gdb))
     arcpy.management.CreateFeatureDataset(gdb, fds_name, spatial_ref)
 
-    _insert_edges(_new_roads_fc(fds, roads_name, spatial_ref), edge_list)
+    oids = _insert_edges(_new_roads_fc(fds, roads_name, spatial_ref), edge_list)
     _load_extras(roads, barriers, turns, spatial_ref)
+    if _is_enterprise(gdb):
+        _msg("Exit signs are supported in file geodatabases only.")
+    else:
+        _create_signposts(roads, spatial_ref)
+        _write_signposts(roads, G.build(edge_list, ways, exits, log=_msg), oids)
     _msg("Roads written to %s in %.1f s" % (roads, time.time() - t0))
     return roads
 
@@ -536,6 +586,21 @@ def _time_zone_table(gdb, time_zone, replace=True):
     return table
 
 
+def _signpost_sources(roads):
+    return tuple(_plain(p) for p in signpost_names(roads))
+
+
+def _existing_signposts(roads):
+    return [p for p in signpost_names(roads) if arcpy.Exists(p)]
+
+
+def _owns_signposts(xml, roads):
+    """True if a network's template uses the signposts this toolbox writes for its roads."""
+    current = T.signpost_sources(xml)
+    return (current is not None and tuple(n.lower() for n in current)
+            == tuple(n.lower() for n in _signpost_sources(roads)) and _has_signposts(roads))
+
+
 def _has_routing_fields(roads, barriers):
     """Do not guess how to complete a partially customized schema."""
     states = set()
@@ -612,7 +677,8 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
         plain = lambda n: n.split(".")[-1] if n else n
         T.build_file(base_xml, out_xml, plain(source), time_zone=bool(time_zone),
                      junction_source=plain(junction_source), turn_source=plain(turn_source),
-                     traffic=bool(traffic), driving_side=driving_side or "Right", directed=directed, use_levels=use_levels)
+                     traffic=bool(traffic), driving_side=driving_side or "Right", directed=directed, use_levels=use_levels,
+                     signposts=_signpost_sources(roads) if _has_signposts(roads) else None)
         _msg("Driving side: %s (turn delays)" % (driving_side or "Right"))
 
         _progress("Creating the network dataset from the template")
@@ -681,6 +747,7 @@ def _replace_without_network(nd, gdb, sources, edge_list, roads, traffic, extend
     their sources, and avoids the row-by-row delete in an edit session) and
     writes the new roads straight into them. The caller then creates the
     network again from the template, with the same name, and builds it in full.
+    Returns the ObjectID of each new edge.
     """
     _progress("Replacing the roads in " + roads)
     arcpy.management.Delete(nd)
@@ -691,7 +758,7 @@ def _replace_without_network(nd, gdb, sources, edge_list, roads, traffic, extend
     if extend:
         _add_fields(roads, E.ROUTING_FIELDS)
         _add_fields(sources[1], E.CONTROL_FIELDS)
-    _insert_edges(roads, edge_list)
+    return _insert_edges(roads, edge_list)
 
 
 def _plain(path):
@@ -765,7 +832,7 @@ def _check_build(result, nd):
             raise arcpy.ExecuteError("Network build errors in %s. %s" % (nd, result.getMessage(i)))
 
 
-def _backup_network(folder, nd, sources, template, modes, zone, profiles):
+def _backup_network(folder, nd, sources, template, modes, zone, profiles, signposts=False):
     """Copy the feature dataset and its dependencies, then verify the recovery network."""
     if not folder or not os.path.isdir(folder):
         raise arcpy.ExecuteError("Choose an existing Backup Folder before upgrading the current network.")
@@ -785,6 +852,10 @@ def _backup_network(folder, nd, sources, template, modes, zone, profiles):
     tables = [T.TIME_ZONE_TABLE] if zone else []
     if profiles:
         tables += [T.TRAFFIC_PROFILES_TABLE, T.TRAFFIC_JOIN_TABLE]
+    if signposts:
+        fc, table = signpost_names(sources[0])
+        expected.append((fc, os.path.join(restored, _plain(fc))))
+        tables.append(_plain(table))
     expected += [(os.path.join(gdb, table), os.path.join(backup, table)) for table in tables]
     for original, copy in expected:
         if not arcpy.Exists(copy) or int(arcpy.management.GetCount(copy)[0]) != int(arcpy.management.GetCount(original)[0]):
@@ -805,18 +876,21 @@ def _widen_turns(source, capacity):
         raise arcpy.ExecuteError("Turn schema upgrade failed for " + source)
 
 
-def _copy_sources(target, fds_name, roads_name, sr, edges, barriers, turns, capacity, zone, profiles):
+def _copy_sources(target, fds_name, roads_name, sr, edges, barriers, turns, capacity, zone, profiles, signposts=None):
     """Create new sources only. No calls that overwrite a destination are allowed."""
     fds = os.path.join(target, fds_name)
-    names = [fds_name, roads_name, *extra_names(roads_name), T.TIME_ZONE_TABLE,
-             T.TRAFFIC_PROFILES_TABLE, T.TRAFFIC_JOIN_TABLE]
+    names = [fds_name, roads_name, *extra_names(roads_name), *_signpost_sources(os.path.join(fds, roads_name)),
+             T.TIME_ZONE_TABLE, T.TRAFFIC_PROFILES_TABLE, T.TRAFFIC_JOIN_TABLE]
     for name in names:
         if arcpy.Exists(os.path.join(target, name)):
             raise arcpy.ExecuteError("Target already contains " + name)
     arcpy.management.CreateFeatureDataset(target, fds_name, sr)
     roads = _new_roads_fc(fds, roads_name, sr)
-    _insert_edges(roads, edges)
+    oids = _insert_edges(roads, edges)
     _load_extras(roads, barriers, turns, sr, min_capacity=capacity)
+    if signposts is not None:
+        _create_signposts(roads, sr)
+        _write_signposts(roads, signposts, oids)
     add_indexes(roads)
     if zone:
         _time_zone_table(target, zone, replace=False)
@@ -845,7 +919,7 @@ def _build_replacement(nd, turns, enterprise, modes=None):
     return nd
 
 
-def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, folder):
+def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, folder, signposts=()):
     roads, b_fc, t_fc = sources
     fds = os.path.dirname(nd)
     gdb = os.path.dirname(fds)
@@ -858,7 +932,7 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
     _msg(("Preview Upgrade: " if preview else "") + action + " - " + nd)
     if not copy:
         owns_traffic = _owns_traffic(nd, roads)
-        _check_rebuild_locks(sources, gdb, owns_traffic, preview)
+        _check_rebuild_locks(sources + _existing_signposts(roads), gdb, owns_traffic, preview)
         if enterprise:
             _check_upgrade_owner(gdb, roads)
             _check_versions(fds, preview)
@@ -882,8 +956,22 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
             ferry_xml = T.upgrade_road_class(xml, _plain(roads))
             upgraded = T.upgrade_routing(ferry_xml, _plain(roads), _plain(b_fc), traffic,
                                          use_levels=extend or "<NetworkElevationModel>1</NetworkElevationModel>" in xml)
+            owned = _owns_signposts(xml, roads)
+            if _is_enterprise(target if copy and target else gdb):
+                signposts, signs = None, "not supported in enterprise geodatabases"
+                if copy:
+                    upgraded = T.set_signposts(upgraded, None)
+            elif not copy and T.signpost_sources(xml) and not owned:
+                signposts, signs = None, "keep the network's own signpost sources"
+            elif not copy and not owned and _existing_signposts(roads):
+                raise ValueError("%s or %s exists but the network does not use it. Rename it or create a separate "
+                                 "network." % _signpost_sources(roads))
+            else:
+                signs = "replace" if owned else "add"
+                upgraded = T.set_signposts(upgraded, _signpost_sources(roads))
         except ValueError as exc:
             raise arcpy.ExecuteError(str(exc)) from exc
+        _msg("Exit signs: " + signs + (" (%d)" % len(signposts) if signposts is not None else ""))
         _msg("RoadClass ferry directions: " + ("add" if xml != ferry_xml else "keep"))
         zone, profiles = _upgrade_tables(gdb, use_zone, traffic)
         if traffic:
@@ -905,13 +993,13 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
             f.write(upgraded)
         recovery = None
         if not copy:
-            recovery = _backup_network(folder, nd, sources, template, modes, zone, profiles)
-            _check_rebuild_locks(sources, gdb, owns_traffic)
+            recovery = _backup_network(folder, nd, sources, template, modes, zone, profiles, owned)
+            _check_rebuild_locks(sources + _existing_signposts(roads), gdb, owns_traffic)
         try:
             if copy:
                 _check_copy_target(gdb, target)
                 roads = _copy_sources(target, _plain(fds), _plain(roads), sr, edges,
-                                      barriers, turns, capacity, zone, profiles)
+                                      barriers, turns, capacity, zone, profiles, signposts)
                 fds = os.path.dirname(roads)
                 nd = os.path.join(fds, _plain(nd))
                 t_fc = extra_names(roads)[1]
@@ -919,9 +1007,14 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
             else:
                 if enterprise:
                     _unregister_versioned(fds)
-                _replace_without_network(nd, gdb, sources, edges, roads, owns_traffic, extend=extend)
+                own = _existing_signposts(roads) if signposts is not None else []
+                oids = _replace_without_network(nd, gdb, sources + own, edges, roads, owns_traffic, extend=extend)
                 _widen_turns(t_fc, capacity)
                 _load_extras(roads, barriers, turns, sr, replace=True)
+                if signposts is not None:
+                    if not own:
+                        _create_signposts(roads, sr)
+                    _write_signposts(roads, signposts, oids)
             if profiles:
                 _fill_traffic_join(nd, roads)
             arcpy.na.CreateNetworkDatasetFromTemplate(new_xml, fds)
@@ -978,7 +1071,7 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
             raise arcpy.ExecuteError("%s was not created by OSM2Network (missing fields: %s)"
                                      % (roads, ", ".join(missing)))
 
-        ways, ids, lons, lats, barriers, restrictions = _read_all(osm_file, speed_profile)
+        ways, ids, lons, lats, barriers, restrictions, exits = _read_all(osm_file, speed_profile)
         b_fc, t_fc = extra_names(roads)
         has_extras = arcpy.Exists(b_fc) and arcpy.Exists(t_fc)
         if not has_extras and (action != ACTION_REFRESH or arcpy.Exists(b_fc) or arcpy.Exists(t_fc)):
@@ -992,7 +1085,8 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
             if action != ACTION_REFRESH:
                 with arcpy.EnvManager(overwriteOutput=False, extent=None):
                     return _upgrade(nd, [roads, b_fc, t_fc], sr, edge_list, barriers, turns,
-                                    action, preview_upgrade, target_gdb, backup_folder)
+                                    action, preview_upgrade, target_gdb, backup_folder,
+                                    G.build(edge_list, ways, exits, log=_msg))
             _check_turn_capacity(t_fc, turns)
         else:
             _msg("This network has no barrier and turn sources; create it again to add them.")
@@ -1002,24 +1096,31 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         gdb = os.path.dirname(fds)
         sources = [roads] + ([b_fc, t_fc] if has_extras else [])
         traffic = _owns_traffic(nd, roads)
-        template = None
+        template, signed = None, False
         if in_place:
             _register_as_versioned(fds)
             _replace_in_network(gdb, sources, edge_list, barriers, turns if has_extras else (), sr)
         else:
-            _check_rebuild_locks(sources, gdb, traffic)
+            _check_rebuild_locks(sources + _existing_signposts(roads), gdb, traffic)
             template = os.path.join(tempfile.mkdtemp(prefix="osm2network_"), "network.xml")
             _progress("Saving the network's template")
             _export_template(nd, template)
+            with open(template, encoding="utf-8-sig") as f:
+                signed = _owns_signposts(f.read(), roads)
+            if not signed and not enterprise:
+                _msg("This network has no exit signs from OSM. An upgrade action adds them.")
             if traffic:
                 _check_traffic_source(template, gdb, roads, sources)
             if enterprise:
                 _unregister_versioned(fds)
         try:
             if template:
-                _replace_without_network(nd, gdb, sources, edge_list, roads, traffic)
+                own = _existing_signposts(roads) if signed else []
+                oids = _replace_without_network(nd, gdb, sources + own, edge_list, roads, traffic)
                 if has_extras:
                     _load_extras(roads, barriers, turns, sr, replace=True)
+                if signed:
+                    _write_signposts(roads, G.build(edge_list, ways, exits, log=_msg), oids)
             after = int(arcpy.management.GetCount(roads)[0])
             _msg("Edges: %d before, %d after" % (before, after))
             if traffic:

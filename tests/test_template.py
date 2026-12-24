@@ -353,3 +353,21 @@ def test_upgrade_routing_assigns_only_stock_costs_and_modes(traffic):
                    result.replace('Driving Strict', 'Walking Strict')):
         with pytest.raises(ValueError):
             T.upgrade_routing(custom, "Roads", "Controls", traffic)
+
+
+def test_signposts_are_optional_and_can_be_changed(built):
+    with open(BASE, encoding="utf-8-sig") as f:
+        base = f.read()
+    plain = T.build(base, "Roads")
+    assert "Signpost" not in plain and T.signpost_sources(plain) is None
+    names = ("Roads_Signposts", "Roads_Signposts_Streets")
+    signed = T.build(base, "Roads", signposts=names)
+    root = ET.fromstring(signed).find("NetworkDirections")
+    assert (root.findtext("SignpostFeatureClassName"), root.findtext("SignpostStreetsTableName")) == names
+    assert T.signpost_sources(signed) == names
+    assert T.set_signposts(plain, names) == T.set_signposts(signed, names) == signed
+    assert T.set_signposts(signed, None) == plain
+    # an export can hold empty elements
+    empty = plain.replace("<AttributeMappings", "<SignpostFeatureClassName></SignpostFeatureClassName>"
+                          "<SignpostStreetsTableName/><AttributeMappings", 1)
+    assert T.signpost_sources(empty) is None and T.set_signposts(empty, names) == signed
