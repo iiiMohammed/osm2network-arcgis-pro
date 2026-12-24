@@ -25,6 +25,7 @@ MAJOR = {"motorway", "trunk", "primary"}
 NO_NEW_JUNCTION = {"motorway", "motorway_link", "trunk"}   # never open a new junction on these
 TAKEN = ("name", "name:ar", "name:en", "maxspeed", rules.SPEED_TAG)   # user values that replace OSM's on a known street
 CELL = 30.0
+PAIRS = 1000000      # points with segments compared at once
 # what to look at first: 1 routes may be wrong, 2 the two sources disagree, 3 for information
 PRIORITY = {"new streets not connected": 1, "end not connected": 1, "near miss": 1, "joined in your data, not in OSM": 1,
             "OSM street ends near your street": 1, "passes over or under": 3, "class differs": 3,
@@ -111,33 +112,66 @@ class _Index(object):
         """Per point: (segment or -1, distance, position 0..1 along it)."""
         n = len(pts)
         seg, dist, pos = np.full(n, -1), np.full(n, np.inf), np.zeros(n)
-        groups = defaultdict(list)
-        for k, c in enumerate(np.floor(pts / CELL).astype(int).tolist()):
-            groups[tuple(c)].append(k)
+        if not n:
+            return seg, dist, pos
+        at = np.floor(pts / CELL).astype(int)
+        order = np.lexsort((at[:, 1], at[:, 0]))
+        at = at[order]
+        first = np.flatnonzero(np.r_[True, (at[1:] != at[:-1]).any(1)])
         r = int(math.ceil(maxd / CELL))
-        cos = math.cos(math.radians(angle))
-        for (i, j), ks in groups.items():
-            cand = self.around(i, j, r)
-            if ok is not None and len(cand):
-                cand = cand[ok[cand]]
-            if not len(cand):
-                continue
-            p, u, ln = pts[ks], self.dir[cand], self.len[cand]
-            dx, dy = p[:, :1] - self.s[cand, 0], p[:, 1:] - self.s[cand, 1]
-            along = dx * u[:, 0] + dy * u[:, 1]
-            t = np.minimum(np.maximum(along, 0), ln)
-            d = np.hypot(dx - u[:, 0] * t, dy - u[:, 1] * t)
-            if dirs is not None:   # beside the segment, not past its end: that would hide a gap
-                d = np.where(np.abs(along - t) <= OVERHANG, d, np.inf)
-            if dirs is not None:
-                d = np.where(np.abs(dirs[ks] @ u.T) >= cos, d, np.inf)
-            b = d.argmin(1)
-            rows = np.arange(len(ks))
-            good = d[rows, b] <= maxd
-            kk = np.array(ks)[good]
-            seg[kk], dist[kk] = cand[b[good]], d[rows, b][good]
-            pos[kk] = t[rows, b][good] / np.maximum(ln[b[good]], 1e-9)
+        cands = [self.around(i, j, r) for i, j in at[first].tolist()]
+        sizes = np.array([len(c) for c in cands])
+        pairs = np.cumsum(sizes * np.diff(np.r_[first, n]))
+        cos, lo = math.cos(math.radians(angle)), 0
+        while lo < len(first):      # whole squares, up to about PAIRS pairs at a time to bound the memory
+            hi = max(lo + 1, int(np.searchsorted(pairs, (pairs[lo - 1] if lo else 0) + PAIRS, "right")))
+            ks = order[first[lo]:first[hi] if hi < len(first) else n]
+            square = np.repeat(np.arange(hi - lo), np.diff(np.r_[first[lo:hi], first[lo] + len(ks)]))
+            self._nearest(pts, maxd, dirs, cos, ok, ks, square, cands[lo:hi], sizes[lo:hi], seg, dist, pos)
+            lo = hi
         return seg, dist, pos
+
+    def _nearest(self, pts, maxd, dirs, cos, ok, ks, square, cands, sizes, seg, dist, pos):
+        """nearest() of the points ks, which lie in the given squares: every point with every segment around it."""
+        many = sizes[square]
+        total = int(many.sum())
+        if not total:
+            return
+        k = np.repeat(ks, many)
+        begin = np.cumsum(sizes) - sizes
+        g = np.concatenate(cands)[np.arange(total) + np.repeat(begin[square] - (np.cumsum(many) - many), many)]
+
+        def only(keep, *arrays):
+            keep = np.flatnonzero(keep)
+            return [x[keep] for x in arrays]
+
+        if ok is not None:
+            g, k = only(ok[g], g, k)
+        ux, uy = self.dir[g, 0], self.dir[g, 1]
+        if dirs is not None:
+            g, k, ux, uy = only(np.abs(dirs[k, 0] * ux + dirs[k, 1] * uy) >= cos, g, k, ux, uy)
+        dx, dy = pts[k, 0] - self.s[g, 0], pts[k, 1] - self.s[g, 1]
+        along = dx * ux + dy * uy
+        t = np.minimum(np.maximum(along, 0), self.len[g])
+        dx, dy = dx - ux * t, dy - uy * t
+        d = dx * dx + dy * dy
+        near = d <= (maxd + 0.001) ** 2
+        if dirs is not None:   # beside the segment, not past its end: that would hide a gap
+            near &= np.abs(along - t) <= OVERHANG
+        g, k, t, dx, dy, d = only(near, g, k, t, dx, dy, d)
+        if not len(k):
+            return
+        # the nearest segment of each point, the first one of equals; hypot is slow, so only for the closest
+        first = np.flatnonzero(np.r_[True, k[1:] != k[:-1]])
+        least = np.repeat(np.minimum.reduceat(d, first), np.diff(np.r_[first, len(k)]))
+        g, k, t, dx, dy = only(d <= least * (1 + 1e-9) + 1e-18, g, k, t, dx, dy)
+        d = np.hypot(dx, dy)
+        order = np.lexsort((d, k))      # stable
+        best = order[np.r_[True, k[order][1:] != k[order][:-1]]]
+        best = best[d[best] <= maxd]
+        k, g = k[best], g[best]
+        seg[k], dist[k] = g, d[best]
+        pos[k] = t[best] / np.maximum(self.len[g], 1e-9)
 
 
 def norm_name(s):
