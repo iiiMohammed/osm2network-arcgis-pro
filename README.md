@@ -22,8 +22,8 @@ routing service.
 
 - **Runs inside ArcGIS Pro.** Built-in OSM readers, no Docker, no extra Python packages.
 - **Create and update.** Build a network or refresh roads from a newer extract.
-  [Preview an upgrade](docs/user-guide.md#preview-and-apply-an-upgrade) to add ferry directions
-  or support longer turn restrictions. Upgrade at the same path with a recovery backup or
+  [Preview an upgrade](docs/user-guide.md#preview-and-apply-an-upgrade) to adopt endpoint levels, strict modes,
+  directed controls and [segment keys](docs/data-model.md#segment-history). Upgrade at the same path with a recovery backup or
   build a separate copy.
 - **Routing rules.** The network uses access tags, one-way streets,
   [turn restrictions](docs/data-model.md#turn-restrictions), [ferry crossings](docs/data-model.md#ferries)
@@ -153,6 +153,10 @@ Esri licensing pages above and have not been run separately.
 | **Check OSM Network** | Solves random routes per travel mode and reports the success rate; can save the routes | yes |
 | **Publish OSM Routing Services** | Previews and publishes independent or Portal routing services, stages a .sd or validates an existing NAServer | yes |
 | **Check OSM Data Quality** | Reports name (Arabic and English), speed limit, lane and one-way coverage, islands, dead ends, near misses, crossings without a shared node, turn movements by mode, the effect of closed barriers and suspect one-way roads in an OSM file; can save the problems as points | no |
+| **Stations** > **Import OSM Stations** | Writes metro, train, tram and bus stations, entrances and bus stops as points | no |
+| **Stations** > **Import OSM Transit Lines** | Writes metro, train, tram and bus lines with their stops in travel order (no times) | no |
+| **Stations** > **Order Stops Along Lines** | Puts the stops of your own transit data in travel order along its lines | no |
+| **Stations** > **Find Nearest Stations** | Finds the nearest stations of each origin on foot, by car or by bicycle and saves the routes | yes |
 | **Step by step** > **1. Download OSM Extract** | Downloads an `.osm.pbf` file from a URL | no |
 | **Step by step** > **2. Import OSM Roads** | Reads the OSM file and writes a routable road feature class | no |
 | **Step by step** > **3. Add OSM Attribute Indexes** | Indexes the fields the network reads | no |
@@ -264,11 +268,13 @@ How the tools work inside is in [docs/how-it-works.md](docs/how-it-works.md).
   not use live traffic or evaluate time-dependent access (`access:conditional`, `opening_hours`).
 - [Car speeds](docs/data-model.md#speeds) are estimates. Generic starts from 80% of a parsed
   speed limit or an OSRM road class default. For `maxspeed=none`, Generic starts at 112 km/h.
-  Saudi Arabia uses measured speeds by road class and area, even on tagged roads. Both
+  Saudi Arabia uses measured speeds by road class, even on tagged roads. Both
   profiles apply surface and track type caps and store the parsed limit in `maxspeed_kph`
   when available.
-- Roads connect at shared OSM nodes. The toolbox does not use elevation or `layer` to connect
-  or separate roads at bridges and tunnels.
+- **Use Endpoint Levels** separates coincident endpoints with different OSM node IDs.
+  Shared nodes connect, including ramps. Incorrect source topology still needs review.
+  [Strict modes](docs/data-model.md#strict-access) can leave a destination unreachable.
+  Check the located stop against a known public entrance.
 - The built-in OSM readers use Python. [Large extracts](docs/performance.md) can take minutes
   to process and use several GB of memory. Clip the extract to your area with `osmium extract`
   if needed.
@@ -309,8 +315,8 @@ Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the
 
 OSM2Network is an independent implementation for ArcGIS Pro. Generic uses defaults from
 [OSRM](https://github.com/Project-OSRM/osrm-backend). Saudi Arabia uses
-[OpenStreetMapSpeeds](https://github.com/OpenStreetMapSpeeds/schema) measurements and
-[Valhalla](https://github.com/valhalla/valhalla) road density classes. See [NOTICE](NOTICE).
+[OpenStreetMapSpeeds](https://github.com/OpenStreetMapSpeeds/schema) measurements. Urban areas and
+road classes follow [Valhalla](https://github.com/valhalla/valhalla). See [NOTICE](NOTICE).
 
 Map data in the screenshots and in the test extract is © OpenStreetMap contributors, available
 under the [Open Database License](https://www.openstreetmap.org/copyright). Networks you build

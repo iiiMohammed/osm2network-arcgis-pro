@@ -88,7 +88,7 @@ Esri licensing pages above and have not been run separately.
 2. Extract the ZIP to a local folder, for example `C:\GIS`. You get:
 
    ```
-   C:\GIS\osm2network-arcgis-pro-0.6.1
+   C:\GIS\osm2network-arcgis-pro-0.7.0
    ├── OSM2Network.pyt      the toolbox you add to ArcGIS Pro
    ├── osm2network\         the code the toolbox uses: keep it next to the .pyt
    ├── docs\                this guide and the reference pages
@@ -190,10 +190,10 @@ database connection file (`.sde`). See [Enterprise geodatabases](enterprise-geod
    | Overwrite Existing Feature Dataset | Tick to replace an earlier run in the same geodatabase |
    | Keep Only the Largest Connected Network | Leave ticked. It stops routes from failing on small isolated pieces of road. See [how it works](how-it-works.md#largest-connected-network) |
    | Time Zone | The Windows time zone of the roads, for example `Arab Standard Time` for Saudi Arabia. Times of day in analyses are read in this time zone. Default `UTC` |
-   | Car Speed Profile | `Generic` (default) uses 80% of the tagged speed limit or a road class default. `Saudi Arabia` uses [measured speeds by road class and area](data-model.md#speeds), even on roads with `maxspeed` |
+   | Car Speed Profile | `Generic` (default) uses 80% of the tagged speed limit or a road class default. `Saudi Arabia` uses [measured speeds by road class](data-model.md#speeds), even on roads with `maxspeed` |
    | Driving Side | Choose **Right** (default) or **Left** for the whole network. This determines which [turns cross oncoming traffic](data-model.md#network-dataset). |
    | Traffic Profiles (CSV) | Leave empty for time-independent speeds. For [historical traffic](traffic-profiles.md), use a file geodatabase, set the roads’ time zone and supply 168 hourly values, one for each hour of the week. |
-   | Slow Untagged Roads in Urban Areas | In `Generic`, leave this checked to reduce speeds on untagged urban roads. `Saudi Arabia` always uses [road density](data-model.md#urban-density) |
+   | Slow Untagged Roads in Urban Areas | In `Generic`, leave this checked to reduce speeds on untagged urban roads. `Saudi Arabia` does not use it. See [Urban density](data-model.md#urban-density) |
 
 3. Click **Run**. When the tool finishes, the network dataset is added to the map.
 
@@ -278,6 +278,27 @@ print(result.solveSucceeded)
 **As a service:** share the network dataset as a routing service on ArcGIS Enterprise. Follow
 Esri's documentation for your Enterprise version.
 
+### Find the nearest station
+
+1. Run **Stations** > **Import OSM Stations** on the same OSM file. Use the original extract: one
+   that was filtered to roads has no stations.
+2. Run **Stations** > **Find Nearest Stations** with the network, your origin points and the
+   stations. Choose the travel mode, how many stations to find and, if you like, a time limit.
+
+Each route ends at the best entrance of the station, or at the bus stop. Check `origin_gap` and
+`end_gap` in the result: a large value means that OpenStreetMap has no road or path there. The
+rules are in the [data model](data-model.md#stations).
+
+### Show the lines of the stations
+
+Run **Stations** > **Import OSM Transit Lines** on the same OSM file. It writes each direction of a
+line, and the stops of each line in travel order. Join its stops to the stations with the `station`
+field to see which lines serve a station. The lines have no times.
+
+If OpenStreetMap has no stops for your bus lines and you have the agency's lines and stops, run
+**Stations** > **Order Stops Along Lines** on them. Each direction must be one line, drawn in the
+direction of travel.
+
 ## Step 8. Update the network with newer data
 
 Open **Update OSM Network Dataset**. Select **Network Dataset to Update** and a **New OSM File**
@@ -286,10 +307,23 @@ network option unless you intend to change how the tool calculates speeds or acc
 
 ### Choose an update action
 
+New imports store the OSM node identifiers and endpoint levels. **Use Endpoint Levels**
+is on by default in Create and Build. Clear it only to reproduce horizontal endpoint
+connectivity. When upgrading an older network, Preview lists the new fields and modes.
+Upgrading a current network retains its choice of connectivity. Refreshing an old network
+keeps its original costs and schema. Build on pre-0.7 roads also retains legacy behavior.
+
+Before replacing any roads, [export a segment snapshot](data-model.md#segment-history)
+if the network supports it. Save local edits separately. Compare public entrances, stop
+locations and both reachable and prohibited movements after any change. Confirm
+the service still references the same source, stop affected readers for exclusive
+maintenance, keep the data store registered and use the recovery copy if validation fails.
+A copied service needs its own data update.
+
 | Update Action | When to use it | What changes |
 |---|---|---|
 | **Refresh existing network** (default) | The roads changed and the network definition still fits | Replaces OSM data at the same path and keeps the existing definition and travel modes |
-| **Upgrade current network** | You need ferry directions or more turn slots at the existing path | Checks a recovery backup, upgrades the definition and reloads the OSM data |
+| **Upgrade current network** | You need new fields, modes or turn slots at the existing path | Checks a recovery backup, upgrades the definition and reloads the OSM data |
 | **Create upgraded copy** | You want to compare results before switching over | Writes the upgraded network in a separate geodatabase and leaves the original in place |
 
 All three actions load roads, barriers and turn restrictions from the extract into the
@@ -338,7 +372,7 @@ and profile to match the network.
 ```python
 import arcpy
 
-arcpy.ImportToolbox(r"C:\GIS\osm2network-arcgis-pro-0.6.1\OSM2Network.pyt")
+arcpy.ImportToolbox(r"C:\GIS\osm2network-arcgis-pro-0.7.0\OSM2Network.pyt")
 plan = arcpy.osm2network.UpdateOSMNetworkDataset(
     r"C:\GIS\AlKhobar\AlKhobar.gdb\OSM\OSM_ND",
     r"C:\GIS\AlKhobar\alkhobar-new.osm.pbf",

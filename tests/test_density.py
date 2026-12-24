@@ -77,14 +77,13 @@ def test_urban_density_slows_only_untagged_edges():
     assert all(on[k] == off[k] == 32.0 for k in tagged)
 
 
-def test_saudi_speed_uses_start_node_density_at_each_split(monkeypatch):
-    # The Generic urban switch and maxspeed must not override the Saudi table.
+def test_saudi_speed_does_not_depend_on_density(monkeypatch):
+    def fail(*_):
+        raise AssertionError("density is not needed")
+    monkeypatch.setattr(D, "relative_density", fail)
     nodes = np.arange(1, 6)
     ways = [(9, {"highway": "primary", "maxspeed": "80"}, nodes)]
-    densities = np.array([5, 6, 10, 11, 15], dtype=np.int8)
-    monkeypatch.setattr(D, "relative_density", lambda *args: densities)
-    for enabled in (False, True):
-        edges = list(E.build_edges(ways, nodes, nodes * 0.001, np.zeros(5), split_at=[2, 3, 4],
-                                   profile="Saudi Arabia", urban_density=enabled))
-        assert [e.values[E.FIELD_NAMES.index("car_kph")] for e in edges] == [66, 44, 44, 30]
-        assert all(e.values[E.FIELD_NAMES.index("maxspeed_kph")] == 80 for e in edges)
+    edges = list(E.build_edges(ways, nodes, nodes * 0.001, np.zeros(5), split_at=[2, 3, 4],
+                               profile="Saudi Arabia", urban_density=True))
+    assert [e.values[E.FIELD_NAMES.index("car_kph")] for e in edges] == [66] * 4
+    assert all(e.values[E.FIELD_NAMES.index("maxspeed_kph")] == 80 for e in edges)

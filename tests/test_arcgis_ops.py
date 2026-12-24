@@ -65,6 +65,8 @@ def test_unknown_update_method_does_not_fall_back_to_rebuild(ops):
 def test_rebuild_checks_sources_before_schema_changes(ops, monkeypatch, busy, enterprise):
     api = ops.arcpy
     api.CheckExtension.return_value = "Available"
+    api.ListFields.side_effect = lambda fc: [SimpleNamespace(name=f[0].upper()) for f in (
+        ops.E.FIELDS if fc == "roads" else ops.E.BARRIER_FIELDS)]
     gdb = "city.sde" if enterprise else "city.gdb"
     nd = os.path.join(gdb, "OSM", "OSM_ND")
     sources = ["roads", "barriers", "turns"]
@@ -207,6 +209,72 @@ def test_oversized_turn_stops_before_overwrite(ops, monkeypatch):
     ops.arcpy.management.CreateFeatureDataset.assert_not_called()
 
 
+def test_legacy_road_insert_filters_fields_without_reordering_values(ops):
+    api = ops.arcpy
+    additions = {f[0] for f in ops.E.ROUTING_FIELDS}
+    old = [name for name in ops.E.FIELD_NAMES if name not in additions]
+    api.ListFields.return_value = [SimpleNamespace(name=n.upper()) for n in reversed(old)]
+    row = SimpleNamespace(values=ops.E.FIELD_NAMES, coords=[(1.0, 2.0), (3.0, 4.0)])
+    ops._insert_edges("roads", [row])
+    cursor = api.da.InsertCursor
+    cursor.assert_called_once_with("roads", ["SHAPE@JSON"] + old)
+    assert cursor.return_value.__enter__.return_value.insertRow.call_args.args[0][1:] == old
+
+
+def test_partial_new_schema_stops_before_replacing_network(ops):
+    ops.arcpy.Exists.return_value = True
+    ops.arcpy.ListFields.return_value = [SimpleNamespace(name="FT_DELAY")]
+    with pytest.raises(RuntimeError, match="Partial routing schema"):
+        ops._has_routing_fields("roads", "points")
+    ops.arcpy.management.Delete.assert_not_called()
+
+
+def test_profile_join_uses_directional_approach_time(ops, monkeypatch):
+    api = ops.arcpy
+    monkeypatch.setattr(ops, "_edge_fcid", lambda _: 8)
+    api.ListFields.return_value = [SimpleNamespace(name=name) for name in ("FT_DELAY", "TF_DELAY")]
+    api.da.SearchCursor.return_value.__enter__.return_value = [(4, 1, "B", 1, 500, "primary", 30, 0)]
+    assert ops._fill_traffic_join("nd", "roads") == 2
+    cursor = api.da.InsertCursor.return_value.__enter__.return_value
+    assert [row.args[0][:5] for row in cursor.insertRow.call_args_list] == [
+        [8, 4, 0, 1, 20], [8, 4, 1, 0, 30]]
+
+
+@pytest.mark.parametrize("method", ["Rebuild", "In place"])
+def test_refresh_blocks_partial_source_schema_before_edit_session(ops, monkeypatch, method):
+    api = ops.arcpy
+    api.CheckExtension.return_value = "Available"
+    old = [f for f in ops.E.FIELDS if f not in ops.E.ROUTING_FIELDS]
+    api.ListFields.side_effect = lambda fc: [SimpleNamespace(name=f[0]) for f in (
+        old + [("ft_delay",)] if fc == "roads" else ops.E.BARRIER_FIELDS)]
+    monkeypatch.setattr(ops, "_line_source", lambda _: "roads")
+    monkeypatch.setattr(ops, "_read_all", lambda *_: ([],) * 6)
+    with pytest.raises(RuntimeError, match="Partial routing schema"):
+        ops.update_network(os.path.join("test.sde", "OSM", "Network"), "new.osm", method=method)
+    api.da.Editor.assert_not_called()
+    api.management.Delete.assert_not_called()
+    api.management.UnregisterAsVersioned.assert_not_called()
+
+
+@pytest.mark.parametrize("traffic", [True, False])
+def test_refresh_does_not_rewrite_another_networks_traffic(ops, tmp_path, traffic):
+    xml = tmp_path / "template.xml"
+    xml.write_text("<Data xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance'>"
+                   "<EdgeFeatureSources><EdgeFeatureSource><Name>Roads</Name></EdgeFeatureSource>"
+                   "</EdgeFeatureSources>" + (ops.T.traffic_data() if traffic else "") + "</Data>")
+    api = ops.arcpy
+    api.Exists.return_value = True
+    api.Describe.return_value.DSID = 15
+    api.da.SearchCursor.return_value.__enter__.return_value = [(15,), (25,)]
+    with pytest.raises(RuntimeError, match="Traffic"):
+        ops._check_traffic_source(xml, "shared.gdb", "Roads", ["Roads"])
+    api.management.TruncateTable.assert_not_called()
+    api.management.Delete.assert_not_called()
+    if traffic:
+        api.da.SearchCursor.return_value.__enter__.return_value = [(15,), (15,)]
+        ops._check_traffic_source(xml, "shared.gdb", "Roads", ["Roads"])
+
+
 def _edge(ops):
     return ops.E.Edge([(50.0, 26.0), (50.1, 26.0)], tuple(range(len(ops.E.FIELD_NAMES))))
 
@@ -260,3 +328,94 @@ def test_rebuild_empties_only_its_own_traffic_table(ops, monkeypatch, traffic):
     ops._replace_without_network("nd", "city.gdb", ["roads"], [], "roads", traffic)
     emptied = [c.args[0] for c in ops.arcpy.management.TruncateTable.call_args_list]
     assert emptied == ["roads"] + ([os.path.join("city.gdb", ops.T.TRAFFIC_JOIN_TABLE)] if traffic else [])
+
+
+def _nearest(ops, routes, count=1, types=("Metro",), matrix=(), extra=(), restrictions=(), max_minutes=None):
+    """Run nearest_stations with the rows of its three solvers; returns (solvers, inserted rows, result)."""
+    api = ops.arcpy
+    points = [(1, "p1", "node/1", "A", None, None, "Metro", "entrance", "1"),
+              (2, "p2", "node/1", "A", None, None, "Metro", "entrance", "2"),
+              (3, "p3", "node/9", "B", None, None, "Metro; Train", "station", None),
+              (4, "p4", "node/7", None, None, None, "Bus", "stop", None),
+              (5, "p5", "node/8", "C", None, None, "Metro", "station", None)]
+    api.ListFields.return_value = [SimpleNamespace(name=n) for n in ops.S.FIELD_NAMES]
+    cursors = [MagicMock(), MagicMock()]
+    cursors[0].__enter__.return_value = points
+    cursors[1].__enter__.return_value = [(10, "o10"), (11, "o11")]
+    api.da.SearchCursor.side_effect = cursors
+    api.CheckExtension.return_value = "Available"
+    api.nax.GetTravelModes.return_value = {"Walking": SimpleNamespace(
+        attributeParameters={("Walking: Avoid Private Roads", "Restriction Usage"): 5}, restrictions=list(restrictions))}
+    solvers = []
+    for name, rows in (("ClosestFacility", routes), ("OriginDestinationCostMatrix", matrix), ("Route", extra)):
+        solver = getattr(api.nax, name).return_value
+        solver.solve.return_value.solverMessages.return_value = []
+        solver.solve.return_value.searchCursor.return_value.__enter__.return_value = rows
+        solvers.append(solver)
+    ops._gap = lambda *_: 0.0
+    result = ops.nearest_stations("nd", "origins", "stations", "gdb/out", count=count, types=types, max_minutes=max_minutes)
+    cursor = api.da.InsertCursor.return_value.__enter__.return_value
+    return solvers, [c.args[0] for c in cursor.insertRow.call_args_list], result
+
+
+def _inserted(solver):
+    return [c.args[0] for c in solver.insertCursor.return_value.__enter__.return_value.insertRow.call_args_list]
+
+
+AVOID = ["Walking: Not Allowed", "Walking: Avoid Private Roads"]
+
+
+def test_nearest_stations_keeps_the_best_entrance_of_each_station(ops):
+    routes = [("10", "2", 3.0, 0.25, "r1"), ("10", "1", 4.0, 0.33, "r2"), ("10", "3", 9.0, 0.75, "r3")]
+    solvers, rows, result = _nearest(ops, routes, count=2)
+    assert solvers[0].defaultTargetFacilityCount == 3  # both entrances of A, then B
+    assert [(r[0], r[1], r[2], r[8], r[10], r[11]) for r in rows] == [
+        (10, 1, "node/1", "2", 3.0, 250.0), (10, 2, "node/9", None, 9.0, 750.0)]
+    assert result == (1, 2)
+    assert "1 origins reach no station" in ops.arcpy.AddWarning.call_args.args[0]
+    assert not solvers[1].solve.called  # the mode avoids nothing
+
+
+def test_nearest_stations_finds_a_faster_station_over_a_road_to_avoid(ops):
+    routes = [("10", "2", 3.0, 0.25, "r1"), ("10", "1", 4.0, 0.33, "r2"), ("10", "3", 9.0, 0.75, "r3")]
+    matrix = [("10", "1", 2.0), ("10", "2", 3.0), ("10", "5", 7.0), ("10", "3", 9.0)]
+    solvers, rows, _ = _nearest(ops, routes, 2, matrix=matrix, extra=[("10_5", 8.0, 0.6, "r5")], restrictions=AVOID)
+    assert ops.arcpy.nax.TravelMode.return_value.restrictions == ["Walking: Not Allowed"]
+    assert _inserted(solvers[1])[0] == ("10", pytest.approx(9.001), "o10")  # only as far as the second station
+    assert _inserted(solvers[2]) == [("10_5", 1, "o10"), ("10_5", 2, "p5")]
+    assert [(r[1], r[2], r[10]) for r in rows] == [(1, "node/1", 3.0), (2, "node/8", 8.0)]
+
+
+def test_nearest_stations_applies_the_time_limit_to_the_real_time(ops):
+    routes = [("10", "2", 3.0, 0.25, "r1"), ("10", "3", 9.0, 0.75, "r3")]
+    solvers, rows, result = _nearest(ops, routes, 2, restrictions=AVOID, max_minutes=5)
+    assert _inserted(solvers[1])[0][1] == pytest.approx(5.001)
+    assert [r[2] for r in rows] == ["node/1"] and result == (1, 2)
+
+
+def test_nearest_stations_ignores_other_types(ops):
+    solvers, _, _ = _nearest(ops, [])
+    assert [r[0] for r in _inserted(solvers[0])] == ["1", "2", "3", "5", "10", "11"]
+
+
+def _order(ops, line_rows, stop_rows, **kw):
+    cursors = [MagicMock(), MagicMock()]
+    cursors[0].__enter__.return_value, cursors[1].__enter__.return_value = line_rows, stop_rows
+    ops.arcpy.da.SearchCursor.side_effect = cursors
+    ops.order_line_stops("lines", ["no", "dir"], "stops", ["no", "dir"], "gdb/out", "name", **kw)
+    cursor = ops.arcpy.da.InsertCursor.return_value.__enter__.return_value
+    return [c.args[0] for c in cursor.insertRow.call_args_list]
+
+
+def test_order_line_stops_matches_numbers_and_text(ops):
+    line = [[SimpleNamespace(X=46.70, Y=24.7), SimpleNamespace(X=46.71, Y=24.7)]]
+    rows = _order(ops, [(line, 250.0, 1)], [(7, (46.708, 24.6999), "250", "1", "B"), (8, (46.702, 24.6999), "250", "1", None),
+                                            (9, (46.702, 24.7), None, "1", "C")])
+    assert [r[:5] for r in rows] == [("250 / 1", 1, 8, None, 1), ("250 / 1", 2, 7, "B", 1)]
+    assert "1 stops are left out: 1 name no line" in ops.arcpy.AddWarning.call_args.args[0]
+
+
+def test_order_line_stops_needs_one_feature_per_direction(ops):
+    line = [[SimpleNamespace(X=46.70, Y=24.7), SimpleNamespace(X=46.71, Y=24.7)]]
+    with pytest.raises(RuntimeError, match="Two features have the line 1 / 1"):
+        _order(ops, [(line, 1, 1), (line, 1, 1)], [])

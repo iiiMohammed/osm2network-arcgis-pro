@@ -85,7 +85,7 @@ def main(osm_file, work, profile="Generic"):
     modes = sorted(arcpy.nax.GetTravelModes(nd).keys())
     result["travel_modes"] = modes
     assert modes == sorted(["Driving", "Walking", "Cycling", "Driving Distance", "Driving Avoiding Highways",
-                            "Driving With Hierarchy"]), modes
+                            "Driving With Hierarchy", "Driving Strict", "Walking Strict", "Cycling Strict"]), modes
 
     routes = os.path.join(gdb, "CheckRoutes")
     arcpy.osm2network.CheckOSMNetwork(nd, 50, 42, routes)

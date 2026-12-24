@@ -63,7 +63,7 @@
       "region": "gcc-states",
       "halo_km": 5,
       "pbf_sha256": "88b75f37d2edeb553cc401a82a2f8fb9fe3071a85497b9f2bafaecc9c061d1b4",
-      "od_sha256": "7c49386adedbb1a977bd24f4913de53a423696665426224b185ad533837a1823",
+      "od_sha256": "b66e49f9ab2b32f247a55cca5f5a1b43195d3be2b934d92c58507da88f50fd11",
       "core": {
         "restriction": 88,
         "ferry_way": 0,
@@ -86,7 +86,7 @@
       "region": "gcc-states",
       "halo_km": 5,
       "pbf_sha256": "b50bc4936cae29e3b36f00bd92749f88dcc980b4b4286d01f0e00f27aee5ab29",
-      "od_sha256": "8b3b563511a467c9ec1e26bd6be3f33b07deaf126692d394b5528d16d85109e9",
+      "od_sha256": "0e8b2cc3018999659cdd04a639d0def2c711c879c73c5e4fde5667fe66555867",
       "core": {
         "restriction": 331,
         "ferry_way": 0,

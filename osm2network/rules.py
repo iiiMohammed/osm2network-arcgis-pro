@@ -11,11 +11,11 @@ import re
 #   table; a tagged maxspeed gives speed_reduction (0.8) x maxspeed, maxspeed=none 140 km/h
 #   (maxspeed_table "none"). Untagged roads in urban areas are slower (URBAN_FACTORS).
 # - "Saudi Arabia": OpenStreetMapSpeeds (github.com/OpenStreetMapSpeeds/schema,
-#   default_speeds.json, MIT), speeds measured from public GPS traces, using area classes
-#   from Valhalla (src/mjolnir/speed_assigner.h, SpeedAssigner::FromConfig): the rural,
-#   suburban or urban table by the road density of the edge's first node, then by road
-#   class, link type (signposted exit or turning link) and roundabout; the speed replaces
-#   any tagged maxspeed.
+#   default_speeds.json, MIT), speeds measured from public GPS traces: the "rural" table by
+#   road class, link type (signposted exit or turning link) and roundabout, everywhere. The
+#   speed replaces any tagged maxspeed. The suburban and urban tables are not used: against
+#   GPS drives in Al Khobar and Riyadh they gave times about 50% too long
+#   (docs/quality-and-benchmark.md, "Check travel times against GPS tracks").
 OSRM_SPEEDS = {
     "motorway": 90, "motorway_link": 45, "trunk": 85, "trunk_link": 40, "primary": 65, "primary_link": 30,
     "secondary": 55, "secondary_link": 25, "tertiary": 40, "tertiary_link": 20, "unclassified": 25,
@@ -30,38 +30,20 @@ VALHALLA_CLASS = {
     "secondary": 3, "secondary_link": 3, "tertiary": 4, "tertiary_link": 4, "unclassified": 5,
     "residential": 6, "living_street": 6, "service": 7,
 }
-# speed_assigner.h: suburban above kMinSuburbanDensity (5), urban above kMaxSuburbanDensity (10)
-URBAN_DENSITY = 8           # kMaxRuralDensity: Generic urban factors above this
-SUBURBAN_DENSITY = 5
-URBAN_SPEEDS_DENSITY = 10
+URBAN_DENSITY = 8           # speed_assigner.h kMaxRuralDensity: Generic urban factors above this
 # a link with signposting is an exit (Valhalla sets the sign flag from destination tags)
 SIGN_TAGS = ("destination", "destination:ref", "destination:street", "destination:ref:to", "junction:ref")
-# OpenStreetMapSpeeds default_speeds.json: the world entry (no country) and Saudi Arabia (SA).
+# OpenStreetMapSpeeds default_speeds.json, "rural" tables: the world entry (no country) and
+# Saudi Arabia (SA).
 # Arrays: way = motorway..service (8), link_* = motorway..tertiary (5), roundabout (8).
 # The toolbox uses the world value for each missing entry in the SA table.
 MEASURED_SPEEDS = {
-    "": {
-        "rural": {"way": [99, 62, 51, 44, 33, 23, 16, 8], "link_exiting": [48, 42, 41, 39, 36],
-                  "link_turning": [47, 31, 33, 28, 24], "roundabout": [46, 31, 24, 23, 22, 22, 17, 11],
-                  "driveway": 11, "alley": 8, "parking_aisle": 11, "drive-through": 8},
-        "suburban": {"way": [93, 46, 36, 32, 28, 20, 16, 9], "link_exiting": [61, 44, 38, 35, 29],
-                     "link_turning": [56, 33, 26, 22, 20], "roundabout": [28, 26, 22, 21, 21, 20, 18, 13],
-                     "driveway": 11, "alley": 9, "parking_aisle": 11, "drive-through": 8},
-        "urban": {"way": [85, 35, 27, 25, 23, 17, 15, 10], "link_exiting": [62, 34, 33, 30, 23],
-                  "link_turning": [60, 24, 19, 17, 17], "roundabout": [24, 21, 19, 19, 19, 19, 16, 13],
-                  "driveway": 11, "alley": 10, "parking_aisle": 11, "drive-through": 9},
-    },
-    "SA": {
-        "rural": {"way": [113, 85, 66, 47, 34, 27, 17, 14], "link_exiting": [55, 68, 66, 52, 58],
-                  "link_turning": [53, 39, 48, 45, 37], "roundabout": [36, 34, 32, 32, 31, 25, 18, 15],
-                  "driveway": 8, "alley": 14, "parking_aisle": 12, "drive-through": None},
-        "suburban": {"way": [85, 57, 44, 34, 31, 22, 17, 14], "link_exiting": [70, 55, 49, 62, 57],
-                     "link_turning": [60, 32, 36, 30, 28], "roundabout": [23, 29, 28, 25, 24, 22, 19, 12],
-                     "driveway": 12, "alley": 12, "parking_aisle": 12, "drive-through": None},
-        "urban": {"way": [72, 40, 30, 28, 25, 19, 16, 13], "link_exiting": [62, 57, 31, 37, 42],
-                  "link_turning": [56, 47, 22, 21, 21], "roundabout": [27, 26, 25, 22, 21, 20, 19, 14],
-                  "driveway": None, "alley": 12, "parking_aisle": 16, "drive-through": None},
-    },
+    "": {"way": [99, 62, 51, 44, 33, 23, 16, 8], "link_exiting": [48, 42, 41, 39, 36],
+         "link_turning": [47, 31, 33, 28, 24], "roundabout": [46, 31, 24, 23, 22, 22, 17, 11],
+         "driveway": 11, "alley": 8, "parking_aisle": 11, "drive-through": 8},
+    "SA": {"way": [113, 85, 66, 47, 34, 27, 17, 14], "link_exiting": [55, 68, 66, 52, 58],
+           "link_turning": [53, 39, 48, 45, 37], "roundabout": [36, 34, 32, 32, 31, 25, 18, 15],
+           "driveway": 8, "alley": 14, "parking_aisle": 12, "drive-through": None},
 }
 # profile name -> OpenStreetMapSpeeds country code, or None for the OSRM profile
 SPEED_PROFILES = {"Generic": None, "Saudi Arabia": "SA"}
@@ -84,10 +66,9 @@ NODE_DELAYS = {
 }
 GATES = {"gate", "lift_gate", "swing_gate", "sliding_gate", "bump_gate", "hampshire_gate", "toll_booth",
          "border_control"}
-# signal nodes this close together (metres) belong to one junction: Valhalla's
-# kMaxInternalLength (baldr/graphconstants.h), the longest internal intersection edge.
-# A divided-road crossing has 2-4 signal nodes and a route passes about two, while HCM
-# control delay is per intersection, so each gets half the delay.
+# Maximum spacing in metres for treating nearby signals as one junction.
+# Based on Valhalla's kMaxInternalLength (baldr/graphconstants.h). The new
+# cost fields also check way membership and direction before sharing a delay.
 SIGNAL_CLUSTER_M = 32
 # highway classes whose crossings get an inferred signal (Saudi Arabia profile)
 SIGNAL_CLASSES = {"trunk", "primary", "secondary"}
@@ -171,7 +152,7 @@ TAGS = ("highway", "route", "ferry", "duration", "name", "ref", "oneway", "onewa
         "maxspeed", "maxspeed:forward", "maxspeed:backward", "maxspeed:type", "source:maxspeed", "access",
         "motor_vehicle", "motorcar",
         "vehicle", "foot", "bicycle", "service", "area", "motorroad", "surface", "tracktype", "toll",
-        "name:ar", "name:en") + SIGN_TAGS
+        "name:ar", "name:en", "layer", "bridge", "tunnel", "interval") + SIGN_TAGS
 
 # highway areas that can be walked around (along their outline)
 WALK_AREAS = {"pedestrian", "footway", "platform"}
@@ -286,6 +267,11 @@ FOOT_KEYS = ("foot", "access")
 BIKE_KEYS = ("bicycle", "vehicle", "access")
 
 
+def access_values(tags):
+    """Most specific tagged access class for each mode. Null means inferred access."""
+    return _access(tags, CAR_KEYS), _access(tags, FOOT_KEYS), _access(tags, BIKE_KEYS)
+
+
 def _ferry_cars(tags):
     """Infer car access only when there is no vehicle-specific permission."""
     if _access(tags, CAR_KEYS[:-1]) in YES | PRIVATE:
@@ -300,7 +286,7 @@ def _ferry_cars(tags):
     return tags.get("foot") not in YES and tags.get("bicycle") not in YES
 
 
-def access(tags):
+def access(tags, values=None):
     """Per-mode access: ((car, foot, bike) allowed, (car, foot, bike) private).
 
     Bike "allowed" is the bike speed in km/h or None. Private means the way may be
@@ -308,7 +294,7 @@ def access(tags):
     """
     hw = tags.get("highway")
     is_area = tags.get("area") == "yes"
-    car_v, foot_v, bike_v = _access(tags, CAR_KEYS), _access(tags, FOOT_KEYS), _access(tags, BIKE_KEYS)
+    car_v, foot_v, bike_v = values if values is not None else access_values(tags)
 
     if is_ferry(tags):
         car = not is_area and car_v not in NO and tags.get("oneway") != "reversible" and _ferry_cars(tags)
@@ -349,24 +335,19 @@ def modes(tags):
     return access(tags)[0]
 
 
-def area(profile, density):
-    """Area class of a node for a profile from its relative road density (density.py).
-
-    Generic: "urban" above URBAN_DENSITY (Valhalla kMaxRuralDensity), else "rural".
-    Measured profiles: "rural", "suburban" or "urban" (Valhalla FromConfig). None gives "rural".
-    """
-    if density is None:
-        return "rural"
-    if SPEED_PROFILES.get(profile) is None:
-        return "urban" if density > URBAN_DENSITY else "rural"
-    if density > URBAN_SPEEDS_DENSITY:
-        return "urban"
-    return "suburban" if density > SUBURBAN_DENSITY else "rural"
+def uses_density(profile):
+    """True when road density changes the speeds of a profile (Generic only)."""
+    return SPEED_PROFILES.get(profile) is None
 
 
-def _measured(country, division, key, idx=None):
+def area(density):
+    """Area class of a node from its relative road density (density.py): "urban" or "rural"."""
+    return "urban" if density is not None and density > URBAN_DENSITY else "rural"
+
+
+def _measured(country, key, idx=None):
     for code in (country, ""):
-        v = MEASURED_SPEEDS.get(code, {}).get(division, {}).get(key)
+        v = MEASURED_SPEEDS.get(code, {}).get(key)
         if v is not None and idx is not None:
             v = v[idx] if idx < len(v) else None
         if v is not None:
@@ -375,11 +356,11 @@ def _measured(country, division, key, idx=None):
 
 
 def car_speed(tags, profile=DEFAULT_PROFILE, *, area="rural"):
-    """Car speed in km/h for a way in an area class ("rural", "suburban", "urban", see area()).
+    """Car speed in km/h for a way in a "rural" or "urban" area (see area(); Generic only).
 
     Generic (OSRM): a tagged maxspeed gives 0.8 x maxspeed; untagged ways get the class
     default, times URBAN_FACTORS in urban areas. Measured profiles: the OpenStreetMapSpeeds
-    table for the area. Generic halves speeds for slow service roads. Both profiles apply
+    table, whatever the area. Generic halves speeds for slow service roads. Both profiles apply
     OSRM surface and tracktype caps.
     """
     hw = tags.get("highway")
@@ -402,29 +383,23 @@ def car_speed(tags, profile=DEFAULT_PROFILE, *, area="rural"):
         if hw == "service" and tags.get("service") in SLOW_SERVICE:
             speed *= SLOW_SERVICE_FACTOR
     else:
-        division = area if area in ("rural", "suburban", "urban") else "rural"
         rc = VALHALLA_CLASS[hw]
         service = (tags.get("service") or "").replace("drive_through", "drive-through")
         speed = None
         if hw == "service" and service in ("driveway", "alley", "parking_aisle", "drive-through"):
-            speed = _measured(country, division, service)
+            speed = _measured(country, service)
         elif hw.endswith("_link"):
             kind = "link_exiting" if any(tags.get(k) for k in SIGN_TAGS) else "link_turning"
-            speed = _measured(country, division, kind, rc)
+            speed = _measured(country, kind, rc)
         elif tags.get("junction") in ("roundabout", "circular"):
-            speed = _measured(country, division, "roundabout", rc)
+            speed = _measured(country, "roundabout", rc)
         if speed is None:
-            speed = _measured(country, division, "way", rc)
+            speed = _measured(country, "way", rc)
     caps = [c for c in (SURFACE_SPEEDS.get(tags.get("surface")), TRACKTYPE_SPEEDS.get(tags.get("tracktype")))
             if c]
     if caps:
         speed = min(speed, *caps)
     return round(speed, 2) or speed  # keep even very low positive tagged speeds routable
-
-
-def uses_density(profile):
-    """True when a profile's speeds depend on road density even for tagged roads."""
-    return SPEED_PROFILES.get(profile) is not None
 
 
 def unpaved(tags):
@@ -446,15 +421,15 @@ def is_roundabout(tags):
     return tags.get("junction") in ("roundabout", "circular")
 
 
-_ARABIC = re.compile("[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufeff]")
+def name_sources(tags):
+    """Keys supplying directions text. A plain name is not evidence of a translation."""
+    fallback = "name" if (tags.get("name") or "").strip() else None
+    return tuple(key if (tags.get(key) or "").strip() else fallback for key in ("name:ar", "name:en"))
 
 
 def names(tags):
     """(Arabic name, English name) for directions; each falls back to the plain name."""
-    name = tags.get("name")
-    ar = tags.get("name:ar") or name
-    en = tags.get("name:en") or (name if name and not _ARABIC.search(name) else None) or name
-    return ar, en
+    return tuple(tags.get(key) for key in name_sources(tags))
 
 
 def maxspeed(tags):
@@ -489,7 +464,7 @@ BARRIER_BLOCKS_FOOT = {"fence", "wall", "debris", "yes"}
 BARRIER_BLOCKS_BIKE = {"fence", "wall", "stile", "full-height_turnstile", "turnstile", "kissing_gate", "debris", "yes"}
 # gates are open unless the node says otherwise (access=private, locked=yes, ...)
 BARRIER_TAGS = ("barrier", "highway", "crossing", "kerb", "bollard", "access", "motor_vehicle", "motorcar",
-                "vehicle", "foot", "bicycle", "locked")
+                "vehicle", "foot", "bicycle", "locked", "traffic_signals:direction", "direction")
 
 
 CONTROL_HIGHWAYS = {"traffic_signals", "stop", "give_way", "crossing"}
@@ -511,6 +486,15 @@ def control(tags):
         if tags.get("crossing") == "no":
             return None
         return "crossing_signals" if tags.get("crossing") == "traffic_signals" else "crossing"
+    return None
+
+
+def control_direction(tags):
+    """Relative to the OSM way. Keep unsupported directions visible for review."""
+    if control(tags) in ("traffic_signals", "crossing_signals"):
+        return tags.get("traffic_signals:direction") or tags.get("direction")
+    if control(tags) in ("stop", "give_way"):
+        return tags.get("direction")
     return None
 
 
@@ -559,6 +543,7 @@ def barrier_modes(tags):
     if (b == "kerb" and tags.get("kerb") in OPEN_KERBS) or (b == "bollard" and tags.get("bollard") == "rising"):
         car = bike = True
     if locked:
+        # needs a key, unless a mode's own tag below says it can pass (walkers beside a locked vehicle gate)
         car = foot = bike = False
     elif access in BARRIER_NO:
         # a gate for buses stops cars and bikes, not walkers
@@ -575,9 +560,10 @@ def barrier_modes(tags):
         foot = True
     elif tags.get("foot") in BARRIER_FOOT_NO:
         foot = False
-    if tags.get("bicycle") in YES or tags.get("vehicle") in YES:
+    bike_access = tags.get("bicycle") or tags.get("vehicle")
+    if bike_access in YES:
         bike = True
-    elif tags.get("bicycle") in BARRIER_NO or tags.get("vehicle") in BARRIER_NO:
+    elif bike_access in BARRIER_NO:
         bike = False
     return car, foot, bike
 

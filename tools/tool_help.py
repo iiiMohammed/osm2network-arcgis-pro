@@ -27,19 +27,23 @@ _OSM_FILE = ("The OpenStreetMap file to read: an .osm.pbf extract (for example f
              "needs several GB of memory.", None)
 _KEEP = ("Keep only the largest connected network for each travel mode. When checked (the default), "
          "roads that a travel mode cannot reach from the main network (islands and one-way traps) are "
-         "closed to that mode, so any two points open to it can reach each other and routes do not "
-         "fail. Uncheck it to keep every road open as tagged in OpenStreetMap.",
+         "closed to that mode, before strict access and turn restrictions. These restrictions can still prevent a route. "
+         "Uncheck it to keep every road open as tagged in OpenStreetMap.",
          "Boolean. True (default) closes, per travel mode, the roads outside its largest strongly "
          "connected network. False keeps every road as tagged.")
 _PROFILE = ("Generic uses 80% of the tagged speed limit or a default speed per road class from OSRM. "
-            "Saudi Arabia estimates speed from OpenStreetMapSpeeds measurements by road class and "
-            "area, even where a speed limit is tagged. Both profiles keep the limit in maxspeed_kph.",
+            "Saudi Arabia estimates speed from OpenStreetMapSpeeds measurements by road "
+            "class, even where a speed limit is tagged. Both profiles keep the limit in maxspeed_kph.",
             'String. Choose "Generic" (default) or "Saudi Arabia".')
 _URBAN = ("In Generic, lower the default speed of roads without a maxspeed tag in urban areas. "
           "For example, urban primary roads use 76% of the class default. Uncheck to use the "
-          "class default everywhere. Saudi Arabia always uses rural, suburban and urban speeds.",
+          "class default everywhere. Saudi Arabia does not use it.",
           "Boolean. True (default) reduces speeds on untagged urban roads in Generic. "
           "False disables this adjustment. Saudi Arabia ignores this setting.")
+_LEVELS = ("Separate coincident road endpoints by OSM node identity, considering layer, bridge and tunnel tags. "
+           "Shared ramp nodes remain connected. Uncheck to use horizontal endpoint coincidence only. "
+           "Requires roads imported with version 0.7 or later.",
+           "Boolean. True (default) uses endpoint levels on current roads. False uses horizontal coincidence.")
 _TRAFFIC = ("Typical time-of-day traffic for the Driving travel mode, from a CSV that you supply. Leave it "
             "empty (the default) for free-flow times. The CSV has the columns day (Sunday..Saturday), hour "
             "(0..23, local time) and speed_factor (0 to 1, observed speed / free-flow speed), or congestion_pct "
@@ -57,6 +61,9 @@ _SIDE = ("The side of the road that traffic keeps to. Right (the default) for mo
          "of right and left turns are swapped, because the turn across oncoming traffic is then the "
          "right turn.",
          "String. Right (default) or Left.")
+_TYPES = ("The kinds of transport to include. Metro, Train, Light rail and tram (also monorail) and Bus; "
+          "all of them by default. A station of two kinds is kept when one of them is chosen.",
+          'List of strings, for example ["Metro", "Train"]. Default: all.')
 _GDB = ("An existing geodatabase to write to: a file geodatabase (create one in the Catalog pane: "
         "right-click a folder > New > File Geodatabase) or an enterprise geodatabase connection "
         "(.sde) whose user can create feature datasets. In an enterprise geodatabase the feature "
@@ -105,6 +112,7 @@ TOOLS = {
             "speed_profile": _PROFILE,
             "traffic_profiles": _TRAFFIC,
             "driving_side": _SIDE,
+            "use_levels": _LEVELS,
             "urban_density": _URBAN,
         },
         "examples": [(
@@ -123,8 +131,8 @@ TOOLS = {
             "Use an OSM extract covering the same area as the current network. All actions use "
             "the selected car speed profile to calculate travel times.",
             "Refresh existing network keeps the current network definition and travel modes. "
-            "Choose an upgrade to adopt newer network settings such as ferry directions or "
-            "support for longer turn restrictions.",
+            "Choose an upgrade for endpoint levels, source keys, strict travel modes, directional signal "
+            "costs, ferry directions or longer turn restrictions.",
             "For either upgrade, check Preview Upgrade and run the tool first. Review the proposed "
             "changes and blockers in the messages. Clear Preview Upgrade to apply the changes.",
             "Upgrade current network requires a backup folder. The tool checks the backup before "
@@ -243,6 +251,147 @@ TOOLS = {
             '    r"C:\\GIS\\AlKhobar\\AlKhobar.gdb\\OSM_Issues", r"C:\\GIS\\AlKhobar\\quality.md")\n',
         )],
     },
+    "ImportOSMStations": {
+        "summary": "Writes the metro, train, tram and bus stations of an OpenStreetMap file, with their "
+                   "entrances and bus stops, as points.",
+        "usage": [
+            "The points are the destinations for Find Nearest Stations. You can also use them with any "
+            "Network Analyst tool: select access_pt = 1 for the points that a route should end at.",
+            "A station with mapped entrances is reached at the entrances, because its own point can lie "
+            "on an underground platform. A station without them is reached at its own point.",
+            "An entrance belongs to the station in its public_transport=stop_area relation. Without a "
+            "relation it belongs to the nearest station of a fitting kind within 300 m. The link and "
+            "station_m fields show which rule was used and how far the station is.",
+            "Entrances that are exits only, and stations tagged as disused or abandoned, are left out. "
+            "A station mapped both as an area and as a node inside it counts once.",
+            "The result is as complete as OpenStreetMap: many cities miss bus stops. Lines and "
+            "timetables are not read.",
+            "No network dataset or extension is needed. An extract that was filtered to roads has no "
+            "stations; use the original one.",
+        ],
+        "tags": ["public transport", "metro", "train", "bus", "station", "OpenStreetMap"],
+        "params": {
+            "in_osm_file": _OSM_FILE,
+            "out_stations": ("The point feature class to write (WGS 84). An existing one is replaced.", None),
+            "station_types": _TYPES,
+        },
+        "examples": [(
+            "ImportOSMStations example (stand-alone script)",
+            "Writes the metro and train stations of an extract.",
+            _IMPORT +
+            'arcpy.osm2network.ImportOSMStations(\n'
+            '    r"C:\\GIS\\Riyadh\\riyadh.osm.pbf", r"C:\\GIS\\Riyadh\\Riyadh.gdb\\Stations", ["Metro", "Train"])\n',
+        )],
+    },
+    "ImportOSMTransitLines": {
+        "summary": "Writes the metro, train, tram and bus lines of an OpenStreetMap file, with their stops in "
+                   "travel order.",
+        "usage": [
+            "Each direction of a line is one feature, from its type=route relation. master_id is the same "
+            "for the directions of one line.",
+            "Output Line Stops has one point per line and stop, and stop_order counts from 1. The station "
+            "field holds the same key as in the result of Import OSM Stations, so stations shared by "
+            "several lines can be found with it.",
+            "Lines have no times. OpenStreetMap has the course of a line, not its timetable.",
+            "The result is as complete as OpenStreetMap. Many bus lines have streets but no stops; the "
+            "messages say how many. ways_missing and stops_missing count what lies outside the file.",
+            "No network dataset or extension is needed. Use the original extract: one that was filtered "
+            "to roads has no lines.",
+        ],
+        "tags": ["public transport", "metro", "train", "bus", "line", "route", "OpenStreetMap"],
+        "params": {
+            "in_osm_file": _OSM_FILE,
+            "out_lines": ("The line feature class to write (WGS 84). An existing one is replaced.", None),
+            "out_line_stops": ("The point feature class for the stops of each line (WGS 84). An existing one is "
+                               "replaced.", None),
+            "station_types": _TYPES,
+        },
+        "examples": [(
+            "ImportOSMTransitLines example (stand-alone script)",
+            "Writes the metro lines of an extract and their stops.",
+            _IMPORT +
+            'gdb = r"C:\\GIS\\Riyadh\\Riyadh.gdb"\n'
+            'arcpy.osm2network.ImportOSMTransitLines(\n'
+            '    r"C:\\GIS\\Riyadh\\riyadh.osm.pbf", gdb + r"\\Metro_Lines", gdb + r"\\Metro_Stops", ["Metro"])\n',
+        )],
+    },
+    "OrderStopsAlongLines": {
+        "summary": "Puts the stops of your own transit data in travel order along its lines.",
+        "usage": [
+            "Use it for data from a transit agency that has lines and stops but no usable stop sequence. For "
+            "lines in OpenStreetMap, use Import OSM Transit Lines.",
+            "Each direction of a line must be one feature, drawn in the direction of travel. If the line "
+            "number is the same in both directions, also choose the direction field.",
+            "A stop is placed on the line that its fields name when it lies within 60 m of it. It is also placed "
+            "on other lines that pass within 30 m in about the same direction (45 degrees), because such data "
+            "often names one line per stop. recorded is 0 for these.",
+            "Where a line goes out and back on one street, the driving side tells which pass the stop is for.",
+            "A line that calls twice at one stop gets it once. Check loops on the map.",
+        ],
+        "tags": ["public transport", "bus", "stop order", "sequence", "line"],
+        "params": {
+            "in_lines": ("The lines, one feature per direction.", None),
+            "line_fields": ("The fields that identify a line, such as line number and direction.", None),
+            "in_stops": ("The stops. Each names one line.", None),
+            "stop_line_fields": ("The fields of the stops with the same values as Line Fields, in the same order.",
+                                 None),
+            "out_line_stops": ("The point feature class to write (WGS 84), with one point per line and stop. An "
+                               "existing one is replaced.", None),
+            "stop_name_field": ("The field with the stop name, to copy to the result.", None),
+            "driving_side": ("The side of the road that buses drive on, where the stops are. Default: Right.",
+                             'String. "Right" (default) or "Left".'),
+        },
+        "examples": [(
+            "OrderStopsAlongLines example (stand-alone script)",
+            "Orders bus stops along lines that are identified by number and direction.",
+            _IMPORT +
+            'gdb = r"C:\\GIS\\City\\City.gdb"\n'
+            'arcpy.osm2network.OrderStopsAlongLines(\n'
+            '    gdb + r"\\Bus_Lines", ["line", "direction"], gdb + r"\\Bus_Stops", ["line", "direction"],\n'
+            '    gdb + r"\\Bus_Line_Stops", "stop_name")\n',
+        )],
+    },
+    "FindNearestStations": {
+        "summary": "Finds the nearest stations of each origin on foot, by car or by bicycle, and saves the "
+                   "routes to them.",
+        "usage": [
+            "The nearest station is the one with the shortest travel time on the network, not in a "
+            "straight line. Each station appears once per origin, with its best entrance.",
+            "The routes avoid private roads where they can, like every route of the travel mode.",
+            "By car, the route ends on the road nearest to the entrance or stop. The tool does not look "
+            "for parking.",
+            "origin_gap and end_gap give the straight distance between the route and the origin or the "
+            "station. A large value means that OpenStreetMap has no road or path there, and that part "
+            "is not in the travel time.",
+            "The travel time ends at the entrance or stop. Walking inside the station and waiting are "
+            "not included.",
+            "Requires the Network Analyst extension.",
+        ],
+        "tags": ["public transport", "nearest station", "closest facility", "walking", "access"],
+        "params": {
+            "in_network": ("A network dataset made by this toolbox.", None),
+            "in_origins": ("The points to start from, such as homes, schools or districts. Selected features "
+                           "or a layer filter limit the points used.", None),
+            "in_stations": ("The points written by Import OSM Stations.", None),
+            "out_routes": ("The line feature class to write. An existing one is replaced. origin_id holds the "
+                           "ObjectID of the origin and rank is 1 for the nearest station.", None),
+            "travel_mode": ("How people get to the station: Walking (default), Driving or Cycling.",
+                            'String. "Walking" (default), "Driving" or "Cycling".'),
+            "station_count": ("How many different stations to find for each origin (1 to 100). Default: 1.", None),
+            "max_minutes": ("Leave out stations that take longer to reach than this many minutes. Empty "
+                            "(the default) sets no limit.", None),
+            "station_types": _TYPES,
+        },
+        "examples": [(
+            "FindNearestStations example (stand-alone script)",
+            "Finds the 3 nearest metro stations within a 20-minute walk of each home.",
+            _IMPORT + 'arcpy.CheckOutExtension("Network")\n'
+            'gdb = r"C:\\GIS\\Riyadh\\Riyadh.gdb"\n'
+            'arcpy.osm2network.FindNearestStations(\n'
+            '    gdb + r"\\OSM\\OSM_ND", gdb + r"\\Homes", gdb + r"\\Stations", gdb + r"\\ToMetro",\n'
+            '    "Walking", 3, 20, ["Metro"])\n',
+        )],
+    },
     "DownloadOSMExtract": {
         "summary": "Downloads an OpenStreetMap extract (.osm.pbf) from a URL.",
         "usage": [
@@ -341,6 +490,7 @@ TOOLS = {
             "out_network": ("The network dataset that was created and built.", None),
             "traffic_profiles": _TRAFFIC,
             "driving_side": _SIDE,
+            "use_levels": _LEVELS,
         },
         "examples": [(
             "BuildOSMNetworkDataset example (stand-alone script)",

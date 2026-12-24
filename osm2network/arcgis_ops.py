@@ -20,6 +20,8 @@ from . import publishing as P
 from . import service_checks
 from . import routing_services as R
 from . import rules
+from . import lines as L
+from . import stations as S
 from . import template as T
 
 DEFAULT_FDS = "OSM"
@@ -280,16 +282,25 @@ def _make_edges(ways, ids, lons, lats, keep_connected, barriers=(), profile=rule
                 urban_density=rules.URBAN_DENSITY_DEFAULT):
     """Split ways into edges with per-mode times; returns the list of edges."""
     _progress("Splitting ways at intersections and computing travel times")
-    density_mode = "automatic" if rules.uses_density(profile) else ("on" if urban_density else "off")
+    density_mode = ("on" if urban_density else "off") if rules.uses_density(profile) else "not used"
     _msg("Car speed profile: %s, urban density speeds: %s" % (profile, density_mode))
-    split_at = [b.node for b in barriers]
-    edge_list = list(E.build_edges(ways, ids, lons, lats, split_at=split_at, profile=profile,
+    edge_list = list(E.build_edges(ways, ids, lons, lats, profile=profile, barriers=barriers,
                                    urban_density=urban_density))
     if keep_connected:
         _progress("Keeping the largest connected network for each travel mode")
         edge_list = E.keep_largest_components(edge_list, log=_msg, barriers=barriers)
     if not edge_list:
         raise arcpy.ExecuteError("No network edges could be built from the OSM file")
+    _msg("Barrier points on roads a mode cannot use, closed to it: "
+         + ", ".join("%s=%d" % item for item in E.close_unreached_points(edge_list, barriers).items()))
+    audit = E.assign_levels(edge_list, barriers=barriers)
+    _msg("Endpoint connectivity: " + ", ".join("%s=%d" % item for item in audit.items()))
+    if audit["ambiguous_nodes"] or audit["invalid_hint_edges"] or audit["orphan_barriers"]:
+        arcpy.AddWarning("Check ambiguous levels, invalid layer tags or unlinked controls before using these roads.")
+    state = [f[0] for f in E.BARRIER_FIELDS].index("control_state")
+    uncertain = sum(b.values[state] in ("ambiguous", "unsupported", "no_approach") for b in barriers)
+    if uncertain:
+        arcpy.AddWarning("Review %d controls with unclear directions or no matching approach in control_state." % uncertain)
     _msg("Edges: %d" % len(edge_list))
     return edge_list
 
@@ -525,8 +536,20 @@ def _time_zone_table(gdb, time_zone, replace=True):
     return table
 
 
+def _has_routing_fields(roads, barriers):
+    """Do not guess how to complete a partially customized schema."""
+    states = set()
+    for fc, fields in ((roads, E.ROUTING_FIELDS), (barriers, E.CONTROL_FIELDS)):
+        if arcpy.Exists(fc):
+            names = {f.name.lower() for f in arcpy.ListFields(fc)}
+            states.update(name in names for name, *_ in fields)
+    if len(states) > 1:
+        raise arcpy.ExecuteError("Partial routing schema. Create a separate network from the original OSM file.")
+    return True in states
+
+
 def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_zone=DEFAULT_TIME_ZONE,
-                   traffic=None, driving_side="Right"):
+                   traffic=None, driving_side="Right", use_levels=True):
     """Create and build a network dataset with Driving, Walking and Cycling modes.
 
     The network also gets driving directions, a hierarchy and, when time_zone
@@ -559,18 +582,23 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
         fds = os.path.dirname(roads)
         source = _dataset_name(roads)
         nd = os.path.join(fds, network_name)
+        barriers, turns = extra_names(roads)
+        directed = _has_routing_fields(roads, barriers)
+        if not directed:
+            arcpy.AddWarning("Legacy roads retain horizontal connectivity and original costs. "
+                             "Import the OSM file again to enable levels, directed signals and strict modes.")
         if arcpy.Exists(nd):
             arcpy.management.Delete(nd)
         work = tempfile.mkdtemp(prefix="osm2network_")
         base_xml = os.path.join(work, "base_template.xml")
         out_xml = template_out or os.path.join(work, "osm_network.xml")
 
-        barriers, turns = [p for p in extra_names(roads)]
         junction_source = _dataset_name(barriers) if arcpy.Exists(barriers) else None
         turn_source = _dataset_name(turns) if arcpy.Exists(turns) else None
         sources = [source] + [x for x in (junction_source, turn_source) if x]
         _progress("Creating a plain network to read Pro's template format")
-        arcpy.na.CreateNetworkDataset(fds, network_name, sources, "NO_ELEVATION")
+        model = "ELEVATION_FIELDS" if directed and use_levels else "NO_ELEVATION"
+        arcpy.na.CreateNetworkDataset(fds, network_name, sources, model)
         _export_template(nd, base_xml)
         arcpy.management.Delete(nd)
 
@@ -584,7 +612,7 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
         plain = lambda n: n.split(".")[-1] if n else n
         T.build_file(base_xml, out_xml, plain(source), time_zone=bool(time_zone),
                      junction_source=plain(junction_source), turn_source=plain(turn_source),
-                     traffic=bool(traffic), driving_side=driving_side or "Right")
+                     traffic=bool(traffic), driving_side=driving_side or "Right", directed=directed, use_levels=use_levels)
         _msg("Driving side: %s (turn delays)" % (driving_side or "Right"))
 
         _progress("Creating the network dataset from the template")
@@ -616,11 +644,12 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
 def complete(osm_file, gdb, fds_name=DEFAULT_FDS, network_name=DEFAULT_NETWORK,
              spatial_ref=None, overwrite=False, keep_connected=True, time_zone=DEFAULT_TIME_ZONE,
              speed_profile=rules.DEFAULT_PROFILE, traffic=None, driving_side="Right",
-             urban_density=rules.URBAN_DENSITY_DEFAULT):
+             urban_density=rules.URBAN_DENSITY_DEFAULT, use_levels=True):
     roads = import_osm(osm_file, gdb, fds_name, DEFAULT_ROADS, spatial_ref, overwrite, keep_connected,
                        speed_profile, urban_density)
     add_indexes(roads)
-    return create_network(roads, network_name, time_zone=time_zone, traffic=traffic, driving_side=driving_side)
+    return create_network(roads, network_name, time_zone=time_zone, traffic=traffic, driving_side=driving_side,
+                          use_levels=use_levels)
 
 
 def _replace_in_network(gdb, sources, edge_list, barriers, turns, spatial_ref):
@@ -642,7 +671,7 @@ def _replace_in_network(gdb, sources, edge_list, barriers, turns, spatial_ref):
             _write_extras(sources[1], sources[2], barriers, turns, spatial_ref)
 
 
-def _replace_without_network(nd, gdb, sources, edge_list, roads, traffic):
+def _replace_without_network(nd, gdb, sources, edge_list, roads, traffic, extend=False):
     """Replace the sources of a file geodatabase network dataset quickly.
 
     The caller has exported the network's own template (attributes, travel
@@ -659,6 +688,9 @@ def _replace_without_network(nd, gdb, sources, edge_list, roads, traffic):
         arcpy.management.TruncateTable(fc)
     if traffic:
         arcpy.management.TruncateTable(os.path.join(gdb, T.TRAFFIC_JOIN_TABLE))
+    if extend:
+        _add_fields(roads, E.ROUTING_FIELDS)
+        _add_fields(sources[1], E.CONTROL_FIELDS)
     _insert_edges(roads, edge_list)
 
 
@@ -694,7 +726,9 @@ def _check_upgrade_owner(gdb, roads):
 def _check_upgrade_fields(barriers, turns, slots):
     turn_fields = [f[0] for f in E.TURN_FIELDS] + ["Edge1End"]
     turn_fields += ["Edge%d%s" % (i, suffix) for i in range(1, slots + 1) for suffix in ("FCID", "FID", "Pos")]
-    for source, required in [(barriers, _barrier_fields(barriers)), (turns, turn_fields)]:
+    additions = {f[0] for f in E.CONTROL_FIELDS}
+    original = [n for n in _barrier_fields(barriers) if n not in additions]
+    for source, required in [(barriers, original), (turns, turn_fields)]:
         fields = {f.name.lower() for f in arcpy.ListFields(source)}
         missing = [name for name in required if name.lower() not in fields]
         if missing:
@@ -834,6 +868,8 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
     destination = (target or "choose an empty geodatabase to apply") if copy else nd
     _msg("Target: " + destination)
     _check_upgrade_fields(b_fc, t_fc, slots)
+    extend = not _has_routing_fields(roads, b_fc)
+    _msg("Directed costs, source identifiers and endpoint levels: " + ("add" if extend else "keep"))
     _msg("Turn slots: %d -> %d. edge_count: %s." %
          (slots, capacity, "keep" if arcpy.ListFields(t_fc, "edge_count") else "add"))
     _msg("Replacement: %d roads, %d barriers, %d turns." % (len(edges), len(barriers), len(turns)))
@@ -843,15 +879,22 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
             xml = f.read()
         try:
             use_zone, traffic = T.upgrade_sources(xml, [_plain(source) for source in sources])
-            upgraded = T.upgrade_road_class(xml, _plain(roads))
+            ferry_xml = T.upgrade_road_class(xml, _plain(roads))
+            upgraded = T.upgrade_routing(ferry_xml, _plain(roads), _plain(b_fc), traffic,
+                                         use_levels=extend or "<NetworkElevationModel>1</NetworkElevationModel>" in xml)
         except ValueError as exc:
             raise arcpy.ExecuteError(str(exc)) from exc
-        _msg("RoadClass ferry directions: " + ("add" if xml != upgraded else "keep"))
+        _msg("RoadClass ferry directions: " + ("add" if xml != ferry_xml else "keep"))
         zone, profiles = _upgrade_tables(gdb, use_zone, traffic)
+        if traffic:
+            _check_traffic_owner(gdb, roads)
         if profiles and copy and target and _is_enterprise(target):
             raise arcpy.ExecuteError("Historical traffic requires a file geodatabase target.")
         modes = sorted(arcpy.nax.GetTravelModes(nd))
         _msg("Preserve travel modes: " + ", ".join(modes))
+        expected = sorted(set(modes).union(mode["name"] for mode in T.strict_modes(traffic)))
+        if expected != modes:
+            _msg("Add travel modes: " + ", ".join(sorted(set(expected) - set(modes))))
         _msg("Time zone: %s. Historical traffic profiles: %d." % (zone or "none", len(profiles)))
         if preview:
             _msg("Preview only. No data changed. " + ("The source will remain unchanged." if copy else
@@ -876,13 +919,13 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
             else:
                 if enterprise:
                     _unregister_versioned(fds)
-                _replace_without_network(nd, gdb, sources, edges, roads, owns_traffic)
+                _replace_without_network(nd, gdb, sources, edges, roads, owns_traffic, extend=extend)
                 _widen_turns(t_fc, capacity)
                 _load_extras(roads, barriers, turns, sr, replace=True)
             if profiles:
                 _fill_traffic_join(nd, roads)
             arcpy.na.CreateNetworkDatasetFromTemplate(new_xml, fds)
-            return _build_replacement(nd, t_fc, enterprise, modes)
+            return _build_replacement(nd, t_fc, enterprise, expected)
         except Exception:
             if recovery:
                 arcpy.AddError("Check the current network and versioning before restarting services. "
@@ -921,14 +964,16 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         fds = os.path.dirname(nd)
         sr = arcpy.Describe(fds).spatialReference
         before = int(arcpy.management.GetCount(roads)[0])
-        missing = [f for f in E.FIELD_NAMES if not arcpy.ListFields(roads, f)]
+        road_fields = {field.name.lower() for field in arcpy.ListFields(roads)}
+        missing = [f for f in E.FIELD_NAMES if f not in road_fields]
         newer = [f for f in missing if f in E.NEWER_FIELDS]
         missing = [f for f in missing if f not in E.NEWER_FIELDS]
         if newer and action != ACTION_REFRESH:
-            missing += newer
+            additions = {f[0] for f in E.ROUTING_FIELDS}
+            missing += [name for name in newer if name not in additions]
         elif newer:
-            _msg("This network was made by an older version (no %s); create it again to use them."
-                 % ", ".join(newer))
+            _msg("Refresh preserves the legacy definition. Preview an upgrade to check available new fields: "
+                 + ", ".join(newer))
         if missing:
             raise arcpy.ExecuteError("%s was not created by OSM2Network (missing fields: %s)"
                                      % (roads, ", ".join(missing)))
@@ -938,6 +983,8 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         has_extras = arcpy.Exists(b_fc) and arcpy.Exists(t_fc)
         if not has_extras and (action != ACTION_REFRESH or arcpy.Exists(b_fc) or arcpy.Exists(t_fc)):
             raise arcpy.ExecuteError("Both barrier and turn sources are required. Create a separate network.")
+        if action == ACTION_REFRESH:
+            _has_routing_fields(roads, b_fc)
         edge_list = _make_edges(ways, ids, lons, lats, keep_connected, barriers if has_extras else (),
                                 speed_profile, urban_density)
         if has_extras:
@@ -961,11 +1008,13 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
             _replace_in_network(gdb, sources, edge_list, barriers, turns if has_extras else (), sr)
         else:
             _check_rebuild_locks(sources, gdb, traffic)
-            if enterprise:
-                _unregister_versioned(fds)
             template = os.path.join(tempfile.mkdtemp(prefix="osm2network_"), "network.xml")
             _progress("Saving the network's template")
             _export_template(nd, template)
+            if traffic:
+                _check_traffic_source(template, gdb, roads, sources)
+            if enterprise:
+                _unregister_versioned(fds)
         try:
             if template:
                 _replace_without_network(nd, gdb, sources, edge_list, roads, traffic)
@@ -1076,6 +1125,296 @@ def check_network(nd, pairs=50, seed=42, out_routes=None, modes=TRAVEL_MODES):
         return results
     finally:
         arcpy.CheckInExtension("Network")
+
+
+# ---------------------------------------------------------------------------
+# Access to stations
+# ---------------------------------------------------------------------------
+
+def import_stations(osm_file, out_stations, types=S.TYPES):
+    """Write the stations, entrances and stops of an OSM file as WGS 84 points. Returns their number."""
+    _progress("Reading stations, entrances and stops")
+    places = S.read_stations(osm_file, types, log=_msg)
+    if not places:
+        raise arcpy.ExecuteError("No stations of the chosen types found in " + osm_file)
+    _new_points_or_lines(out_stations, "POINT", S.FIELDS)
+    with arcpy.da.InsertCursor(out_stations, ["SHAPE@XY"] + S.FIELD_NAMES) as cur:
+        for p in places:
+            cur.insertRow([(p.lon, p.lat)] + list(p.values))
+    _msg("%d points written to %s; routes can end at %d of them"
+         % (len(places), out_stations, sum(p.access_pt for p in places)))
+    return len(places)
+
+
+def _new_points_or_lines(path, shape_type, fields):
+    """Create a WGS 84 feature class, replacing an existing one."""
+    folder, name = os.path.split(path)
+    if arcpy.Exists(path):
+        arcpy.management.Delete(path)
+    arcpy.management.CreateFeatureclass(folder, name, shape_type, spatial_reference=arcpy.SpatialReference(4326))
+    _add_fields(path, fields)
+
+
+def import_lines(osm_file, out_lines, out_stops, types=S.TYPES):
+    """Write the transit lines of an OSM file and their stops in travel order. Returns the number of lines."""
+    _progress("Reading transit lines and their stops")
+    found = L.read_lines(osm_file, types, log=_msg)
+    if not found:
+        raise arcpy.ExecuteError("No transit lines of the chosen types found in " + osm_file)
+    wgs84 = arcpy.SpatialReference(4326)
+    _new_points_or_lines(out_lines, "POLYLINE", L.LINE_FIELDS)
+    with arcpy.da.InsertCursor(out_lines, [f[0] for f in L.LINE_FIELDS] + ["SHAPE@"]) as cur:
+        for line in found:
+            shape = arcpy.Polyline(arcpy.Array([arcpy.Array([arcpy.Point(*p) for p in part]) for part in line.parts]),
+                                   wgs84) if line.parts else None
+            cur.insertRow(line.values + (shape,))
+    _new_points_or_lines(out_stops, "POINT", L.STOP_FIELDS)
+    with arcpy.da.InsertCursor(out_stops, [f[0] for f in L.STOP_FIELDS] + ["SHAPE@XY"]) as cur:
+        for line in found:
+            for stop, values in line.stop_values:
+                cur.insertRow(values + ((stop.lon, stop.lat),))
+    _msg("%d lines written to %s and %d stops to %s"
+         % (len(found), out_lines, sum(len(n.stops) for n in found), out_stops))
+    return len(found)
+
+
+def _line_key(values):
+    """One text for the values of the line fields: 250, 250.0 and "250" are the same line."""
+    if any(v is None for v in values):
+        return None
+    return " / ".join(str(int(v)) if isinstance(v, float) and v.is_integer() else str(v).strip() for v in values)
+
+
+def order_line_stops(in_lines, line_fields, in_stops, stop_fields, out_stops, name_field=None, driving_side="Right"):
+    """Write the user's stops in travel order along the user's lines. Returns the number of rows."""
+    if len(line_fields) != len(stop_fields):
+        raise arcpy.ExecuteError("Choose as many line fields for the stops as for the lines, in the same order")
+    wgs84 = arcpy.SpatialReference(4326)
+    lines = {}
+    with arcpy.da.SearchCursor(in_lines, ["SHAPE@"] + line_fields, spatial_reference=wgs84) as cur:
+        for shape, *values in cur:
+            key = _line_key(values)
+            if shape is None or key is None:
+                continue
+            if key in lines:
+                raise arcpy.ExecuteError("Two features have the line " + key + ". Each direction must be one feature; "
+                                         "add the field that tells them apart")
+            lines[key] = [(p.X, p.Y) for part in shape for p in part if p]
+    stops, names = {}, {}
+    with arcpy.da.SearchCursor(in_stops, ["OID@", "SHAPE@XY"] + stop_fields + ([name_field] if name_field else []),
+                               spatial_reference=wgs84) as cur:
+        for oid, xy, *values in cur:
+            if xy and xy[0] is not None:
+                stops[oid] = xy + (_line_key(values[:len(stop_fields)]),)
+                names[oid] = str(values[-1]) if name_field and values[-1] is not None else None
+    order, lost = L.order_stops(lines, stops, driving_side)
+    _new_points_or_lines(out_stops, "POINT", L.ORDER_FIELDS)
+    count = 0
+    with arcpy.da.InsertCursor(out_stops, [f[0] for f in L.ORDER_FIELDS] + ["SHAPE@XY"]) as cur:
+        for key, rows in order.items():
+            for k, (oid, along, off) in enumerate(rows, 1):
+                cur.insertRow((key[:255], k, oid, names[oid] and names[oid][:255], int(stops[oid][2] == key), along, off,
+                               stops[oid][:2]))
+            count += len(rows)
+    _msg("%d stops in order on %d lines written to %s" % (count, sum(bool(r) for r in order.values()), out_stops))
+    if lost:
+        unknown = sum(stops[s][2] not in lines for s in lost)
+        arcpy.AddWarning("%d stops are left out: %d name no line in Input Lines and %d are more than %d m from their line"
+                         % (len(lost), unknown, len(lost) - unknown, L.OWN_M))
+    empty = sorted(k for k, r in order.items() if len(r) < 2)
+    if empty:
+        arcpy.AddWarning("%d lines have fewer than 2 stops: %s" % (len(empty), ", ".join(empty[:20])))
+    return count
+
+
+ROUTE_FIELDS = [
+    ("origin_id", "LONG", None, "ObjectID of the origin"),
+    ("rank", "SHORT", None, "Rank (1 = nearest)"),
+    ("station", "TEXT", 32, "Station key (OSM element and id)"),
+    ("name", "TEXT", 255, "Station name"),
+    ("name_ar", "TEXT", 255, "Station name (Arabic)"),
+    ("name_en", "TEXT", 255, "Station name (English)"),
+    ("types", "TEXT", 64, "Types"),
+    ("kind", "TEXT", 16, "Where the route ends (station, entrance or stop)"),
+    ("ref", "TEXT", 64, "Reference of the entrance or stop"),
+    ("mode", "TEXT", 64, "Travel mode"),
+    ("minutes", "DOUBLE", None, "Travel time (min)"),
+    ("meters", "DOUBLE", None, "Distance (m)"),
+    ("origin_gap", "DOUBLE", None, "Straight distance from the origin to the route (m)"),
+    ("end_gap", "DOUBLE", None, "Straight distance from the route to the station point (m)"),
+]
+
+
+def _access_points(stations, types):
+    """{ObjectID: (point, attributes)} of the station points that routes can end at."""
+    fields = ["station", "name", "name_ar", "name_en", "types", "kind", "ref"]
+    have = {f.name.lower() for f in arcpy.ListFields(stations)}
+    if not have.issuperset(fields + ["access_pt"]):
+        raise arcpy.ExecuteError("Input Stations must be made by Import OSM Stations")
+    wanted = set(types)
+    with arcpy.da.SearchCursor(stations, ["OID@", "SHAPE@"] + fields, "access_pt = 1") as cur:
+        return {row[0]: (row[1], row[2:]) for row in cur
+                if row[1] is not None and wanted & set(row[6].split("; "))}
+
+
+def _solve(solver, inputs, output, fields):
+    """Rows of a solved analysis; inputs: [(input type, fields, rows)]. No rows when nothing was found."""
+    for kind, names, rows in inputs:
+        with solver.insertCursor(kind, names) as cur:
+            for row in rows:
+                cur.insertRow(row)
+    res = solver.solve()
+    for _, text in res.solverMessages(arcpy.nax.MessageSeverity.Warning):
+        arcpy.AddWarning(text)
+    if not res.solveSucceeded:
+        return []
+    with res.searchCursor(output, fields) as cur:
+        return list(cur)
+
+
+def _without_avoid(mode):
+    """A copy of a travel mode that uses roads to avoid like any other, or None when it avoids none."""
+    usage = mode.attributeParameters or {}
+
+    def avoids(name):
+        value = usage.get((name, "Restriction Usage"))
+        return "Avoid" in name if value is None else float(value) > 1
+
+    kept = [r for r in mode.restrictions if not avoids(r)]
+    if len(kept) == len(mode.restrictions):
+        return None
+    free = arcpy.nax.TravelMode(mode)
+    free.restrictions = kept
+    free.useHierarchy = "NO_HIERARCHY"
+    return free
+
+
+def _nearest_routes(nd, travel_mode, starts, places, station_of, count, max_minutes):
+    """{origin: {point: (minutes, km, shape)}} with at least the routes to the nearest stations.
+
+    Closest Facility picks points by a cost that roads to avoid raise ("Restriction attributes" in
+    the ArcGIS Pro help), and reports the real times. So it can leave out a station that is faster
+    to reach over a private road. To be sure, a second solve without the Avoid restrictions finds
+    every point that could be as fast as the stations found: without them no point takes longer.
+    The routes to the points that were left out are then solved with the full travel mode.
+    """
+    minutes_unit = arcpy.nax.TimeUnits.Minutes
+    cf = arcpy.nax.ClosestFacility(nd)
+    cf.travelMode = travel_mode
+    cf.travelDirection = arcpy.nax.TravelDirection.ToFacility
+    cf.timeUnits = minutes_unit
+    cf.routeShapeType = arcpy.nax.RouteShapeType.TrueShape
+    cf.defaultTargetFacilityCount = S.facilities_needed([station_of[p] for p in places], count)
+    kinds, columns = arcpy.nax.ClosestFacilityInputDataType, ["Name", "ID", "SHAPE@"]
+    found = {}
+    for origin, point, minutes, km, shape in _solve(
+            cf, [(kinds.Facilities, columns, [(str(k), str(k), v) for k, v in places.items()]),
+                 (kinds.Incidents, columns, [(str(k), str(k), v) for k, v in starts.items()])],
+            arcpy.nax.ClosestFacilityOutputDataType.Routes,
+            ["IncidentID", "FacilityID", "Total_Minutes", "Total_Kilometers", "SHAPE@"]):
+        found.setdefault(int(origin), {})[int(point)] = (minutes, km, shape)
+
+    free = _without_avoid(travel_mode)
+    if free is None or cf.defaultTargetFacilityCount >= len(places):
+        return found
+    limits = {}
+    for origin, routes in found.items():
+        best = S.nearest_per_station({p: r[0] for p, r in routes.items()}, station_of, count)
+        if len(best) == count:  # fewer: every point it can reach is there already
+            limits[origin] = min([best[-1][0]] + ([max_minutes] if max_minutes is not None else [])) + 0.001
+    if not limits:
+        return found
+    _progress("Checking for faster stations over roads to avoid")
+    od = arcpy.nax.OriginDestinationCostMatrix(nd)
+    od.travelMode = free
+    od.timeUnits = minutes_unit
+    od.lineShapeType = arcpy.nax.LineShapeType.NoLine
+    kinds = arcpy.nax.OriginDestinationCostMatrixInputDataType
+    pairs = []
+    for origin, point, minutes in _solve(
+            od, [(kinds.Origins, ["Name", "Cutoff", "SHAPE@"], [(str(k), v, starts[k]) for k, v in limits.items()]),
+                 (kinds.Destinations, ["Name", "SHAPE@"], [(str(k), v) for k, v in places.items()])],
+            arcpy.nax.OriginDestinationCostMatrixOutputDataType.Lines,
+            ["OriginName", "DestinationName", "Total_Time"]):
+        origin, point = int(origin), int(point)
+        known = [r[0] for p, r in found[origin].items() if station_of[p] == station_of[point]]
+        if point not in found[origin] and minutes < min(known, default=float("inf")):
+            pairs.append((origin, point))
+    if pairs:
+        route = arcpy.nax.Route(nd)
+        route.travelMode = travel_mode
+        route.timeUnits = minutes_unit
+        route.routeShapeType = arcpy.nax.RouteShapeType.TrueShape
+        stops = [row for o, p in pairs for row in (("%d_%d" % (o, p), 1, starts[o]), ("%d_%d" % (o, p), 2, places[p]))]
+        solved = _solve(route, [(arcpy.nax.RouteInputDataType.Stops, ["RouteName", "Sequence", "SHAPE@"], stops)],
+                        arcpy.nax.RouteOutputDataType.Routes, ["Name", "Total_Minutes", "Total_Kilometers", "SHAPE@"])
+        if len(solved) < len(pairs):
+            arcpy.AddWarning("%d of %d extra routes were not solved, so a faster station may be missing"
+                             % (len(pairs) - len(solved), len(pairs)))
+        for name, minutes, km, shape in solved:
+            origin, point = map(int, name.split("_"))
+            found[origin][point] = (minutes, km, shape)
+    return found
+
+
+def nearest_stations(nd, origins, stations, out_routes, mode="Walking", count=1, max_minutes=None, types=S.TYPES):
+    """Solve the routes from each origin to its nearest stations. Returns (origins reached, origins).
+
+    A station can have many entrances; its best one counts.
+    """
+    _check_na()
+    try:
+        points = _access_points(stations, types)
+        if not points:
+            raise arcpy.ExecuteError("Input Stations has no point of the chosen types that a route can end at")
+        with arcpy.da.SearchCursor(origins, ["OID@", "SHAPE@"]) as cur:
+            starts = {oid: shp for oid, shp in cur if shp is not None}
+        if not starts:
+            raise arcpy.ExecuteError("Input Origins has no points")
+        modes = arcpy.nax.GetTravelModes(nd)
+        if mode not in modes:
+            raise arcpy.ExecuteError("The network has no travel mode named " + mode)
+        _progress("Finding the %d nearest stations of %d origins (%s)" % (count, len(starts), mode))
+        station_of = {p: attributes[0] for p, (_, attributes) in points.items()}
+        found = _nearest_routes(nd, modes[mode], starts, {p: v[0] for p, v in points.items()}, station_of, count,
+                                max_minutes)
+        rows, reached = [], set()
+        for origin, routes in found.items():
+            best = S.nearest_per_station({p: r[0] for p, r in routes.items()}, station_of, count)
+            for rank, (minutes, p) in enumerate(best, 1):
+                if max_minutes is not None and minutes > max_minutes:
+                    break
+                reached.add(origin)
+                point, attributes = points[p]
+                _, km, shape = routes[p]
+                rows.append((origin, rank) + tuple(attributes) + (
+                    mode, minutes, km * 1000.0, _gap(starts[origin], shape, "firstPoint"),
+                    _gap(point, shape, "lastPoint"), shape))
+        folder, name = os.path.split(out_routes)
+        if arcpy.Exists(out_routes):
+            arcpy.management.Delete(out_routes)
+        arcpy.management.CreateFeatureclass(folder, name, "POLYLINE",
+                                            spatial_reference=arcpy.Describe(nd).spatialReference)
+        _add_fields(out_routes, ROUTE_FIELDS)
+        with arcpy.da.InsertCursor(out_routes, [f[0] for f in ROUTE_FIELDS] + ["SHAPE@"]) as cur:
+            for row in rows:
+                cur.insertRow(row)
+        _msg("%d of %d origins reach a station; %d routes written to %s"
+             % (len(reached), len(starts), len(rows), out_routes))
+        if len(reached) < len(starts):
+            arcpy.AddWarning("%d origins reach no station%s" % (
+                len(starts) - len(reached), "" if max_minutes is None else " within %g minutes" % max_minutes))
+        return len(reached), len(starts)
+    finally:
+        arcpy.CheckInExtension("Network")
+
+
+def _gap(point, line, end):
+    """Straight distance in meters between a point and one end of a route."""
+    if line is None or line.pointCount == 0:
+        return None
+    tip = arcpy.PointGeometry(getattr(line, end), line.spatialReference).projectAs(point.spatialReference)
+    return point.angleAndDistanceTo(tip, "GEODESIC")[1]
 
 
 # ---------------------------------------------------------------------------
@@ -1511,6 +1850,25 @@ def _edge_fcid(roads):
     return arcpy.Describe(roads).DSID
 
 
+def _check_traffic_owner(gdb, roads):
+    """A join in a shared workspace must not point to a different road source."""
+    fcid = _edge_fcid(roads)
+    with arcpy.da.SearchCursor(os.path.join(gdb, T.TRAFFIC_JOIN_TABLE), ["EdgeFCID"]) as cursor:
+        if any(row[0] != fcid for row in cursor):
+            raise arcpy.ExecuteError("Traffic join references another road source. Check the shared geodatabase.")
+
+
+def _check_traffic_source(template, gdb, roads, sources):
+    with open(template, encoding="utf-8-sig") as f:
+        try:
+            _, linked = T.upgrade_sources(f.read(), [_plain(source) for source in sources])
+        except ValueError as exc:
+            raise arcpy.ExecuteError(str(exc)) from exc
+    if not linked or not has_traffic(gdb) or not arcpy.Exists(os.path.join(gdb, T.TRAFFIC_JOIN_TABLE)):
+        raise arcpy.ExecuteError("Traffic tables do not match this network. Check the shared geodatabase before refresh.")
+    _check_traffic_owner(gdb, roads)
+
+
 def _fill_traffic_join(nd, roads):
     """(Re)write the join table rows: one per allowed direction on non-ferry roads.
 
@@ -1536,20 +1894,22 @@ def _fill_traffic_join(nd, roads):
             for _ in cur:
                 cur.deleteRow()
         source_fields = ["OID@", "car_ok", "oneway", "car_min", "SHAPE@LENGTH", "highway"]
+        names = {f.name.lower() for f in arcpy.ListFields(roads)}
+        if {"ft_delay", "tf_delay"} <= names:
+            source_fields.extend(["ft_delay", "tf_delay"])
         with arcpy.da.SearchCursor(roads, source_fields) as src, \
                 arcpy.da.InsertCursor(join, fields) as cur:
-            for oid, ok, ow, minutes, meters, highway in src:
+            for oid, ok, ow, minutes, meters, highway, *delays in src:
                 if ok != 1 or not minutes or not meters or highway == "ferry":
                     continue
                 # the evaluator divides the Length attribute (shape length, meters) by this speed,
                 # so use the same length: free flow then equals DriveTime exactly
-                kph = meters / 1000.0 / (minutes / 60.0)
-                if ow in ("FT", "B"):
-                    cur.insertRow([fcid, oid, 0.0, 1.0, kph] + week)
-                    n += 1
-                if ow in ("TF", "B"):
-                    cur.insertRow([fcid, oid, 1.0, 0.0, kph] + week)
-                    n += 1
+                for direction, start, end, delay in (("FT", 0.0, 1.0, delays[0] if delays else 0),
+                                                      ("TF", 1.0, 0.0, delays[1] if delays else 0)):
+                    if ow in (direction, "B"):
+                        kph = meters * 0.06 / (minutes + (delay or 0) / 60.0)
+                        cur.insertRow([fcid, oid, start, end, kph] + week)
+                        n += 1
         editor.stopOperation()
         editor.stopEditing(True)
     except Exception:

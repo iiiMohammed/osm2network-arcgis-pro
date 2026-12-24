@@ -37,7 +37,7 @@
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Delete and recreate the feature dataset if it already exists. When unchecked (the default), the tool stops instead of replacing existing data.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="keep_connected" displayname="Keep Only the Largest Connected Network" type="Optional" direction="Input" datatype="Boolean" expression="{keep_connected}">
-        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Keep only the largest connected network for each travel mode. When checked (the default), roads that a travel mode cannot reach from the main network (islands and one-way traps) are closed to that mode, so any two points open to it can reach each other and routes do not fail. Uncheck it to keep every road open as tagged in OpenStreetMap.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Keep only the largest connected network for each travel mode. When checked (the default), roads that a travel mode cannot reach from the main network (islands and one-way traps) are closed to that mode, before strict access and turn restrictions. These restrictions can still prevent a route. Uncheck it to keep every road open as tagged in OpenStreetMap.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Boolean. True (default) closes, per travel mode, the roads outside its largest strongly connected network. False keeps every road as tagged.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="time_zone" displayname="Time Zone" type="Optional" direction="Input" datatype="String" expression="{time_zone}">
@@ -49,7 +49,7 @@
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The network dataset that was created and built.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="speed_profile" displayname="Car Speed Profile" type="Optional" direction="Input" datatype="String" expression="{speed_profile}">
-        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Generic uses 80% of the tagged speed limit or a default speed per road class from OSRM. Saudi Arabia estimates speed from OpenStreetMapSpeeds measurements by road class and area, even where a speed limit is tagged. Both profiles keep the limit in maxspeed_kph.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Generic uses 80% of the tagged speed limit or a default speed per road class from OSRM. Saudi Arabia estimates speed from OpenStreetMapSpeeds measurements by road class, even where a speed limit is tagged. Both profiles keep the limit in maxspeed_kph.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;String. Choose "Generic" (default) or "Saudi Arabia".&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="traffic_profiles" displayname="Traffic Profiles (CSV)" type="Optional" direction="Input" datatype="File" expression="{traffic_profiles}">
@@ -61,8 +61,12 @@
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;String. Right (default) or Left.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="urban_density" displayname="Slow Untagged Roads in Urban Areas" type="Optional" direction="Input" datatype="Boolean" expression="{urban_density}">
-        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;In Generic, lower the default speed of roads without a maxspeed tag in urban areas. For example, urban primary roads use 76% of the class default. Uncheck to use the class default everywhere. Saudi Arabia always uses rural, suburban and urban speeds.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;In Generic, lower the default speed of roads without a maxspeed tag in urban areas. For example, urban primary roads use 76% of the class default. Uncheck to use the class default everywhere. Saudi Arabia does not use it.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Boolean. True (default) reduces speeds on untagged urban roads in Generic. False disables this adjustment. Saudi Arabia ignores this setting.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="use_levels" displayname="Use Endpoint Levels" type="Optional" direction="Input" datatype="Boolean" expression="{use_levels}">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Separate coincident road endpoints by OSM node identity, considering layer, bridge and tunnel tags. Shared ramp nodes remain connected. Uncheck to use horizontal endpoint coincidence only. Requires roads imported with version 0.7 or later.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Boolean. True (default) uses endpoint levels on current roads. False uses horizontal coincidence.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
     </parameters>
     <summary>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Creates a ready-to-use network dataset with Driving, Walking and Cycling travel modes from an OpenStreetMap file, in one step.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</summary>

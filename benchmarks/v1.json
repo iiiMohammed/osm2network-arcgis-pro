@@ -16,11 +16,11 @@
   "cities": {
     "khobar": {
       "pbf_sha256": "7ef5766aa9909b4855a2c18e577aae322fb29c914dd8f5848555f12afe964423",
-      "od_sha256": "7c49386adedbb1a977bd24f4913de53a423696665426224b185ad533837a1823"
+      "od_sha256": "b66e49f9ab2b32f247a55cca5f5a1b43195d3be2b934d92c58507da88f50fd11"
     },
     "riyadh": {
       "pbf_sha256": "b3d7197da802ec2191a492038ea1cb2d22c1e5270adcc1d98164665b91d0a8db",
-      "od_sha256": "8b3b563511a467c9ec1e26bd6be3f33b07deaf126692d394b5528d16d85109e9"
+      "od_sha256": "0e8b2cc3018999659cdd04a639d0def2c711c879c73c5e4fde5667fe66555867"
     },
     "dubai": {
       "pbf_sha256": "50b429e437b46510730d0704d5bafbefdb3e9f5a19cd110046dafd7505e48853",
