@@ -497,3 +497,20 @@ def test_a_new_street_that_only_touches_a_footpath_stays_whole():
     streets = GRID + [(12, WALK, [(290, 101), (310, 101)])]
     _, (_, _, _, _, rep) = run(streets, [([(200, 100), (400, 100)], {"highway": "residential"})])
     assert rep["new"] == 1 and rep["closed_km"] == 0 and rep["new_km"] == pytest.approx(0.2, abs=0.01)
+
+
+@pytest.mark.parametrize("profile", ["Generic", "Saudi Arabia"])
+def test_a_driving_speed_of_the_user_sets_the_time_with_every_profile(profile):
+    speed = {M.rules.SPEED_TAG: "36"}
+    user = [([(0, 0), (200, 0)], dict(speed, highway="residential")),       # half of way 10
+            ([(200, 0), (400, 0)], {M.rules.SPEED_TAG: "50", "highway": "residential"}),
+            ([(400, 0), (400, 200)], dict(speed, highway="residential"))]    # new
+    _, (ways, ids, lon, lat, rep) = run(GRID, user)
+    assert rep["driving_speeds"] == 2 and rep["new"] == 1
+    times = {}
+    for e in E.build_edges(ways, ids, lon, lat, profile=profile):
+        v = dict(zip(E.FIELD_NAMES, e.values))
+        times.setdefault((v["osm_id"], v["car_kph"]), []).append(v["car_min"] / v["length_m"] * 1000)
+    mine = [k for k in times if k[1] == 36]
+    assert sorted(k[0] for k in mine) == [-1, 10] and {k[1] for k in times if k[0] == 10} == {36, 50}
+    assert all(t == pytest.approx(60 / 36, abs=1e-3) for k in mine for t in times[k])

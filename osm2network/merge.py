@@ -23,7 +23,7 @@ from . import edges as E, osmwrite, rules
 CAR = set(rules.OSRM_SPEEDS)
 MAJOR = {"motorway", "trunk", "primary"}
 NO_NEW_JUNCTION = {"motorway", "motorway_link", "trunk"}   # never open a new junction on these
-TAKEN = ("name", "name:ar", "name:en", "maxspeed")   # user values that replace OSM's on a known street
+TAKEN = ("name", "name:ar", "name:en", "maxspeed", rules.SPEED_TAG)   # user values that replace OSM's on a known street
 CELL = 30.0
 # what to look at first: 1 routes may be wrong, 2 the two sources disagree, 3 for information
 PRIORITY = {"new streets not connected": 1, "end not connected": 1, "near miss": 1, "joined in your data, not in OSM": 1,
@@ -485,6 +485,7 @@ def _usable(coords):
 def _merge(ways, ids, lons, lats, user, options, log):
     opt = Options(**vars(options)) if options else Options()
     rep = {"user_lines": len(user), "same": 0, "new": 0, "same_km": 0.0, "new_km": 0.0, "renamed": 0, "speeds": 0,
+           "driving_speeds": 0,
            "closed_km": 0.0,
            "issues": [], "new_ways": []}
     lat0, lon0 = float(np.median(lats)), float(np.median(lons))
@@ -1554,6 +1555,9 @@ def _taken_over(tags, new, names, rep):
             out.pop(k, None)
         out["maxspeed"] = new["maxspeed"]
         rep["speeds"] += 1
+    if new.get(rules.SPEED_TAG) and new[rules.SPEED_TAG] != tags.get(rules.SPEED_TAG):
+        out[rules.SPEED_TAG] = new[rules.SPEED_TAG]
+        rep["driving_speeds"] += 1
     return out if out != tags else tags
 
 

@@ -86,3 +86,19 @@ def test_the_street_name_among_other_name_fields():
     got = F.suggest(rows)
     assert got["fields"] == {"name": "sttNaam", "oneway": "rijrichtng"}
     assert got["values"]["oneway"] == {"H": "yes", "T": "-1", "B": "no"}
+
+
+def test_a_driving_speed_is_not_a_speed_limit():
+    rows = [{"SPEEDLIMIT": 60, "AVG_SPEED": 41.5, "NAME": "A"}, {"SPEEDLIMIT": 60, "AVG_SPEED": 0, "NAME": "B"}]
+    m = F.suggest(rows)
+    assert m["fields"] == {"name": "NAME", "maxspeed": "SPEEDLIMIT", "average_speed": "AVG_SPEED"}
+    assert F.tags(rows[0], m) == {"name": "A", "maxspeed": "60", F.rules.SPEED_TAG: "41.5"}
+    assert F.rules.SPEED_TAG not in F.tags(rows[1], m)
+    assert ("average_speed", "AVG_SPEED", "0", 1) in F.check(rows, m)
+    assert F.suggest([{"TrafficSpeedMeasured": 40}])["fields"] == {"average_speed": "TrafficSpeedMeasured"}
+    assert F.suggest([{"SPEED": 40}])["fields"] == {"maxspeed": "SPEED"}
+
+
+def test_plausible_driving_speeds():
+    assert [F.rules.given_speed(v) for v in ("45", "45,5", "30 mph", "0", "999", "nan", "fast", None)] == [
+        45, 45.5, 48.28, None, None, None, None, None]

@@ -22,6 +22,8 @@ KEYS = {
                 "النوع", "التصنيف", "نوعالطريق"),
     "oneway": ("oneway", "direction", "dir", "trafficdir", "الاتجاه"),
     "maxspeed": ("maxspeed", "speedlimit", "speed", "speedkph", "kph", "السرعه", "سرعه"),
+    "average_speed": ("averagespeed", "avgspeed", "speedavg", "meanspeed", "drivingspeed", "travelspeed", "freeflowspeed",
+                      "متوسطالسرعه"),
     "bridge": ("bridge", "isbridge", "جسر"),
     "tunnel": ("tunnel", "istunnel", "نفق"),
     "layer": ("layer", "level", "zlevel", "المستوى"),
@@ -94,6 +96,7 @@ def _tokens(s):
 
 NAME = {"name", "nam", "nm", "naam", "nom", "nombre", "nome", "اسم"}
 CLASS = {"class", "classification", "type", "category", "hierarchy", "functional", "تصنيف", "نوع", "فئه"}
+AVERAGE = {"average", "avg", "mean", "driving", "travel", "actual", "measured", "flow", "متوسط", "فعليه"}
 ARABIC, ENGLISH = {"ar", "a", "ara", "arabic", "عربي"}, {"en", "e", "eng", "english", "انجليزي"}
 OTHER = {"city", "district", "region", "municipality", "owner", "user", "editor", "created", "modified", "source", "مدينه", "حي",
          "بلديه", "منطقه"}
@@ -126,7 +129,7 @@ def _by_words(field, values, label):
         known = {v for v in set(values) if _guess("oneway", label(v))}
         return "oneway" if len(set(values)) <= 10 and known else None
     if glued == "maxspeed":
-        return "maxspeed"
+        return "average_speed" if words & AVERAGE or text.startswith(("avg", "average")) else "maxspeed"
     return "lanes" if words & {"lanes", "lane", "مسارات"} else None
 
 
@@ -173,6 +176,12 @@ def suggest(rows, labels=None, chosen=None):
     return {"fields": out, "values": values}
 
 
+def _no_speed(key, v):
+    """Whether v is the value of a speed field and not a usable speed."""
+    return (key == "maxspeed" and rules.parse_maxspeed(v) in (None, 0)
+            or key == "average_speed" and rules.given_speed(v) is None)
+
+
 def tags(row, mapping, default_class=None):
     """OSM tags of one user feature."""
     out = {}
@@ -180,10 +189,10 @@ def tags(row, mapping, default_class=None):
         v = _text(row.get(field))
         if v is not None and key in CODED:
             v = mapping["values"].get(key, {}).get(v)
-        if v is not None and key == "maxspeed" and rules.parse_maxspeed(v) in (None, 0):
+        if v is not None and _no_speed(key, v):
             v = None
         if v is not None:
-            out[key] = v
+            out[rules.SPEED_TAG if key == "average_speed" else key] = v
     if out.get("highway") == "crossing":
         out.update(highway="footway", footway="crossing")
     if out.get("highway") == "footbridge":
@@ -215,7 +224,7 @@ def check(rows, mapping):
                 bad = v not in mapping["values"].get(key, {}) if mapping.get("confirmed") else \
                     mapping["values"].get(key, {}).get(v) is None
             else:
-                bad = key == "maxspeed" and rules.parse_maxspeed(v) in (None, 0)
+                bad = _no_speed(key, v)
             if bad:
                 out[(key, field, v)] += 1
     if "highway" not in mapping["fields"]:

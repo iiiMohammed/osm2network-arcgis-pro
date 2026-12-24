@@ -151,6 +151,11 @@ relation does not add a crossing.
 Car speeds come from a **Car Speed Profile** (a parameter of Create OSM Network Dataset, Update
 OSM Network Dataset and 2. Import OSM Roads). The speed tables are in [`osm2network/rules.py`](../osm2network/rules.py).
 
+A street with a driving speed from your own layer
+([Merge Streets With OSM](user-guide.md#add-your-own-streets), key `average_speed`) is driven at that
+speed with every profile, whatever its class, limit, area or surface. The merged file keeps it in the
+tag `osm2network:speed`. Values below 1 or above 200 km/h are ignored and listed as warnings.
+
 **Generic** uses speed defaults from the OSRM car profile
 ([`profiles/car.lua`](https://github.com/Project-OSRM/osrm-backend/blob/c694f3e9cf8c389b7fe20fdc3740ca91aca91618/profiles/car.lua)):
 a tagged `maxspeed` gives **0.8 × maxspeed** (`speed_reduction`), `maxspeed=none` 140 km/h

@@ -302,6 +302,9 @@ TOOLS = {
             "A street that both sources have keeps the OpenStreetMap geometry, class and direction. It takes your name "
             "and speed limit. Turn restrictions, signals and barriers of OpenStreetMap stay as they are. The Saudi "
             "Arabia speed profile does not use speed limits.",
+            "To set the driving time yourself, map a field with the speed that cars really drive, in km/h, to "
+            "average_speed. Every speed profile uses that speed as it is, on new streets and on streets of "
+            "OpenStreetMap. Do not map a speed limit to it: times would be too short.",
             "A street that only you have is added and joined to the streets it meets. It never opens a new junction "
             "on a bridge, in a tunnel or on a motorway or trunk road.",
             "A street of yours that OpenStreetMap has only as a way for walking or cycling is not added. The place is "
