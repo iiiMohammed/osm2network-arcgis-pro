@@ -33,7 +33,9 @@ The [update action](user-guide.md#choose-an-update-action) determines which defi
   the network from its own exported template. Enterprise geodatabases also support an
   [In place refresh](enterprise-geodatabases.md#updating).
 - Both upgrades retain compatible travel modes, update the standard legacy `RoadClass`
-  assignments for ferries and expand the turn source when needed. They reload OSM data
+  assignments for ferries and expand the turn source when needed. Upgrading older networks
+  adds [source keys](data-model.md#segment-history), endpoint levels, directed costs and strict
+  access modes. They reload OSM data
   into the current workspace after a recovery backup or into a separate empty workspace.
 
 Esri's [Force Full Build](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/build-network.htm)

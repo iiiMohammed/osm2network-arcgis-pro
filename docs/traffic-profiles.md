@@ -63,6 +63,10 @@ At a constant factor of 0.5, a profiled road takes twice as long to traverse. Ju
 delays stay fixed. Without a solve time, edges use `DriveTime`. Where a profile is missing,
 `WeekdayFallbackTravelTime` and `WeekendFallbackTravelTime` use the same edge minutes as `DriveTime`.
 
+On current roads the free-flow base includes the directional control delay for each
+travel direction. Its hourly speed factor therefore scales that delay as part of the
+edge cost. The separate junction delay is added once. Ferries keep their fixed crossing time.
+
 The [time-based driving modes](data-model.md#network-dataset) minimise `TravelTime`.
 **Driving Distance** still minimises length. Its time attribute is `TravelTime`.
 
