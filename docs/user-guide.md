@@ -305,7 +305,8 @@ direction of travel.
 ### Add your own streets
 
 Does your city have newer streets, or better names, than OpenStreetMap? Merge them into the OSM
-file before you create or update the network.
+file before you create or update the network. To try it first, follow the
+[worked example](merge-your-streets.md) with two small files of open data.
 
 1. Run **Merge Streets With OSM**. Choose the OSM file, your street layer and a new output file.
 2. The tool fills in **Field Mapping** and **Value Mapping** with a proposal. For example it maps
@@ -324,6 +325,8 @@ How it decides:
 - A street only in your layer is added and joined to the streets it meets, but never to the middle
   of a bridge, a tunnel, a motorway or a trunk road.
 - One line in the middle of a divided road stands for both sides. The U-turns of OpenStreetMap stay.
+- A street of yours that OpenStreetMap has as a pedestrian street, or that lies right on a footpath or
+  cycle path, is not added. It would let cars through. The place is in the review points.
 - Without a direction field, a new street is open in both directions.
 - Streets more than 3 km from every street of the OSM file are left out, so a layer of the whole
   country works with a city file.

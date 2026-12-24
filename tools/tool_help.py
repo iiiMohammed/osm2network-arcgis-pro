@@ -304,6 +304,8 @@ TOOLS = {
             "Arabia speed profile does not use speed limits.",
             "A street that only you have is added and joined to the streets it meets. It never opens a new junction "
             "on a bridge, in a tunnel or on a motorway or trunk road.",
+            "A street of yours that OpenStreetMap has only as a way for walking or cycling is not added. The place is "
+            "in the review points. Leave footpaths and cycle paths out of your layer with a definition query.",
             "One line of yours can stand for both sides of a divided road. The two sides, their directions and the "
             "U-turns of OpenStreetMap are kept.",
             "When you choose your layer, the tool proposes which field holds the name, class, direction and speed "

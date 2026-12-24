@@ -335,7 +335,8 @@ def test_unreliable_direction_values_are_ignored():
         user = [([(0, 100 * k), (200, 100 * k)][::-1 if k < wrong else 1], ONE_WAY) for k in range(40)]
         _, (_, _, _, _, rep) = run(streets, user)
         assert rep.get("direction_ignored", False) is ignored and rep["direction_agreement"] == 1 - wrong / 40
-        assert rep["new"] == (0 if ignored else wrong)
+        # a few lines against the direction of OSM are no second carriageway: OSM's direction stays
+        assert rep["new"] == 0 and kinds(rep).count("opposite direction in OSM") == (0 if ignored else wrong)
 
 
 def test_user_can_keep_osm_names():
@@ -458,3 +459,41 @@ def test_every_issue_has_advice():
     known = set(M.PRIORITY) | set(re.findall(r'(?:append|setdefault)\(\("([^"]+)", ', text))
     assert known <= set(M.ADVICE)
     assert all(text.count('"%s"' % kind) >= 2 for kind in M.ADVICE)
+
+
+WALK = {"highway": "pedestrian", "name": "Square"}
+
+
+def test_a_street_that_osm_closes_to_cars_is_not_added():
+    streets = GRID + [(12, WALK, [(400, 0), (400, 100), (400, 200)]), (13, {"highway": "residential"}, [(400, 200), (600, 200)])]
+    line = [(400, 0), (400, 200)]
+    data, (ways, _, _, _, rep) = run(streets, [(line, {"highway": "residential", "name": "Square"})])
+    assert rep["new"] == 0 and kinds(rep) == ["closed to cars in OSM"] and rep["closed_km"] == pytest.approx(0.2, abs=0.01)
+    assert [w[2] for w in ways] == [w[2] for w in data[0]]
+    # a new street with a pavement or a cycle path 4 m beside it is still new
+    for tags in ({"highway": "footway", "footway": "sidewalk"}, {"highway": "cycleway"}):
+        _, (_, _, _, _, rep) = run(GRID + [(12, tags, [(404, 0), (404, 200)])], [(line, {"highway": "residential"})])
+        assert rep["new"] == 1 and "closed to cars in OSM" not in kinds(rep)
+
+
+def test_a_new_street_ends_where_osm_closes_it_to_cars():
+    """It is not joined to a street further on across the pedestrian part."""
+    streets = GRID + [(12, WALK, [(300, 100), (380, 100)]), (13, {"highway": "residential"}, [(380, 0), (380, 200)])]
+    _, (ways, _, _, _, rep) = run(streets, [([(200, 100), (300, 100), (380, 100)], {"highway": "residential"})])
+    new = [w for w in ways if w[0] < 0]
+    assert len(new) == 1 and "closed to cars in OSM" in kinds(rep)
+    assert sum(r > 0 for r in new[0][2]) == 0 and rep["new_km"] == pytest.approx(0.1, abs=0.01)
+
+
+def test_the_other_side_of_a_road_close_by_is_added():
+    """Two one-way lines of the user, OSM has one of them: the second is a carriageway, not a contradiction."""
+    streets = [(1, ONE_WAY, [(0, 0), (200, 0)])]
+    user = [([(0, 0), (200, 0)], ONE_WAY), ([(200, 2), (0, 2)], ONE_WAY)]
+    _, (_, _, _, _, rep) = run(streets, user)
+    assert rep["new"] == 1 and "opposite direction in OSM" not in kinds(rep)
+
+
+def test_a_new_street_that_only_touches_a_footpath_stays_whole():
+    streets = GRID + [(12, WALK, [(290, 101), (310, 101)])]
+    _, (_, _, _, _, rep) = run(streets, [([(200, 100), (400, 100)], {"highway": "residential"})])
+    assert rep["new"] == 1 and rep["closed_km"] == 0 and rep["new_km"] == pytest.approx(0.2, abs=0.01)

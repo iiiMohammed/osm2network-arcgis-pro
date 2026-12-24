@@ -52,7 +52,7 @@ ONEWAY = {"ft": "yes", "f": "yes", "yes": "yes", "y": "yes", "1": "yes", "true":
           "ثنائيالاتجاه": "no",
           "احاديالاتجاه": "yes", "twodirections": "no", "onedirection": "yes", "bidirectional": "no", "بالاتجاهين": "no",
           "tf": "-1", "t": "-1", "-1": "-1", "reverse": "-1",
-          "b": "no", "no": "no", "0": "no", "false": "no", "both": "no", "twoway": "no", "لا": "no"}
+          "h": "yes", "b": "no", "no": "no", "0": "no", "false": "no", "both": "no", "twoway": "no", "لا": "no"}
 YES_NO = {"yes": "yes", "y": "yes", "1": "yes", "true": "yes", "t": "yes", "نعم": "yes",
           "no": "no", "n": "no", "0": "no", "false": "no", "f": "no", "لا": "no"}
 VALUES = {"oneway": ONEWAY, "bridge": YES_NO, "tunnel": YES_NO}
@@ -92,15 +92,15 @@ def _tokens(s):
     return [w[2:] if w.startswith("ال") and len(w) > 4 else w for w in re.findall(r"[^\W\d_]+", s)]
 
 
-NAME, CLASS = {"name", "nam", "nm", "اسم"}, {"class", "classification", "type", "category", "hierarchy", "functional",
-                                             "تصنيف", "نوع", "فئه"}
+NAME = {"name", "nam", "nm", "naam", "nom", "nombre", "nome", "اسم"}
+CLASS = {"class", "classification", "type", "category", "hierarchy", "functional", "تصنيف", "نوع", "فئه"}
 ARABIC, ENGLISH = {"ar", "a", "ara", "arabic", "عربي"}, {"en", "e", "eng", "english", "انجليزي"}
-OTHER = {"city", "district", "region", "municipality", "owner", "user", "editor", "created", "modified", "مدينه", "حي",
+OTHER = {"city", "district", "region", "municipality", "owner", "user", "editor", "created", "modified", "source", "مدينه", "حي",
          "بلديه", "منطقه"}
 
 
 # parts that also count inside a word, for field names written as one word (STREETCLASSIFICATION)
-GLUED = (("oneway", ("oneway", "direction", "اتجاه")),
+GLUED = (("oneway", ("oneway", "direction", "richt", "اتجاه")),
          ("highway", ("classif", "class", "category", "hierarchy", "type", "تصنيف", "نوع")),
          ("maxspeed", ("speed", "سرعه")))
 
@@ -159,8 +159,12 @@ def suggest(rows, labels=None, chosen=None):
             if hit:
                 out[key] = hit
                 used.add(hit)
-    for f in fields:
-        key = None if f in used else _by_words(f, filled[f], lambda v, f=f: labels.get(f, {}).get(v, v))
+    found = {f: _by_words(f, filled[f], lambda v, f=f: labels.get(f, {}).get(v, v)) for f in fields if f not in used}
+    # of several name fields (street, city, source) the one with the most different names is the street's;
+    # of other fields the one that is filled most often
+    order = sorted(found, key=lambda f: -len(set(filled[f]) if (found[f] or "").startswith("name") else filled[f]))
+    for f in order:
+        key = found[f]
         if key and key not in out:
             out[key] = f
             used.add(f)
