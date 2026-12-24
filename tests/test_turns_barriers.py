@@ -212,3 +212,24 @@ def test_same_movement_gives_one_turn(built):
     turns = E.build_turns(edges, [bike_only, car_only], log=lambda *_: None)
     assert len(turns) == 1
     assert turns[0].values[2:] == (1, 1)
+
+
+def test_points_no_road_of_a_mode_reaches_are_closed_to_it(tmp_path):
+    # a gate on the road (2), a crossing on the footpath (4), one where both meet (3)
+    path = tmp_path / "points.osm"
+    nodes = "".join('<node id="%d" lon="%.3f" lat="0">%s</node>' % (n, n / 1000, tag) for n, tag in (
+        (1, ""), (2, '<tag k="barrier" v="gate"/>'), (3, '<tag k="highway" v="crossing"/>'),
+        (4, '<tag k="highway" v="crossing"/>'), (5, "")))
+    path.write_text('<osm>%s<way id="1"><nd ref="1"/><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/></way>'
+                    '<way id="2"><nd ref="3"/><nd ref="4"/><nd ref="5"/><tag k="highway" v="footway"/></way></osm>'
+                    % nodes, encoding="utf-8")
+    ways, ids, lons, lats = E.read_osm(str(path), log=lambda *_: None)
+    barriers, _ = E.read_extras(str(path), ways, log=lambda *_: None)
+    edges = list(E.build_edges(ways, ids, lons, lats, barriers=barriers))
+    car, foot = (([f[0] for f in E.BARRIER_FIELDS].index(f)) for f in ("car_ok", "foot_ok"))
+    assert E.close_unreached_points(edges, barriers)["car"] == 1
+    assert {b.node: b.values[car] for b in barriers} == {2: 1, 3: 1, 4: 0}
+    assert all(b.values[foot] for b in barriers)
+    # a road closed for being outside the largest network closes its points too
+    edges = [e for e in edges if e.values[0] != 1]
+    assert E.close_unreached_points(edges, barriers)["car"] == 2

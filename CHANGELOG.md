@@ -28,6 +28,11 @@ All notable changes are listed here. The format follows
   within about 5% on average. The sample is small. Run **Update OSM Network Dataset** to get the new
   speeds in an existing network. **Generic** is unchanged.
 
+### Fixed
+- Crossings, kerbs and gates on footpaths are closed to cars, and points on roads a mode cannot
+  use are closed to that mode. Before, a driving stop could be placed on such a point,
+  away from any driving road.
+
 ## [0.7.0] - 2026-12-24
 
 ### Added
