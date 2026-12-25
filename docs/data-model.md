@@ -630,7 +630,8 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   - The missing link saves less than 60 m, crosses a railway or another street, or lies along a ferry line. The link may
     be a bridge or tunnel.
   - Some vehicles may go against the direction of the one-way street, for example buses, or cars at some hours.
-  - The new street follows one that is closed to cars, a ferry line, a railway or a busway, or lies in a car park.
+  - The new street follows one that is closed to cars, a ferry line, a railway or a busway, or lies in a car park. The
+    same holds for a missing link.
   - The new street passes the end of a bridge or tunnel, or crosses a railway or a motorway, trunk, primary or secondary road. The drives do not tell
     whether it runs over or under it.
   - The one-way street is a motorway, trunk, primary or secondary road, the drives lie more than 3 m to one side of
@@ -649,9 +650,12 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   - Cars get from one end of the new street to the other along streets that are less than a tenth longer, in every
     direction that it is open in.
 - **Applying.** A street is turned so that it runs as its line is drawn, so a repair that is already in the file
-  changes nothing. An end that you moved joins a street up to 10 m away, and a warning counts the ends that meet none. A new street gets
-  a junction with every street for cars that it crosses on the ground or passes within 3 m, also with other new ones. Change the line, or
-  leave the proposal out, where it runs over or under one.
+  changes nothing. An end that you moved joins a street up to 10 m away, and a warning counts the
+  ends that meet none. It joins the nearest place on that street, and an existing junction only within 3 m. Beside the
+  junction of a one-way street, some turns can then be missing, so draw the end on the junction. A line within 10 m of
+  a street between the same two junctions counts as already in the file, also when that street is one-way the other way.
+  A new street gets a junction with every street for cars that it crosses on the ground or passes within 3 m, also with
+  other new ones. Change the line, or leave the proposal out, where it runs over or under one.
 - **Direction of what is added.** A new street or link is open only in the directions that have enough drives, two
   or the number you chose, and that were driven all along it. A new
   street with one end that was driven in both is open in both, because who drives in must come out. A one-way

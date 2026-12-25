@@ -80,6 +80,7 @@ CARRIAGEWAY = "maybe driven on another carriageway that is not in OSM"
 EDITED = "street edited in OSM since the drives"
 EDITED_BESIDE = "a street beside it or at its end was edited in OSM since the drives"
 SHUT = "a street that is closed to cars"
+PARK = "inside a car park"
 BESIDE = "beside the street that it would join"
 CLOSED = "the street goes on, closed to cars"
 NO_GAIN = "existing streets are as short"
@@ -756,7 +757,7 @@ def check(path, tracks, log=print, least=DRIVES):
     for source, mine in ((OWN, st.own), (MAPILLARY, ~st.own)):
         if mine.any():
             repairs += _directions(net, st, ways, against, part, dist, mine, source, repairs, works, shut, least)
-            repairs += _links(net, st, seg, dist, mine, source, repairs, works, ferries, rails, closed, least)
+            repairs += _links(net, st, seg, dist, mine, source, repairs, works, shut, ferries, rails, parks, closed, least)
             on = np.where(seg >= 0, seg, against)
             repairs += _missing(net, st, on, dist, far, mine, source, repairs, works, shut, ferries, rails, parks, least)
     edited = _edited(path, {r.osm_id for r in repairs if r.osm_id is not None}.union(*(r.beside or () for r in repairs)))
@@ -874,7 +875,7 @@ def _opened(fw, bw, least):
     return (fw if a or not b else type(fw)()), (bw if b or not a else type(bw)())
 
 
-def _links(net, st, seg, dist, mine, source, known, works, ferries, rails, closed, least):
+def _links(net, st, seg, dist, mine, source, known, works, shut, ferries, rails, parks, closed, least):
     """Places where drives go on from a street that just ends onto another street."""
     if not net.dead:
         return []
@@ -933,15 +934,19 @@ def _links(net, st, seg, dist, mine, source, known, works, ferries, rails, close
         drives = set(a) | set(b)
         enough = max(least, len(drives) / 2)
         note = ONE_PERSON if st.one_person(drives) else None
+        middle, along = (ends[n] + spot)[None] / 2, _unit((spot - ends[n])[None])
         if works is not None and works.nearest(np.array([ends[n], spot]), AREA_M)[0].max() >= 0:
             note = ROADWORKS
-        elif ferries is not None and ferries.nearest((ends[n] + spot)[None] / 2, FERRY_M, _unit((spot - ends[n])[None]),
-                                                     ANGLE)[0][0] >= 0:
+        elif ferries is not None and ferries.nearest(middle, FERRY_M, along, ANGLE)[0][0] >= 0:
             note = FERRY
-        elif rails is not None and _crossings(ends[n], spot, rails.s):
+        elif rails is not None and (_crossings(ends[n], spot, rails.s) or rails.nearest(middle, SNAP_M, along, ANGLE)[0][0] >= 0):
             note = RAIL
         elif nodes[n] in closed:
             note = CLOSED
+        elif shut is not None and shut.nearest(middle, SNAP_M, along, ANGLE)[0][0] >= 0:
+            note = SHUT
+        elif any(_inside(middle, r)[0] for r in parks):
+            note = PARK
         elif max(len(go), len(come)) < least:
             note = FEW
         elif len(gains) < least:
@@ -1163,7 +1168,7 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
         elif rails is not None and (rails.nearest(points[q], SNAP_M, dirs[q], ANGLE)[0] >= 0).mean() > 0.3:
             note = RAIL
         elif any(_inside(points[q], r).mean() > 0.5 for r in parks):
-            note = "inside a car park"
+            note = PARK
         elif mixed:
             note = "its parts were driven in different directions"
         elif joins != 1 and max(len(fw), len(bw)) < least:

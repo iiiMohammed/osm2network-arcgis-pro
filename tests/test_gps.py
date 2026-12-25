@@ -131,6 +131,19 @@ def test_a_street_that_goes_on_closed_to_cars_is_no_sure_link(tmp_path):
     assert [(r.kind, r.note, r.sure) for r in repairs] == [(gps.LINK, gps.CLOSED, False)]
 
 
+def test_a_link_along_a_closed_street_or_through_a_car_park_is_not_sure(tmp_path):
+    street = {9: ([60, 61], {"highway": "residential"})}
+    ring = {62: (480, 5), 63: (520, 5), 64: (520, 22), 65: (480, 22)}
+    drives = [drive([(500, 190), (500, 0), (1090, 0)], d, ms=11.5) for d in (0, 1)]
+    for more, nodes, note in (
+            ({8: ([62, 5], {"highway": "residential", "access": "no"})}, {62: (502, 27)}, gps.SHUT),
+            ({8: ([62, 5], {"railway": "tram"})}, {62: (502, 27)}, gps.RAIL),
+            ({8: ([62, 63, 64, 65, 62], {"amenity": "parking"})}, ring, gps.PARK),
+            ({8: ([62, 63], {"highway": "residential", "access": "no"})}, {62: (520, 60), 63: (600, 60)}, None)):
+        path = town(tmp_path / "a.osm", {**street, **more}.items(), {60: (500, 25), 61: (500, 200), **nodes}.items())
+        assert notes(gps.check(path, drives, **quiet)[1]) == [(gps.LINK, note)]
+
+
 @pytest.mark.parametrize("oneway, note", [(None, gps.NO_GAIN), ("yes", gps.NO_GAIN), ("-1", None)])
 def test_a_street_beside_one_that_is_as_short_is_not_sure(tmp_path, oneway, note):
     tags = {"highway": "residential", **({"oneway": oneway} if oneway else {})}
