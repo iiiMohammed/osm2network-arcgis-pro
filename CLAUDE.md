@@ -15,6 +15,7 @@ pull request titles, bodies and comments) is visible to everyone.
 - Before you push, run `ruff check .`, `pytest` and `python tools/check_public.py`.
 - After changing a tool or parameter, update `tools/tool_help.py` and run
   `python tools/build_help.py`.
+- Performance targets, and how to measure them: `docs/performance.md`.
 
 ## Before merging
 A change to shipped code needs an independent review of its exact head commit. Changes only to documentation, specs, comments or tests do not.
