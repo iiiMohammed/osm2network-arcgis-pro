@@ -1013,7 +1013,8 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                     (opt.divided_major_m if v in median and flow[c[1]] else 15.0)]
                 if near:
                     c = max(near) if side == 0 else min(near)
-                    if (hi - lo) > 30.0:
+                    # a short line may be the link between the two sides itself: then it crosses nothing before its end
+                    if (hi - lo) > 30.0 or v in median and (hi - c[0] if side == 0 else c[0] - lo) > 5.0:
                         p = segs[c[1], :2] + c[2] * (segs[c[1], 2:] - segs[c[1], :2])
                         node = junction(p, 1.0, join[n])
                         ends[side] = (c[0], node)

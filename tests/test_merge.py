@@ -805,3 +805,12 @@ def test_a_street_that_stops_in_the_median_is_not_joined_to_the_far_side(tags, j
     streets[0] = (1, side, [(600, -10), (0, -10)])
     _, (ways, _, _, _, rep) = run(streets, [([(100, 150), (100, 0)], tags)], join="all")
     assert joined(ways, rep) == {1, 2}
+
+
+@pytest.mark.parametrize("outside", [10, 100])
+def test_a_street_drawn_to_the_centreline_of_a_divided_road_stops_at_its_first_side(outside):
+    side = {"highway": "primary", "oneway": "yes"}
+    streets = [(1, side, [(0, -10), (600, -10)]), (2, side, [(600, 10), (0, 10)])]
+    user = [([(100, 10 + outside), (100, 0)], STREET), ([(0, 0), (100, 0), (600, 0)], {"highway": "primary"})]
+    _, (ways, _, _, _, rep) = run(streets, user)
+    assert joined(ways, rep) == {2}
