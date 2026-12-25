@@ -725,6 +725,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     # --- classify every user line piece by piece
     pieces, doubt, matched_at, votes = [], [], set(), defaultdict(Counter)
     centre, median = set(), set()       # user lines that stand for both sides of a road; their vertices
+    in_median = []                      # the same with the place on its line, before we know whose the two sides are
     sides_at = defaultdict(set)         # such a vertex -> the OSM ways that are the two sides around there
     parts, taken = [_sample(q, opt.step_m) for q in lines], np.zeros(len(segs), bool)
     # all lines at once, streets and walking ways apart: one search per place instead of one per line
@@ -879,9 +880,8 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                     for k in inside.tolist():
                         i, far = min(int(cum[k] / w), len(at) - 1), int(2 * opt.divided_major_m / w) + 1
                         if two[i]:
-                            median.add(vid[n][k])
-                            i = slice(max(0, i - far), i + far + 1)
-                            sides_at[vid[n][k]].update(own[np.r_[left[i][two[i]], right[i][two[i]]]].tolist())
+                            at0 = span.start + i
+                            in_median.append((vid[n][k], at0, slice(max(span.start, at0 - far), min(at0 + far + 1, span.stop))))
                 open_at[start[n] + a:start[n] + b] = ~closed[a:b]
                 followed[start[n] + a:start[n] + b] = np.where(two[a:b] | closed[a:b], -1, seg[a:b])
                 for k in range(a, b):
@@ -890,6 +890,22 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                             votes[int(g)][n] += 1
             else:
                 pieces.append((n, lo, hi, cum))
+    # a diagonal between two divided roads has a one-way side of each beside it: these belong to the lines that follow
+    # them for longer, and the diagonal is the centreline of nothing
+    road_of = _roads(lines, vid, user)
+    by_road = {}
+    for i in np.flatnonzero(all_two).tolist():
+        for g in (int(all_left[i]), int(all_right[i])):
+            if g not in by_road:
+                by_road[g] = Counter()
+                for n, c in votes.get(g, {}).items():
+                    by_road[g][road_of[n]] += c
+            if by_road[g] and by_road[g][road_of[line_of[i]]] < max(by_road[g].values()):
+                all_two[i] = False
+    for v, i, around in in_median:
+        if all_two[i]:
+            median.add(v)
+            sides_at[v].update(own[np.r_[all_left[around][all_two[around]], all_right[around][all_two[around]]]].tolist())
     # a street that ends just beside a known street of the user belongs to it, as it does where they share a vertex
     degree = Counter(v for vs in vid for v in (vs[0], vs[-1]))
     tips = [(n, k) for n, lo, hi, cum in pieces for k, at in ((0, lo == 0), (-1, hi == cum[-1]))
@@ -907,7 +923,6 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                 meets[v][int(line_of[i])] = [int(followed[i])] if followed[i] >= 0 else []
     # --- connect new pieces
     spot, halves_at = {v: q[k] for q, vs in zip(lines, vid) for k, v in enumerate(vs)}, {}
-    road_of = _roads(lines, vid, user)
     new_nodes, ins = [], defaultdict(list)       # ins: way -> [(ref index + t, node id)]
     weld_node, on_way = {}, defaultdict(list)
     close = 1.0 if worst < 1.0 else opt.snap_m      # places this close on an OSM street are one junction
@@ -1189,7 +1204,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
         return [] if any(half(g, v) for _, g, _ in found) else [attach(g, uu) for _, g, uu in found]
 
     for piece, (n, lo, hi, cum) in enumerate(pieces):
-        q, vs = lines[n], vid[n]
+        q, vs, seen = lines[n], vid[n], len(rep["issues"])
         tags = dict(user[n][1])
         tags.setdefault("highway", "residential")
         mid = np.flatnonzero((cum > lo + 1e-6) & (cum < hi - 1e-6)).tolist()
@@ -1413,6 +1428,9 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
             rep["new_ways"].append(n)
             rep["new"] += 1
             rep["new_km"] += (hi - lo) / 1000
+        elif sided:         # both ends at one place: nothing is added, so do not say that it was joined
+            said = "ends in the median, joined to one side"
+            rep["issues"][seen:] = [("end not connected", *i[1:]) if i[0] == said else i for i in rep["issues"][seen:]]
 
     pairs = _confidence(followed, first_match, all_s, all_u, line_of, user, ways, own, index, car, max(spread, 3.0) / 3,
                         opt.step_m)
@@ -2447,8 +2465,8 @@ def _taken_over(tags, new, names, rep):
 ADVICE = {
     "new streets not connected": "No car can reach this group of new streets. Extend a line to the street it should join.",
     "end not connected": "The street ends on a known street, but no place to join it was found. Check the junction.",
-    "ends in the median, joined to one side": "Your line stands for both sides of the road. The new street was joined to the "
-                                              "side it comes from. Is there an opening in the median?",
+    "ends in the median, joined to one side": "Your line stands for both sides of the road. The street joins the side that it "
+                                              "comes from. Is there an opening in the median?",
     "joined although something is in between": "OSM has a wall, building, railway or water between the end of your footbridge or "
                                               "crossing and the nearest way for walking. Check that people get through.",
     "near miss": "The new street ends close to an OSM street. Extend it if the two meet.",

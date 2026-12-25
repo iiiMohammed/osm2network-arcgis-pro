@@ -1410,6 +1410,19 @@ def test_pieces_of_a_road_go_straight_on_and_cross_streets_do_not_link_two_roads
     assert len(set(M._roads(lines, vid, [(None, {"name": str(n)}) for n in range(5)]))) == 5
 
 
+def test_a_diagonal_between_two_divided_roads_does_not_take_their_sides():
+    main, link = {"highway": "primary"}, {"highway": "primary_link"}
+    one = dict(main, oneway="yes")
+    streets = [(1, one, [(-600, -5), (600, -5)]), (2, one, [(600, 5), (20, 5), (-600, 5)]),
+               (3, one, [(-600, 35), (80, 35), (600, 35)]), (4, one, [(600, 45), (-600, 45)]),
+               (7, dict(link, oneway="yes"), [(20, 5), (80, 35)])]
+    lines = [([(-600, 0), (0, 0), (600, 0)], main), ([(-600, 40), (0, 40), (80, 40), (600, 40)], main),
+             ([(0, 0), (80, 40)], link), ([(0, 0), (0, 40)], ROAD)]
+    ways = run(streets, lines)[1][0]
+    new = {r for w in ways if w[0] < 0 for r in w[2]}
+    assert {w[0] for w in ways if w[0] > 0 and new & set(w[2])} == {2, 3}
+
+
 def test_a_street_that_ends_beside_a_known_bridge_is_not_joined_to_the_ground():
     streets = [(1, {"highway": "primary", "bridge": "yes", "layer": "1"}, [(-300, 0), (300, 0)]),
                (2, ROAD, [(-300, -3), (300, -3)])]
