@@ -73,6 +73,7 @@ FERRY = "a ferry in OSM"
 RAIL = "a railway or busway in OSM"
 OTHERS = "some vehicles may go against it in OSM"
 CROSSES = "crosses a main road or railway, maybe over or under it"
+CROSSES_STREET = "crosses another street, maybe over or under it"
 CARRIAGEWAY = "maybe driven on another carriageway that is not in OSM"
 EDITED = "street edited in OSM since the drives"
 EDITED_BESIDE = "a street beside it or at its end was edited in OSM since the drives"
@@ -930,8 +931,8 @@ def _links(net, st, seg, dist, mine, source, known, works, ferries, rails, close
         elif _plainly_on(net, st, seg, owner[n], ends[n], drives) < enough or (
                 _close_to(net, st, seg, dist, other, spot, drives) < enough):
             note = BESIDE
-        elif _crosses_main(net, np.array([ends[n], spot]), 1.0):
-            note = CROSSES
+        elif _crosses(net, np.array([ends[n], spot]), 1.0, set(net.highway)):
+            note = CROSSES_STREET       # apply_repairs() would join them, also when the link lies on a bridge
         elif sum(any(_quick(st, i, -1, ends[n]) and _quick(st, j, 1, ends[n]) for i, j in {**go, **come}[d]
                      + (go[d] if d in go else [])) for d in drives) < least:
             note = SLOW
@@ -976,10 +977,10 @@ def _close_to(net, st, seg, dist, edge, spot, drives):
     return sum(bool(len(m)) and np.median(m) <= SIDE_M for m in (dist[k[st.drive[k] == d]] for d in drives))
 
 
-def _crosses_main(net, line, margin):
-    """Whether the line crosses a main road on the ground, more than margin metres from its ends."""
+def _crosses(net, line, margin, kinds):
+    """Whether the line crosses a street of these kinds on the ground, more than margin metres from its ends."""
     k = _around(net, line, 0.0)
-    return any(net.highway[net.edge[k[s]]] in MAIN and not any(net.level[net.edge[k[s]]])
+    return any(net.highway[net.edge[k[s]]] in kinds and not any(net.level[net.edge[k[s]]])
                and min(math.dist(a + (b - a) * t, p) for p in line[[0, -1]]) > margin
                for a, b in zip(line, line[1:]) for t, s, _ in _crossings(a, b, net.segs[k]))
 
@@ -1114,7 +1115,7 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
             note = NO_GAIN
         elif len(quick) < least:
             note = SLOW
-        elif _crosses_main(net, line, TOUCH_M) or (
+        elif _crosses(net, line, TOUCH_M, MAIN) or (
                 rails is not None and any(_crossings(a, b, rails.s) for a, b in zip(line, line[1:]))):
             note = CROSSES
         elif st.one_person(set(fw) | set(bw)):

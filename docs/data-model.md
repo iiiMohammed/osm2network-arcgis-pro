@@ -627,7 +627,8 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
     last drive.
   - The street with the missing link goes on as a way that is closed to cars, or fewer than two drives, or
     less than half of them, were on it where no other street explains their positions.
-  - The missing link saves less than 60 m, crosses a railway or a main road, or lies along a ferry line.
+  - The missing link saves less than 60 m, crosses a railway or another street, or lies along a ferry line. The link may
+    be a bridge or tunnel.
   - Some vehicles may go against the direction of the one-way street, for example buses, or cars at some hours.
   - The new street follows one that is closed to cars, a ferry line, a railway or a busway, or lies in a car park.
   - The new street crosses a railway or a motorway, trunk, primary or secondary road. The drives do not tell

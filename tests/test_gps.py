@@ -826,7 +826,7 @@ def test_a_street_beside_the_missing_piece_gets_no_sure_link(tmp_path):
 def test_a_link_across_a_main_road_may_be_an_underpass(tmp_path):
     ways = {**FACING, 7: ([62, 63], {"highway": "primary"})}
     path = town(tmp_path / "a.osm", ways.items(), {**FACING_NODES, 62: (300, 150), 63: (700, 150)}.items())
-    assert notes(gps.check(path, [drive(ACROSS, d) for d in (0, 1)], **quiet)[1]) == [(gps.LINK, gps.CROSSES)]
+    assert notes(gps.check(path, [drive(ACROSS, d) for d in (0, 1)], **quiet)[1]) == [(gps.LINK, gps.CROSSES_STREET)]
 
 
 def test_a_gap_of_half_a_metre_is_closed(tmp_path):
@@ -1020,3 +1020,15 @@ def test_a_link_ends_at_the_junction_of_an_elevated_street(tmp_path):
     r = gps.Repair(gps.LINK, gps.OWN, [at(500, 125), at(500, 100)], drives=2, back=2)
     made, = [w[2] for w in applied(tmp_path, path, r, said=said).values() if w[0] < 0]
     assert set(made) == {63, 61} and not said
+
+
+@pytest.mark.parametrize("tags", [{"bridge": "yes", "layer": "1"}, {"layer": "-1"}, {}])
+def test_a_link_over_or_under_another_street_is_not_sure(tmp_path, tags):
+    high = {"highway": "tertiary", **tags}
+    nodes = {60: (400, 150), 61: (585, 150), 62: (615, 150), 63: (800, 150), 64: (600, 30), 65: (600, 270)}
+    ways = {9: ([60, 61], high), 8: ([62, 63], high), 7: ([6, 64, 65, 26], {"highway": "residential"}),
+            6: ([4, 60], {"highway": "residential"}), 5: ([8, 63], {"highway": "residential"})}
+    path = town(tmp_path / "a.osm", ways.items(), nodes.items())
+    tracks = [drive([(110, 0), (400, 0), (400, 150), (800, 150), (800, 0), (1090, 0)], d) for d in (0, 1, 2)]
+    links = [r for r in gps.check(path, tracks, **quiet)[1] if r.kind == gps.LINK]
+    assert [(r.sure, r.note) for r in links] == [(False, gps.CROSSES_STREET)]
