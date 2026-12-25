@@ -1,7 +1,10 @@
-"""Fail when the repository or new commit messages contain private details.
+"""Fail when the repository, new commit messages or a pull request text contain private details.
 
     python tools/check_public.py                 # scan tracked files
     python tools/check_public.py BASE_SHA HEAD   # also scan commit messages in BASE..HEAD
+
+In a pull request workflow it also scans the title and description, read from the file that
+GITHUB_EVENT_PATH names. A finding there is already visible: edit the text at once.
 
 Looks for links to AI coding sessions, private and Tailscale IP addresses,
 Tailscale host names, 1Password references and personal home folders.
@@ -9,6 +12,8 @@ The repository is public: keep machine names, portals, accounts and paths
 out of code, docs, screenshots, commit messages and pull requests.
 Standard library only.
 """
+import json
+import os
 import re
 import subprocess
 import sys
@@ -27,6 +32,16 @@ SELF = "tools/check_public.py"
 
 def scan(text):
     return [(name, m.group(0)) for name, rx in PATTERNS.items() for m in re.finditer(rx, text)]
+
+
+def scan_pull_request(event):
+    """Findings in the title and description. The plain product link of the footer is allowed."""
+    pr = event.get("pull_request") or {}
+    problems = []
+    for part in ("title", "body"):
+        text = (pr.get(part) or "").replace("](https://claude.ai/code)", "]")
+        problems += ["pull request %s: %s" % (part, name) for name, _ in scan(text)]
+    return problems
 
 
 def git(*args):
@@ -49,6 +64,9 @@ def main(argv):
     if len(argv) == 2:
         for sha in git("rev-list", "%s..%s" % tuple(argv)).split():
             problems += ["commit %s: %s: %s" % (sha[:9], n, v) for n, v in scan(git("log", "-1", "--format=%B", sha))]
+    if os.environ.get("GITHUB_EVENT_PATH"):
+        with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+            problems += scan_pull_request(json.load(f))
     for p in problems:
         print(p)
     if problems:

@@ -84,7 +84,7 @@ and try to break it, from the repository root. The small extracts in `tests/data
    - the same with `check ... --gate`, after it: a trip that moved must be one you meant to move
 3. Try to break it: a truncated `.pbf`, an extract with no roads, a one-way loop, a turn restriction with a missing member, a street with no name. Stopping with a clear error is fine, a silently wrong network is not.
 4. **Package**: `python tools/build_zip.py <temp>` and check that your file is in the ZIP.
-5. **Tools and `arcgis_ops.py`** need ArcGIS Pro with Network Analyst: run `tests/arcgis/smoke_test.py`, then the changed tool from its dialog. Without ArcGIS Pro, say plainly in the pull request that this was not done.
+5. **Tools and `arcgis_ops.py`** need ArcGIS Pro with Network Analyst: run `tests/arcgis/smoke_test.py`, then the changed tool from its dialog. Without ArcGIS Pro, say plainly in the pull request that this was not done. (This step as written: NOT RUN yet, it needs a free machine with ArcGIS Pro and Network Analyst.)
 6. Say what you ran and what it showed, including what you did not run. If it did not start, give the error. Passing tests alone are not a check.
 
 If a step here is wrong or missing, fix this section in the same change.
@@ -140,8 +140,8 @@ Run `python tools/build_zip.py` to build the same ZIP locally in `dist/`.
 
 Never commit or attach portal URLs, user names, host names, IP addresses, licence information or
 non-public data, including in screenshots, logs, commit messages and pull requests. CI runs
-`python tools/check_public.py` on the files and on the commit messages of every pull request;
-run it yourself before you push.
+`python tools/check_public.py` on the files, the commit messages, and the title and description
+of every pull request; run it yourself before you push. It does not read comments.
 
 Only add data that may be redistributed: code is Apache-2.0, and OpenStreetMap-derived data is
 ODbL (see [NOTICE](NOTICE)). Do not add figures copied from commercial services.
