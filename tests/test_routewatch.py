@@ -195,6 +195,25 @@ def test_a_long_lost_road_is_one_place_for_both_directions():
     assert len(place.members) == 2 and 1000 <= place.meters < 1200 and abs(xy(place.point)[0] - 4500) < 50
 
 
+@pytest.mark.parametrize("broken", [False, True])
+def test_a_closed_road_with_a_detour_is_reported_whole(broken):
+    # the street from 1,000 to 2,000 m is gone: a trip on it starts and ends at the nearer end of it
+    route = line((0, 0), (1000, 0, 2), (2000, 0, 2), (3000, 0, 2))
+    detour = line((0, 0), (1000, 0, 2), (1000, 900, 2), (2000, 900, 2), (2000, 0, 2), (3000, 0, 2))
+    c = W.compare(route, None if broken else detour)
+
+    def solve(pairs):
+        out = []
+        for ends in pairs:
+            a, b = (x if x <= 1000 or x >= 2000 else 1000 if x < 1500 else 2000 for x in (xy(p)[0] for p in ends))
+            out.append(None if a == b else (b - a) / 500.0 + (4.0 if a <= 1000 and b >= 2000 else 0.0))
+        return out
+    assert W.locate_broken([c], solve) == []
+    place, = W.group([c])
+    W.locate([place], solve)
+    assert 900 <= place.meters <= 1200 and abs(xy(place.point)[0] - 1500) <= 100
+
+
 def test_a_slower_part_does_not_explain_a_broken_trip():
     # every part has a route, one of them a bit slower: the cause is something else
     c = W.compare(STRAIGHT, None)

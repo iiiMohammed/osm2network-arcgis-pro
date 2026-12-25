@@ -312,9 +312,11 @@ def _search(stretches, solve, rounds):
     """[(first, last) position or None] of the part of each stretch that the new network lost.
 
     Short trips along a stretch, each over two steps so that a cause at the end of one lies inside the next, are
-    solved on the new network. The one that loses the most time against the old route holds the cause. Neighbours
-    without a route are one lost road, whose two ends trips from both directions must find. When none has a route, they
-    tell nothing about the place, so the stretch stays as it is.
+    solved on the new network. The one that loses the most time against the old route holds the cause. When none has a
+    route, they tell nothing about the place, so the stretch stays as it is.
+    A part without a route and its neighbours that have none, or that lose time too (over the middle of a closed road
+    they take the detour), are one lost road: trips from both directions must find both its ends. Of two lost roads the
+    first counts.
     stretches: [(old route, minutes that a part must lose at least)].
     """
     spans = [(0, len(line) - 1) for line, _ in stretches]
@@ -338,7 +340,7 @@ def _search(stretches, solve, rounds):
             lost = float("inf") if minutes is None else minutes - (part[-1][2] - part[0][2])
             if lost >= stretches[n][1] and lost > worst.get(n, 0.0):
                 worst[n], last[n], spans[n] = lost, k, span
-            elif math.isinf(lost) and last[n] == k - 1:
+            elif lost >= 0.1 and math.isinf(worst.get(n, 0.0)) and last[n] == k - 1:
                 last[n], spans[n] = k, (spans[n][0], span[1])
         open_ones = list(worst)
         for n in open_ones:

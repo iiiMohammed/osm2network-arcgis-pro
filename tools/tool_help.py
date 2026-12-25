@@ -268,7 +268,8 @@ TOOLS = {
             "Output Places has one point for all the trips that changed on the same stretch, those with the most trips "
             "first. For a road that was lost or became slower, the tool solves short trips along the old route to find "
             "the spot. It is a lead, not a proof: look at stretch_m to see how long the stretch is. A broken trip whose "
-            "cause was not found has no place number, and a warning counts them.",
+            "cause was not found has no place number, and a warning counts them. A trip that lost two roads is shown at "
+            "the first one, so compare again after a repair.",
             "In a script or model, use Trips to Check and Broken Trips to stop before a bad network is published.",
             "Times are without traffic at a time of day.",
             "Requires the Network Analyst extension.",
