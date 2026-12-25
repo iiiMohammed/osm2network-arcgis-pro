@@ -488,8 +488,11 @@ def _shape(points):
 OLD = [(0.0, 0.0, 0.0), (0.01, 0.0, 2.0), (0.02, 0.0, 4.0), (0.03, 0.0, 6.0)]
 
 
-def _compare(ops, now, saved=None, **kw):
-    """Run compare_test_routes with one saved route per item of saved; now: {trip number: (minutes, points)}."""
+def _compare(ops, now, saved=None, parts=True, **kw):
+    """Run compare_test_routes with one saved route per item of saved; now: {trip number: (minutes, points)}.
+
+    parts: whether short trips beside the lost road still have a route.
+    """
     api = ops.arcpy
     api.CheckExtension.return_value = "Available"
     api.Exists.return_value = False
@@ -507,7 +510,10 @@ def _compare(ops, now, saved=None, **kw):
         # later solves look for the cause: the road is lost between 0.01 and 0.02
         return solved.pop() if solved else {k: (0.0, 0.0, _shape(OLD)) for k, ((a, _), (b, _)) in trips.items()
                                             if b < 0.01001 or a > 0.01999}
-    ops._solve_trips = lambda nd, mode, trips, errors=None: solve(nd, mode, trips)
+    if parts:
+        ops._solve_trips = lambda nd, mode, trips, errors=None: solve(nd, mode, trips)
+    else:
+        ops._solve_trips = lambda nd, mode, trips, errors=None: solved.pop() if solved else {}
     written = {}
     ops._write_features = lambda path, kind, fields, sr, rows, **_: written.update({path: [
         dict(zip([f[0] for f in fields], r)) for r in rows]})
@@ -560,8 +566,27 @@ def test_compare_warns_when_the_network_has_no_route_at_all(ops):
     assert result == (1, 1) and any("is built" in c.args[0] for c in ops.arcpy.AddWarning.call_args_list)
 
 
+def test_the_place_is_found_when_every_trip_is_broken(ops):
+    _, written, _ = _compare(ops, {})
+    place, = written["gdb/places"]
+    assert (place["trips"], place["broken"]) == (1, 1) and place["stretch_m"] < 1000
+
+
+def test_random_trips_that_could_not_be_made_are_reported(ops):
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops.arcpy.Exists.return_value = False
+    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path, spatialReference="sr")
+    ops.arcpy.nax.GetTravelModes.return_value = {"Driving": 1, "Cycling": 2}
+    ops._random_trips = lambda nd, name, count, seed: [((0, 0), (1, 1))] * (3 if name == "Driving" else 0)
+    ops._solve_trips = lambda nd, mode, trips, errors=None: {k: (1.0, 1.0, _shape(OLD)) for k in trips}
+    ops._write_features = MagicMock()
+    assert ops.save_test_routes("x.gdb/OSM/nd", "x.gdb/out", travel_modes=("Driving", "Cycling"), count=3) == 3
+    text, = [c.args[0] for c in ops.arcpy.AddWarning.call_args_list]
+    assert "0 of 3" in text and "Cycling" in text
+
+
 def test_no_place_is_named_when_no_trip_has_a_route(ops):
-    _, written, _ = _compare(ops, {}, [OLD, OLD])
+    _, written, _ = _compare(ops, {}, [OLD, OLD], parts=False)
     assert written["gdb/places"] == [] and [r["place"] for r in written["gdb/changes"]] == [None, None]
     assert any("cause of 2 broken trips was not found" in c.args[0] for c in ops.arcpy.AddWarning.call_args_list)
 
@@ -711,6 +736,8 @@ def test_test_routes_never_replace_their_input(ops):
             ops.compare_test_routes("gdb/OSM/nd", "gdb/saved", out, places)
     with pytest.raises(RuntimeError, match="two feature classes"):
         ops.compare_test_routes("gdb/OSM/nd", "gdb/saved", "gdb/out", "gdb/Out")
+    with pytest.raises(RuntimeError, match="two feature classes"):
+        ops.compare_test_routes("gdb/OSM/nd", "gdb/saved", "a.sde/gis.Result", "b.sde/gis.Result")
     with pytest.raises(RuntimeError, match="not overwritten"):
         ops.save_test_routes("gdb/OSM/nd", "gdb/Trips", "gdb/trips")
     assert not ops.arcpy.management.Delete.called

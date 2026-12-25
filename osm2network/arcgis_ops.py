@@ -1397,12 +1397,14 @@ def _same_path(a, b):
     return key(a) == key(b)
 
 
+def _last_name(path):
+    return re.split(r"[\\/.]", path)[-1].lower()
+
+
 def _would_replace(path, source):
     """Whether writing to path can replace source. One geodatabase can be reached through two connection files or
     drives, so an existing feature class with the same name is taken for the same one."""
-    def name(p):
-        return re.split(r"[\\/.]", p)[-1].lower()
-    return _same_path(path, source) or name(path) == name(source) and arcpy.Exists(path)
+    return _same_path(path, source) or _last_name(path) == _last_name(source) and arcpy.Exists(path)
 
 
 def _check_output(nd, path):
@@ -1465,6 +1467,11 @@ def save_test_routes(nd, out_routes, trips=None, name_field=None, travel_modes=(
             modes = _travel_modes(nd, travel_modes)
             wanted = [("%s %d" % (name, k), name, a, b) for name in modes
                       for k, (a, b) in enumerate(_random_trips(nd, name, count, seed), 1)]
+            for name in modes:
+                made = sum(t[1] == name for t in wanted)
+                if made < count:
+                    arcpy.AddWarning("Only %d of %d random trips were found for %s: the network has too few roads for "
+                                     "it, or they are too close together." % (made, count, name))
         if not wanted:
             raise arcpy.ExecuteError("There are no trips to save")
         solved = {k: route for k, route in _solve_by_mode(nd, modes, wanted).items() if _has_line(route)}
@@ -1491,8 +1498,8 @@ def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.
         names = [f[0] for f in TRIP_FIELDS]
         if not has_fields(saved, names):
             raise arcpy.ExecuteError("Input Test Routes must be made by Save Test Routes")
-        if out_places and _same_path(out_changes, out_places):
-            raise arcpy.ExecuteError("Output Changes and Output Places must be two feature classes")
+        if out_places and _last_name(out_changes) == _last_name(out_places):
+            raise arcpy.ExecuteError("Output Changes and Output Places must be two feature classes with their own names")
         if any(path and _would_replace(path, arcpy.Describe(saved).catalogPath) for path in (out_changes, out_places)):
             raise arcpy.ExecuteError("Choose another output name. The saved test routes are not overwritten.")
         with arcpy.da.SearchCursor(saved, names + ["SHAPE@"]) as cur:
@@ -1530,10 +1537,7 @@ def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.
                 return [got[k][0] if k in got and _has_line(got[k]) else None for k in range(len(pairs))]
 
             _progress("Looking for the cause of the changes (%s)" % name)
-            if any(trips[k][1] == name for k in solved):
-                lost = {id(c) for c in W.locate_broken(mine, minutes)}
-            else:       # nothing tells one part from another
-                lost = {id(c) for c in mine}
+            lost = {id(c) for c in W.locate_broken(mine, minutes)}
             unknown += len(lost)
             found = W.group([c for c in mine if id(c) not in lost])
             W.locate(found, minutes)

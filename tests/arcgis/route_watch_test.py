@@ -211,9 +211,11 @@ def town(work):
           and all(off(p, inner) < 5 and p["stretch_m"] < 200 for p in places),
           (counts, sorted(kinds), [(p["trips"], round(off(p, inner)), round(p["stretch_m"])) for p in places]))
 
-    counts = compare(nd, only, gdb, "only")[0]
+    counts, _, places, _ = compare(nd, only, gdb, "only")
     check("town: the solver's message is shown", counts == (1, 1) and "cause is in its message" in arcpy.GetMessages(),
           arcpy.GetMessages(1))
+    check("town: the bridge is found when the only trip is broken", len(places) == 1 and off(places[0], inner) < 5
+          and places[0]["stretch_m"] < 200, [(round(off(p, inner)), round(p["stretch_m"])) for p in places])
 
     again = os.path.join(gdb, "SavedCut")
     tb.SaveTestRoutes(nd, again, saved)
