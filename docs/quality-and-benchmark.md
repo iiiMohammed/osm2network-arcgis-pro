@@ -230,9 +230,9 @@ at a time that at least 3 of them use was closed, or made 8 times slower. Limits
 
 | City | Change | Seen | One place for all trips | Distance from the place to the road, median / 75% / largest |
 |---|---|---|---|---|
-| Al Khobar | 25 roads closed | 24 | 22 of 24 | 0 m / 168 m / 1.5 km |
+| Al Khobar | 25 roads closed | 24 | 22 of 24 | 0 m / 168 m / 1.3 km |
 | Al Khobar | 25 roads slower | 23 | 21 of 23 | 0 m / 5 m / 2.8 km |
-| Riyadh | 25 roads closed | 21 | 20 of 21 | 30 m / 186 m / 5.8 km |
+| Riyadh | 25 roads closed | 21 | 20 of 21 | 19 m / 141 m / 5.8 km |
 | Riyadh | 25 roads slower | 18 | 17 of 18 | 0 m / 140 m / 5.8 km |
 
 The changes that were not seen moved no trip by more than the limits. A place far from the road is

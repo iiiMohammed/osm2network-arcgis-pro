@@ -208,12 +208,34 @@ def test_a_closed_road_with_a_detour_is_reported_whole(broken, start, end):
         out = []
         for ends in pairs:
             a, b = (x if x <= start or x >= end else start if x < middle else end for x in (xy(p)[0] for p in ends))
-            out.append(None if a == b else 1.1 * (b - a) / 500.0 + (4.0 if a <= start and b >= end else 0.0))
+            over = a <= start and b >= end
+            out.append(math.nan if a == b else None if over and broken else 1.1 * (b - a) / 500.0 + (4.0 if over else 0.0))
         return out
     assert W.locate_broken([c], solve) == []
     place, = W.group([c])
     W.locate([place], solve)
     assert 0.9 * (end - start) <= place.meters <= 1.3 * (end - start) and abs(xy(place.point)[0] - middle) <= 100
+
+
+def test_a_broken_trip_is_not_blamed_on_a_closed_street_with_a_detour():
+    # the street from 500 to 1,000 m has a detour, the bridge from 2,000 to 2,500 m has none
+    route = line((0, 0), *[(x, 0, 0.5) for x in range(500, 3001, 500)])
+    c = W.compare(route, None)
+
+    def move(x, start, end):
+        return x if x <= start or x >= end else start if x < (start + end) / 2 else end
+
+    def solve(pairs):
+        out = []
+        for ends in pairs:
+            a, b = (move(move(xy(p)[0], 500, 1000), 2000, 2500) for p in ends)
+            out.append(math.nan if a == b else None if a <= 2000 and b >= 2500 else
+                       (b - a) / 1000.0 + (3.0 if a <= 500 and b >= 1000 else 0.0))
+        return out
+    W.locate_broken([c], solve)
+    place, = W.group([c])
+    W.locate([place], solve)
+    assert 450 <= place.meters <= 700 and abs(xy(place.point)[0] - 2250) <= 60
 
 
 def test_a_slower_part_does_not_explain_a_broken_trip():

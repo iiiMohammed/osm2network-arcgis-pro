@@ -1534,8 +1534,9 @@ def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.
 
             def minutes(pairs, mode=mode):
                 got = _solve_trips(nd, mode, dict(enumerate(pairs)))
-                # a short trip whose ends moved to one place (a route of under a meter) has lost its road too
-                return [got[k][0] if k in got and got[k][1] >= 1.0 else None for k in range(len(pairs))]
+                # a route of under a meter: both ends of the short trip moved to one place
+                return [None if k not in got else got[k][0] if got[k][1] >= 1.0 else float("nan")
+                        for k in range(len(pairs))]
 
             _progress("Looking for the cause of the changes (%s)" % name)
             lost = {id(c) for c in W.locate_broken(mine, minutes)}

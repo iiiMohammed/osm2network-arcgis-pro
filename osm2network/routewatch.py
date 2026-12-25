@@ -308,22 +308,23 @@ def _cell(p):
     return round(p[0], 5), round(p[1], 5)
 
 
-def _lost_run(losses, limit):
+def _lost_run(parts, limit):
     """(first, last) index of the neighbouring parts that make up the lost road, or None.
 
-    losses: [(minutes lost, minutes on the old route)] of short trips along a stretch, infinite without a route.
-    The trip that loses the most holds the cause. On a closed road, a trip whose ends move to the same end of the road
-    has no route, and one whose ends move to different ends takes the detour. So neighbours belong to the road when
-    they have no route or lose at least half of their time again, but not when the roads there are just a bit slower.
+    parts: [(minutes now, minutes on the old route)] of short trips along a stretch, see locate() for minutes.
+    The trip that loses the most holds the cause. On a closed road, a trip whose ends move to different ends of the
+    road has no route or takes the detour, and one whose ends move to the same end has no length. Trips like these
+    beside the cause belong to the road, but not trips on roads that are just a bit slower.
     """
-    if all(math.isinf(lost) for lost, _ in losses):
+    if all(now is None for now, _ in parts):
         return None         # they tell nothing about the place
-    top = max(range(len(losses)), key=lambda k: losses[k][0])
-    if losses[top][0] < max(limit, 1e-9):
+    lost = [math.inf if now is None else now - old for now, old in parts]       # nan where the ends moved together
+    top = max((k for k, v in enumerate(lost) if v >= max(limit, 1e-9)), key=lambda k: lost[k], default=None)
+    if top is None:
         return None
 
     def belongs(k):
-        return 0 <= k < len(losses) and losses[k][0] >= max(0.1, losses[k][1] / 2.0)
+        return 0 <= k < len(parts) and (math.isnan(lost[k]) or lost[k] >= max(0.1, parts[k][1] / 2.0))
     first = last = top
     while belongs(first - 1):
         first -= 1
@@ -354,13 +355,12 @@ def _search(stretches, solve, rounds):
             break
         answers = {n: [] for n in open_ones}
         for (n, span, part), minutes in zip(trips, solve([(part[0][:2], part[-1][:2]) for _, _, part in trips])):
-            old = part[-1][2] - part[0][2]
-            answers[n].append((span, (math.inf if minutes is None else minutes - old, old)))
+            answers[n].append((span, (minutes, part[-1][2] - part[0][2])))
         open_ones = []
-        for n, parts in answers.items():
-            run = _lost_run([loss for _, loss in parts], stretches[n][1]) if parts else None
+        for n, asked in answers.items():
+            run = _lost_run([part for _, part in asked], stretches[n][1])
             if run:
-                spans[n] = found[n] = parts[run[0]][0][0], parts[run[1]][0][1]
+                spans[n] = found[n] = asked[run[0]][0][0], asked[run[1]][0][1]
                 open_ones.append(n)
     return found
 
@@ -405,7 +405,8 @@ def _passes(line, part):
 def locate(places, solve, rounds=2, most=50):
     """Shorten the stretch of each place on an old route to the part that the new network lost.
 
-    solve: takes [(from, to)] as (lon, lat) pairs and gives the minutes of each, None without a route.
+    solve: takes [(from, to)] as (lon, lat) pairs and gives the minutes of each: None without a route, and nan when both
+    ends moved to one place, as on a road that is gone.
     """
     old = [p for p in places[:most] if p.old]
     for place, span in zip(old, _search([(p.line, p.least) for p in old], solve, rounds)):
