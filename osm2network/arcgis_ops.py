@@ -1388,8 +1388,10 @@ def _travel_modes(nd, names):
     return {name: have[name] for name in names}
 
 
-def output_problem(path):
+def output_problem(path, validating=False):
     """Why the test route tools cannot write to a path, or None.
+
+    validating: a geodatabase that does not exist yet is no problem, as an earlier step of a model can make it.
 
     They never replace data. With arcpy.env.overwriteOutput, ArcGIS Pro deletes an existing output after the validation
     and before a tool runs, so the old result is lost even when the run fails, and the user's trips when they are
@@ -1404,7 +1406,7 @@ def output_problem(path):
     try:
         about = arcpy.Describe(folder)
     except (OSError, RuntimeError):
-        return "%s does not exist." % (folder or path)
+        return None if validating else "%s does not exist." % (folder or path)
     if about.dataType == "FeatureDataset":
         elsewhere = os.path.join(os.path.dirname(folder), name)     # a name is unique in the whole geodatabase
         if arcpy.Exists(elsewhere):

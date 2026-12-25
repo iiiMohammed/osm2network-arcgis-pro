@@ -558,7 +558,7 @@ class CheckOSMNetwork(object):
 def _refuse_existing(*outputs):
     """An error in the validation, because ArcGIS Pro deletes an existing output before a tool runs."""
     for p in outputs:
-        problem = arcgis_ops.output_problem(p.valueAsText) if p.valueAsText else None
+        problem = arcgis_ops.output_problem(p.valueAsText, validating=True) if p.valueAsText else None
         if problem:
             p.setErrorMessage(problem)
 

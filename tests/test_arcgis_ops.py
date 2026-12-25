@@ -640,6 +640,7 @@ def test_test_routes_accept_a_new_output(ops):
     _files(ops)
     for path in ("x.gdb/New", "x.gdb/Tests/New", "memory/New"):
         assert ops.output_problem(path) is None
+    assert ops.output_problem("gone.gdb/New", validating=True) is None      # an earlier step of a model makes it
 
 
 def test_the_two_outputs_need_their_own_names(ops):
