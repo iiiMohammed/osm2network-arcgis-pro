@@ -650,7 +650,7 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
     direction that it is open in.
 - **Applying.** A street is turned so that it runs as its line is drawn, so a repair that is already in the file
   changes nothing. An end that you moved joins a street up to 10 m away, and a warning counts the ends that meet none. A new street gets
-  a junction with every street for cars that it crosses on the ground, also with other new ones. Change the line, or
+  a junction with every street for cars that it crosses on the ground or passes within 3 m, also with other new ones. Change the line, or
   leave the proposal out, where it runs over or under one.
 - **Direction of what is added.** A new street or link is open only in the directions that have enough drives, two
   or the number you chose, and that were driven all along it. A new

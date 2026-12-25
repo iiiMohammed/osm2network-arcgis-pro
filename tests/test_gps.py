@@ -1127,3 +1127,14 @@ def test_a_missing_street_that_meets_the_street_beside_it_later_makes_no_sure_li
     path = town(tmp_path / "a.osm", ways.items(), nodes.items())
     tracks = [drive([(110, 300), (400, 300), (400, 15), (455, 15), (465, 0), (1090, 0)], d, ms=11.5) for d in range(3)]
     assert not [r for r in gps.check(path, tracks, **quiet)[1] if r.kind == gps.LINK and r.sure]
+
+
+def test_a_street_left_out_as_too_short_cuts_no_street(tmp_path):
+    # two streets that cross at a small angle without a common point, and a piece that starts on one and ends on the other
+    nodes = {60: (300, 150), 61: (700, 150), 62: (400, 147), 63: (600, 153)}
+    ways = {9: ([60, 61], {"highway": "residential"}), 8: ([62, 63], {"highway": "residential"})}
+    path = town(tmp_path / "a.osm", ways.items(), nodes.items())
+    for line in (((499.7802, 150.1862), (499.6932, 149.9259)), ((498.0548, 150.0510), (497.9577, 150.4928))):
+        made = applied(tmp_path, path, street(*line))
+        have = set(E.read_osm(str(tmp_path / "out.osm"), **quiet)[1].tolist())
+        assert all(n in have for w in made.values() for n in w[2])

@@ -1662,6 +1662,9 @@ def apply_repairs(source, target, repairs, highway="residential", log=print, war
             after[k][2].clear()
             short += 1
         used = {r for m in made for r in m[0]}
+        unused = {n[0] for n in nodes} - used
+        for points in inserts.values():
+            points[:] = [p for p in points if p[1] not in unused]
         nodes = [n for n in nodes if n[0] in used]
         open_ends = sum(sum(m[2]) for m in made)
         for (k, a, b), points in inserts.items():
