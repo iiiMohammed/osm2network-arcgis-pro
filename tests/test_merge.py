@@ -6,7 +6,7 @@ import random
 import numpy as np
 import pytest
 
-from osm2network import confidence, gaps, obstacles
+from osm2network import confidence, gaps, obstacles, parcels
 from osm2network import edges as E
 from osm2network import merge as M
 
@@ -740,3 +740,55 @@ def test_a_new_street_below_the_loose_end_of_a_bridge_is_not_joined_to_it():
     streets = AHEAD + [(3, {"highway": "secondary", "bridge": "yes"}, [(100, 0), (100, 50)])]
     _, (ways, _, _, _, rep) = run(streets, [([(0, 50), (300, 50)], STREET)])
     assert 3 not in joined(ways, rep)
+
+
+def box(x1, y1, x2, y2):
+    return [[ll(x1, y1), ll(x2, y1), ll(x2, y2), ll(x1, y2)]]
+
+
+def with_parcels(streets, user, *land):
+    return M.merge(*osm(streets), [([ll(*p) for p in pts], tags) for pts, tags in user], M.Options(align=False), quiet,
+                   parcels=parcels.Parcels(land))
+
+
+@pytest.mark.parametrize("use,drive,walk", [("plot", "building plot", True), ("park", "park", False),
+                                            ("passage", "passage for walking", False), ("street", None, False),
+                                            (None, "parcel of unknown use", True)])
+def test_what_a_parcel_stops_depends_on_its_use_and_on_who_travels(use, drive, walk):
+    land = box(80, 0.5, 120, 3.5), use
+    rep = with_parcels(AHEAD, [([(100, 4), (100, 150)], STREET)], land)[4]
+    assert [link[2:4] for link in rep["links"]] == [
+        (False, drive + " in between") if drive else (True, "not connected otherwise")]
+    ways, _, _, _, rep = with_parcels(AHEAD, [([(100, 4), (100, 150)], {"highway": "footway"})], land)
+    assert joined(ways, rep) == (set() if walk else {10})
+    assert ("near miss" in kinds(rep)) is walk
+
+
+def test_a_parcel_that_only_touches_the_way_stops_nothing():
+    rep = with_parcels(AHEAD, [([(100, 8), (100, 150)], STREET)], (box(80, 7.5, 120, 40), "plot"),
+                       (box(0, -30, 400, 0.5), "plot"), (box(101, 0, 120, 8), "plot"))[4]
+    assert [link[2] for link in rep["links"]] == [True]
+
+
+def test_a_passage_without_a_path_is_listed_and_one_with_a_path_is_not():
+    streets = AHEAD + [(11, STREET, [(0, 100), (400, 100)]), (12, {"highway": "footway"}, [(100, 0), (100, 100)])]
+    land = [(box(98, 5, 102, 95), "passage"), (box(198, 5, 202, 95), "passage"), (box(298, 5, 302, 95), "plot"),
+            (box(248, 5, 252, 95), "passage"), (box(350, 2, 354, 8), "passage")]
+    user = [([(250, 0), (250, 100)], {"highway": "footway"})]
+    ways, _, _, _, rep = with_parcels(streets, user, *land)
+    found = [i for i in rep["issues"] if i[0] == "passage without a path"]
+    assert [i[2] for i in found] == ["90 m"] and np.allclose(found[0][3], ll(200, 50), atol=3e-5)
+    assert rep["passages"] == 4 and all(k in M.ADVICE for k in ("passage without a path",))
+
+
+def test_the_part_of_a_way_in_a_parcel_does_not_count_its_holes():
+    rings = [[(0, 0), (10, 0), (10, 10), (0, 10)], [(4, 4), (6, 4), (6, 6), (4, 6)]]
+    assert abs(parcels.covered((-5, 5), (15, 5), rings) - 8) < 1e-9
+    assert parcels.covered((-5, 12), (15, 12), rings) == 0 and abs(parcels.covered((1, 1), (3, 1), rings) - 2) < 1e-9
+
+
+@pytest.mark.parametrize("value,use", [("سكني", "Building plot"), ("حديقة", "Park"), ("ممر مشاة", "Passage for walking"),
+                                       ("الشارع", "Street"), ("Residential", "Building plot"), ("Car park", "Unknown"),
+                                       ("سكني تجاري", "Building plot"), ("شارع سكني", "Unknown"), ("X7", "Unknown")])
+def test_the_use_of_a_parcel_is_proposed_from_its_words(value, use):
+    assert parcels.guess(value) == use

@@ -320,6 +320,9 @@ TOOLS = {
             "reach it otherwise or when it is one-way. Any other loose end may be a real dead end, so the join is only "
             "suggested. A join never crosses another street or a median, and never meets a bridge, a tunnel, a motorway "
             "or a trunk road. It is not made through a wall, building, railway or water that OpenStreetMap has there.",
+            "Add your land parcels to keep joins off private land. A building plot stops cars and walkers, a park or a "
+            "passage stops cars only, and a street stops nobody. Across a parcel without a known use a join is only "
+            "suggested. A passage without a path is in the review points.",
             "The tool works out how likely each match with an OpenStreetMap street is, from the distance, the angle, the "
             "name, the class and your other lines. A match below 50% gives OpenStreetMap neither a name nor a speed, and "
             "is in the review points.",
@@ -363,6 +366,13 @@ TOOLS = {
             "out_links": ("A line feature class (WGS 84) with the link from each loose end to the street ahead, up to 25 m. "
                           "status says whether it was joined or is only suggested, and reason says why. An existing one "
                           "is replaced.", None),
+            "in_parcels": ("Polygons of land parcels. A loose end is not joined to a street across a parcel that cars, or "
+                           "walkers for a footpath, cannot cross. The parcels must line up with OpenStreetMap: the tool does "
+                           "not move them.", None),
+            "parcel_use_field": ("The field with the land use of the parcels. Without it every parcel has an unknown use, and "
+                                 "joins across parcels are only suggested.", None),
+            "parcel_uses": ("What each land use means: Building plot, Park, Passage for walking, Street or Unknown. The tool "
+                            "proposes it from the words in the value. Correct it where needed.", None),
         },
         "examples": [(
             "MergeStreetsWithOSM example (stand-alone script)",

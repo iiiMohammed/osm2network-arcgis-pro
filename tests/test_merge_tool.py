@@ -29,6 +29,9 @@ class Parameter(SimpleNamespace):
     def setErrorMessage(self, message):
         self.error = message
 
+    def setWarningMessage(self, message):
+        self.warning = message
+
 
 @pytest.fixture
 def dialog(monkeypatch):
@@ -95,10 +98,10 @@ def test_dialog_never_writes_over_the_input(dialog):
     p[1].value, p[3].values = "layer", [["name", SimpleNamespace(value="N")], [None, None]]
     tool.execute(p, None)
     ops.merge_streets.assert_called_once_with("a.osm.pbf", "layer", "b.osm.pbf", [["name", "N"]], None, "residential",
-                                              "user", None, None, "needed", None)
+                                              "user", None, None, "needed", None, None, None, [])
     p[9].value, p[10].value = "Join all", "g.gdb/links"
     tool.execute(p, None)
-    assert ops.merge_streets.call_args.args[-2:] == ("all", "g.gdb/links")
+    assert ops.merge_streets.call_args.args[9:11] == ("all", "g.gdb/links")
 
 
 @pytest.fixture
@@ -175,12 +178,56 @@ def test_streets_with_coded_values_reach_the_output_file(ops, tmp_path):
         ops.merge_streets(AMS, "layer", out, [["name", "OTHER"]])
 
 
+def test_dialog_proposes_the_land_use_and_keeps_the_choices_of_the_user(dialog):
+    tool, p, ops = dialog
+    p[11].value = "parcels"
+    tool.updateMessages(p)
+    assert "only suggested" in p[12].warning
+    ops.suggest_parcel_uses = Mock(return_value=[["Garden", "Park"], ["Villa", "Building plot"]])
+    p[12].value, p[12].altered, p[13].values = "LANDUSE", True, [["Garden", "Unknown"]]
+    tool.updateParameters(p)
+    assert p[13].values == [["Garden", "Unknown"], ["Villa", "Building plot"]]
+    p[0].value, p[1].value, p[2].value = "a.osm", "layer", "b.osm"
+    p[1].hasBeenValidated = True
+    tool.execute(p, None)
+    assert ops.merge_streets.call_args.args[11:] == ("parcels", "LANDUSE", p[13].values)
+
+
+def test_parcels_are_read_with_their_use_and_holes(ops):
+    api, point = ops.arcpy, lambda x, y: SimpleNamespace(X=x, Y=y)
+    square = [point(0, 0), point(0, 9), point(9, 9), point(0, 0)]
+    shape = type("Shape", (list,), {"hasCurves": False})([square + [None] + square])
+    api.ListFields.return_value = [SimpleNamespace(name="LANDUSE", domain="Uses")]
+    api.da.ListSubtypes.return_value = {}
+    codes = {1: "ممر مشاة", 2: "سكني"}
+    api.da.ListDomains.return_value = [SimpleNamespace(name="Uses", domainType="CodedValue", codedValues=codes)]
+    api.Describe.return_value.catalogPath = "x.gdb/Parcels"
+    api.AddFieldDelimiters.side_effect = lambda _, name: name
+    asked = []
+
+    def search(_, names, where=None, **kwargs):
+        asked.append(where)
+        return Cursor([(shape, 1), (None, 1), (shape, 2), (shape, None)] if "SHAPE@" in names else [(1,), (2,), (None,)])
+
+    api.da.SearchCursor.side_effect = search
+    assert ops.suggest_parcel_uses("parcels", "LANDUSE") == [["سكني", "Building plot"], ["ممر مشاة", "Passage for walking"]]
+    land = ops._LayerParcels("parcels", "landuse", [["سكني", "Park"]])
+    ring = [(0, 0), (0, 9), (9, 9), (0, 0)]
+    assert land.near([(1, 1)]) == [([ring, ring], "passage"), ([ring, ring], "park"), ([ring, ring], None)]
+    land.passages((0, 0, 5, 5))
+    assert asked[-1] == "LANDUSE IN (1)"
+    with pytest.raises(api.ExecuteError, match="Shop is not a use"):
+        ops._LayerParcels("parcels", "LANDUSE", [["سكني", "Shop"]])
+    with pytest.raises(api.ExecuteError, match="no field OTHER"):
+        ops._LayerParcels("parcels", "OTHER")
+
+
 def test_links_of_loose_ends_are_written(ops, monkeypatch):
     links = [(0, 8.04, True, "not connected otherwise", (4.9, 52.3), (4.9, 52.4)),
              (None, 12.0, False, "may be a dead end", (4.8, 52.3), (4.8, 52.4))]
     rep = {"links": links, "driving_speeds": 0, "speeds": 0, "outside": 0, "not_connected": 0}
 
-    def merge_file(osm, out, read, options, log):
+    def merge_file(osm, out, read, options, log, parcels):
         assert options.join == "all"
         read((0, 0, 1, 1))
         return rep, [], []

@@ -348,6 +348,21 @@ How it decides:
   a bridge, a tunnel, a motorway or a trunk road. A wall, building, railway or water that
   OpenStreetMap has in between stops the join, and `reason` names it. Many walls are not in OpenStreetMap,
   so look at the joins before you rely on them.
+- **Your Land Parcels** makes this safer where you have them. Choose the field with the land use, and check
+  the use that the tool proposes for each value:
+
+  | Use | Join for cars | Join for walking |
+  |---|---|---|
+  | Building plot | no | no |
+  | Park | no | yes |
+  | Passage for walking | no | yes |
+  | Street | yes | yes |
+  | Unknown | only suggested | only suggested |
+
+  Without a land use field every parcel is `Unknown`. In many layers the land of a street is a parcel
+  too, so nothing is joined there without a land use. A passage without a path, in OpenStreetMap or in your
+  layer, is listed as `passage without a path`; no path is added by itself. The parcels must lie in the
+  right place on OpenStreetMap: the tool does not move them.
 - Every match with an OpenStreetMap street gets a probability from the distance, the angle, the name, the
   class and your other lines. The tool learns from your layer what each sign is worth. Below 50% your name
   and speed are not used, and the place is in the review points.

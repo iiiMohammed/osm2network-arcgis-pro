@@ -18,7 +18,7 @@ from collections import Counter, defaultdict
 
 import numpy as np
 
-from . import confidence, edges as E, gaps, obstacles as _obstacles, osmwrite, pathmatch, rules
+from . import confidence, edges as E, gaps, obstacles as _obstacles, osmwrite, parcels as _parcels, pathmatch, rules
 
 CAR = set(rules.OSRM_SPEEDS)
 MAJOR = {"motorway", "trunk", "primary"}
@@ -527,15 +527,16 @@ def _crossing(tags):
     return "crossing" in (tags.get("footway"), tags.get("cycleway"), tags.get("path"))
 
 
-def merge(ways, ids, lons, lats, user, options=None, log=print, obstacles=None):
+def merge(ways, ids, lons, lats, user, options=None, log=print, obstacles=None, parcels=None):
     """Return (ways, ids, lons, lats, report).
 
     ways, ids, lons, lats: from edges.read_osm(..., extra_tags=WAY_TAGS).
     user: [(coords [(lon, lat), ...], tags)] with OSM-style tags (highway, name, oneway, maxspeed, ...).
     obstacles: function of [(lon, lat)] that returns what lies near these places (see obstacles.read), or None.
+    parcels: parcels.Parcels with the user's land parcels, or None.
     """
     keep = [n for n, (c, _) in enumerate(user) if _usable(c)]
-    out = _merge(ways, ids, lons, lats, [user[n] for n in keep], options, log, obstacles)
+    out = _merge(ways, ids, lons, lats, [user[n] for n in keep], options, log, obstacles, parcels)
     rep = out[4]
     rep["user_lines"], rep["unusable"] = len(user), len(user) - len(keep)
     rep["new_ways"] = [keep[n] for n in rep["new_ways"]]
@@ -554,7 +555,7 @@ def _usable(coords):
                 and (np.abs(c[:, 1]) <= 90).all() and np.ptp(c, axis=0).max() > 1e-7)
 
 
-def _merge(ways, ids, lons, lats, user, options, log, obstacles=None):
+def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=None):
     opt = Options(**vars(options)) if options else Options()
     rep = {"user_lines": len(user), "same": 0, "new": 0, "same_km": 0.0, "new_km": 0.0, "renamed": 0, "speeds": 0,
            "driving_speeds": 0,
@@ -879,13 +880,34 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None):
                 return int(ids[ends[dd.argmin()]])
         return attach(int(g[0]), float(t[0]))
 
+    def blocks(spots):
+        """between(p, q, walk=False): what a car or a walker cannot cross from p to q near these places, or None."""
+        places = [(float(p[0] / kx + lon0), float(p[1] / ky + lat0)) for p in spots]
+        lines, land_of = [], []
+        if places and obstacles is not None:
+            lines = [((x1 - lon0) * kx, (y1 - lat0) * ky, (x2 - lon0) * kx, (y2 - lat0) * ky, what)
+                     for x1, y1, x2, y2, what in obstacles(places)]
+        if places and parcels is not None:
+            land_of = [([metres(ring) for ring in rings], use) for rings, use in parcels.near(places)]
+
+        def between(p, q, walk=False):
+            what = _obstacles.between(p, q, lines)
+            return what + " in between" if what else _parcels.between(p, q, land_of, walk)
+        return between
+
+    def metres(ring):
+        return (np.asarray(ring, float) - (lon0, lat0)) * (kx, ky)
+
     ground = foot & ~deck
     ends_of_walks = defaultdict(list)       # by square of 1 m
     for k in np.unique(sp[foot & ~car]).tolist():
         ends_of_walks[math.floor(node_xy[k, 0]), math.floor(node_xy[k, 1])].append(k)
 
-    def landing(p, maxd):
-        """OSM node where a footbridge or a path meets the ways that people walk on, streets included."""
+    def landing(p, maxd, free=None):
+        """OSM node where a footbridge or a path meets the ways that people walk on, streets included.
+
+        free(p, q): what lies in between, or None. An end is not joined across it.
+        """
         i, j = math.floor(p[0]), math.floor(p[1])
         close_by = sorted(k for a in (-1, 0, 1) for b in (-1, 0, 1) for k in ends_of_walks.get((i + a, j + b), ()))
         if close_by:
@@ -893,6 +915,8 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None):
             if d.min() <= 1.0:
                 return int(ids[close_by[d.argmin()]])
         g, _, t = index.nearest(p[None], maxd, ok=ground)
+        if g[0] >= 0 and free and free(p, segs[g[0], :2] + t[0] * (segs[g[0], 2:] - segs[g[0], :2]), True):
+            return None
         return attach(int(g[0]), float(t[0])) if g[0] >= 0 else None
 
     # the street that ends there: which way it points and whether it is a driveway. Not a bridge: a new
@@ -921,6 +945,9 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None):
                     node = junction(lines[n][k], close, join[n])
                     if node is not None:
                         weld_node[vid[n][k]] = node
+    walk_ends = [lines[n][k] for n, lo, hi, cum in pieces for k, at in ((0, lo == 0), (-1, hi == cum[-1]))
+                 if kind[n] and at and degree[vid[n][k]] < 2 and vid[n][k] not in matched_at]
+    across = blocks(walk_ends)
     for piece, (n, lo, hi, cum) in enumerate(pieces):
         q, vs = lines[n], vid[n]
         tags = dict(user[n][1])
@@ -963,7 +990,8 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None):
                 if (piece, side) in stuck:
                     ends[side] = (item[0], user_node(*stuck[piece, side]))
                 elif tied or degree[v] < 2:
-                    node = landing(item[1], opt.path_m if kind[n] == 1 and not tied else opt.landing_m)
+                    node = landing(item[1], opt.path_m if kind[n] == 1 and not tied else opt.landing_m,
+                                   None if tied else across)
                     if node is not None:
                         ends[side] = (item[0], node)
                     elif tied or kind[n] > 1:
@@ -1066,16 +1094,12 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None):
     doubt = [n for n in doubt if n not in centre]
     out += _missing_links(out, doubt, lines, user, ids, node_xy, new_nodes, weld_node, len(added),
                           _Corners(vid, meets, segs, index, spread, sp, flow), car, unknown, opt, rep)
-    def blocks(spots):
-        """What a car cannot drive through near these places, in metres."""
-        if obstacles is None or not spots:
-            return []
-        return [((x1 - lon0) * kx, (y1 - lat0) * ky, (x2 - lon0) * kx, (y2 - lat0) * ky, what) for x1, y1, x2, y2, what
-                in obstacles([(float(p[0] / kx + lon0), float(p[1] / ky + lat0)) for p in spots])]
-
     _join_gaps(out, {(w, side) for w, k in piece_of.items() for side in (0, 1) if (k, side) in closed_off},
                ids, node_xy, new_nodes, opt, rep, blocks)
     _check_intact(ways, out)
+    if parcels is not None:
+        _passages(out, parcels, (float(lons.min()), float(lats.min()), float(lons.max()), float(lats.max())), metres,
+                  ids, node_xy, new_nodes, rep)
     _islands(out, rep, new_nodes)
     if new_nodes:
         p = np.array(new_nodes)[::-1]
@@ -1565,6 +1589,23 @@ def _islands(ways, rep, new_nodes):
         rep["issues"].append(("new streets not connected", None, len(refs), None if node is None else new_nodes[-node - 1]))
 
 
+def _passages(ways, parcels, box, metres, ids, node_xy, new_nodes, rep):
+    """Report parcels for walking that have no way for walking on them, in OSM or in the user's streets."""
+    found = [[metres(ring) for ring in rings] for rings in parcels.passages(box)]
+    if not found:
+        return
+    segs = []
+    for _, tags, refs in ways:
+        if "highway" in tags and rules.modes(tags)[1]:
+            at = [new_nodes[-r - 1] if r < 0 else node_xy[k] for r in refs
+                  for k in (0 if r < 0 else min(int(np.searchsorted(ids, r)), len(ids) - 1),) if r < 0 or ids[k] == r]
+            segs += [(*a, *b) for a, b in zip(at, at[1:]) if a[0] != b[0] or a[1] != b[1]]
+    index = _Index(np.array(segs, float).reshape(-1, 4))
+    missing = _parcels.without_path(found, lambda points, maxd: index.nearest(points, maxd)[0] >= 0)
+    rep["passages"], rep["passages_without_path"] = len(found), len(missing)
+    rep["issues"] += [("passage without a path", None, "%d m" % round(long), p) for p, long in missing]
+
+
 def _other_side(part, lo, hi, tags, ways, own, index, ok, flow, opt):
     """Direction of a new street that is the missing side of a divided road, or None.
 
@@ -1741,7 +1782,7 @@ def _join_gaps(ways, closed_off, ids, node_xy, new_nodes, opt, rep, blocks):
     found = gaps.find(ways, at, ends, opt.report_m, is_car, is_closed)
     groups = _Groups(ways)
     line_of = dict(zip((w[0] for w in ways if w[0] < 0), rep["new_ways"]))
-    lines = blocks([g.point for g in found if g.why is None and g.gap <= opt.join_m] if opt.join != "none" else [])
+    between = blocks([g.point for g in found if g.why is None and g.gap <= opt.join_m] if opt.join != "none" else [])
     puts, extend, done = defaultdict(list), {}, set()
     for g in sorted((g for g in found if g.why is None), key=lambda g: (g.gap, g.node)):
         w, seg, t = g.target
@@ -1751,9 +1792,8 @@ def _join_gaps(ways, closed_off, ids, node_xy, new_nodes, opt, rep, blocks):
         apart = groups.top(g.node) != groups.top(refs[seg])
         reason = ("not connected otherwise" if apart else
                   "one-way street" if rules.oneway(ways[g.way][1]) != "B" else None)
-        wall = _obstacles.between(g.point, g.place, lines)
-        if wall:
-            reason = wall + " in between"
+        wall = between(g.point, g.place) if g.gap <= opt.join_m else None
+        reason = wall or reason
         joined = not wall and g.gap <= opt.join_m and (opt.join == "all" or opt.join == "needed" and bool(reason))
         n = line_of.get(ways[g.way][0])
         rep["links"].append((n, g.gap, joined, reason or "may be a dead end", g.point, g.place))
@@ -1937,6 +1977,8 @@ ADVICE = {
     "unsure match with an OSM street": "Is this the same street? Its name and speed were not used. The detail "
                                        "is how likely it is.",
     "class differs": "The class of OSM was kept.",
+    "passage without a path": "Your parcel is a passage for walking, but no path is mapped on it. Can people walk through? "
+                              "Then add it to your streets as a footway, or to OSM.",
     "crosses a highway, not joined": "New streets never open a junction on a motorway or trunk road.",
     "passes over or under": "Crossed without a junction, because one of the two is a bridge or a tunnel.",
     "read as the centreline of a divided road": "One line of yours stands for both sides of the OSM road.",
@@ -1946,7 +1988,7 @@ ADVICE = {
 NEAR_KM = 3
 
 
-def merge_file(source, target, user, options=None, log=print):
+def merge_file(source, target, user, options=None, log=print, parcels=None):
     """Merge user streets into a copy of an OSM file.
 
     user: [(coords, tags)] as in merge(), or a function that returns them for the area of the file as
@@ -1975,7 +2017,7 @@ def merge_file(source, target, user, options=None, log=print):
     if not near:
         raise ValueError("none of your streets lies in the area of " + source)
     out, i, lo, la, rep = merge(ways, ids, lons, lats, [user[n] for n in near], options, log,
-                                lambda places: _obstacles.read(source, places))
+                                lambda places: _obstacles.read(source, places), parcels)
     rep["outside"] = len(user) - len(near)
     osmwrite.write(source, target, ways, out, [(int(n), x, y) for n, x, y in zip(i, lo, la) if n < 0])
 
