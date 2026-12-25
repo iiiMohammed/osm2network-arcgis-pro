@@ -345,7 +345,9 @@ How it decides:
   end may be a real dead end, with a wall or a gate, so the link is only suggested. **Output Links of
   Loose Ends** draws every link with its `status`, `gap_m` and `reason`. If you know that your layer stops
   short of its junctions, choose `Join all`. A link never crosses a street or a median, and never meets
-  a bridge, a tunnel, a motorway or a trunk road. The tool does not see walls: OpenStreetMap rarely has them.
+  a bridge, a tunnel, a motorway or a trunk road. A wall, building, railway or water that
+  OpenStreetMap has in between stops the join, and `reason` names it. Many walls are not in OpenStreetMap,
+  so look at the joins before you rely on them.
 - Every match with an OpenStreetMap street gets a probability from the distance, the angle, the name, the
   class and your other lines. The tool learns from your layer what each sign is worth. Below 50% your name
   and speed are not used, and the place is in the review points.

@@ -319,7 +319,7 @@ TOOLS = {
             "A new street that stops short of the street it points at is joined to it, up to 10 m away, when no car could "
             "reach it otherwise or when it is one-way. Any other loose end may be a real dead end, so the join is only "
             "suggested. A join never crosses another street or a median, and never meets a bridge, a tunnel, a motorway "
-            "or a trunk road.",
+            "or a trunk road. It is not made through a wall, building, railway or water that OpenStreetMap has there.",
             "The tool works out how likely each match with an OpenStreetMap street is, from the distance, the angle, the "
             "name, the class and your other lines. A match below 50% gives OpenStreetMap neither a name nor a speed, and "
             "is in the review points.",

@@ -6,7 +6,7 @@ import random
 import numpy as np
 import pytest
 
-from osm2network import confidence, gaps
+from osm2network import confidence, gaps, obstacles
 from osm2network import edges as E
 from osm2network import merge as M
 
@@ -682,3 +682,61 @@ def test_a_street_beside_a_known_one_is_unsure_and_changes_no_name():
     assert rep["confidence"][len(user)] < 0.5 and min(rep["confidence"][k] for k in range(len(user))) > 0.9
     assert ("unsure match with an OSM street", len(user)) in [i[:2] for i in rep["issues"]]
     assert all(w[1]["name"] == "S%d" % w[0] for w in ways if w[0] > 0) and rep["renamed"] == 0
+
+
+@pytest.mark.parametrize("y,made,why", [(4, False, "wall in between"), (9, True, "not connected otherwise")])
+def test_a_wall_between_the_end_and_the_street_keeps_them_apart(y, made, why):
+    asked = []
+
+    def walls(places):
+        asked.extend(places)
+        return [ll(90, y) + ll(110, y) + ("wall",)]
+
+    rep = M.merge(*osm(AHEAD), [([ll(100, 8), ll(100, 150)], STREET)], M.Options(align=False), quiet, walls)[4]
+    assert [link[2:4] for link in rep["links"]] == [(made, why)]
+    assert np.allclose(asked, [ll(100, 8)]) and ("near miss" in kinds(rep)) is not made
+
+
+def test_obstacles_are_read_from_the_file_near_the_places_only(tmp_path):
+    near, far = [ll(0, 0), ll(0, 10), ll(10, 10)], [ll(5000, 0), ll(5000, 10)]
+    nodes = "".join('<node id="%d" lat="%.7f" lon="%.7f"/>' % (k + 1, y, x) for k, (x, y) in enumerate(near + far))
+    ways = (("wall", (1, 2)), ("kerb", (2, 3)), ("wall", (4, 5)))
+    text = "".join('<way id="%d">%s<tag k="barrier" v="%s"/></way>' % (
+        k + 1, "".join('<nd ref="%d"/>' % r for r in refs), v) for k, (v, refs) in enumerate(ways))
+    path = tmp_path / "walls.osm"
+    path.write_text("<osm version='0.6'>%s%s</osm>" % (nodes, text))
+    found = obstacles.read(str(path), [ll(5, 5)])
+    assert len(found) == 1 and found[0][4] == "wall" and np.allclose(found[0][:4], near[0] + near[1], atol=1e-6)
+    assert obstacles.read(str(path), []) == []
+
+
+@pytest.mark.parametrize("tags,kind", [({"building": "yes"}, "building"), ({"building": "roof"}, None),
+                                       ({"railway": "tram"}, None),
+                                       ({"railway": "rail"}, "railway"), ({"railway": "subway", "tunnel": "yes"}, None),
+                                       ({"waterway": "canal"}, "water"), ({"waterway": "stream", "tunnel": "culvert"}, None),
+                                       ({"natural": "water"}, "water"), ({"highway": "residential"}, None)])
+def test_what_a_car_cannot_drive_through(tags, kind):
+    assert obstacles.kind(tags) == kind
+
+
+def test_new_streets_that_meet_on_an_osm_street_are_joined_to_it():
+    # the driveway is not in the user's layer, and its node lies 0.4 m from where the two new streets meet
+    streets = AHEAD + [(3, {"highway": "service"}, [(100, 0), (100, 100), (160, 100)])]
+    user = [([(100.4, 100), (100.4, 200)], STREET), ([(100.4, 200), (300, 200)], STREET), ([(100.4, 100), (0, 100)], STREET)]
+    _, (ways, _, _, _, rep) = run(streets, user)
+    assert joined(ways, rep) == {3} and rep["not_connected"] == 0
+
+
+@pytest.mark.parametrize("tags", [{"highway": "secondary", "bridge": "yes"}, {"highway": "motorway_link"}])
+def test_a_new_street_goes_on_from_the_loose_end_of_a_bridge_or_a_ramp(tags):
+    # and not from the junction at the other end of it
+    streets = AHEAD + [(3, tags, [(100, 0), (100, 20)])]
+    _, (ways, _, _, _, rep) = run(streets, [([(100, 20.5), (100, 200)], {"highway": "secondary"})])
+    new = next(w for w in ways if w[0] < 0)
+    assert joined(ways, rep) == {3} and new[2][0] == ways[1][2][-1]
+
+
+def test_a_new_street_below_the_loose_end_of_a_bridge_is_not_joined_to_it():
+    streets = AHEAD + [(3, {"highway": "secondary", "bridge": "yes"}, [(100, 0), (100, 50)])]
+    _, (ways, _, _, _, rep) = run(streets, [([(0, 50), (300, 50)], STREET)])
+    assert 3 not in joined(ways, rep)
