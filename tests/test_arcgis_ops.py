@@ -488,10 +488,10 @@ def _shape(points):
 OLD = [(0.0, 0.0, 0.0), (0.01, 0.0, 2.0), (0.02, 0.0, 4.0), (0.03, 0.0, 6.0)]
 
 
-def _compare(ops, now, saved=None, parts=True, **kw):
+def _compare(ops, now, saved=None, parts=True, solve=None, **kw):
     """Run compare_test_routes with one saved route per item of saved; now: {trip number: (minutes, points)}.
 
-    parts: whether short trips beside the lost road still have a route.
+    parts: whether short trips beside the lost road still have a route. solve: used in place of _solve_trips.
     """
     api = ops.arcpy
     api.CheckExtension.return_value = "Available"
@@ -505,13 +505,15 @@ def _compare(ops, now, saved=None, parts=True, **kw):
     solved = [{k: (m, 3300.0, _shape(p)) for k, (m, p) in now.items()}]
     calls = []
 
-    def solve(nd, mode, trips):
+    def near(nd, mode, trips):
         calls.append(trips)
         # later solves look for the cause: the road is lost between 0.01 and 0.02
-        return solved.pop() if solved else {k: (0.0, 0.0, _shape(OLD)) for k, ((a, _), (b, _)) in trips.items()
+        return solved.pop() if solved else {k: (0.0, 50.0, _shape(OLD)) for k, ((a, _), (b, _)) in trips.items()
                                             if b < 0.01001 or a > 0.01999}
-    if parts:
-        ops._solve_trips = lambda nd, mode, trips, errors=None: solve(nd, mode, trips)
+    if solve:
+        ops._solve_trips = solve
+    elif parts:
+        ops._solve_trips = lambda nd, mode, trips, errors=None: near(nd, mode, trips)
     else:
         ops._solve_trips = lambda nd, mode, trips, errors=None: solved.pop() if solved else {}
     written = {}
@@ -570,6 +572,18 @@ def test_the_place_is_found_when_every_trip_is_broken(ops):
     _, written, _ = _compare(ops, {})
     place, = written["gdb/places"]
     assert (place["trips"], place["broken"]) == (1, 1) and 1000 < place["stretch_m"] < 1500
+
+
+def test_short_trips_that_shrink_to_one_place_have_lost_their_road(ops):
+    # the road from 0.01 to 0.02 is gone; the ends of a trip on it move to the nearer end of the road
+    def solve(nd, mode, trips, errors=None):
+        if len(trips) == 1:         # the whole trip
+            return {}
+        moved = {k: [x if x <= .01 or x >= .02 else .01 if x < .015 else .02 for (x, _) in ends] for k, ends in trips.items()}
+        return {k: (0.0, 111000.0 * (b - a), _shape(OLD)) for k, (a, b) in moved.items() if b <= .01 or a >= .02}
+    _, written, _ = _compare(ops, {}, solve=solve)
+    place, = written["gdb/places"]
+    assert 900 < place["stretch_m"] < 1500
 
 
 def test_random_trips_that_could_not_be_made_are_reported(ops):
