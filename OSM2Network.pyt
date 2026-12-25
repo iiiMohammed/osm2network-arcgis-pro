@@ -179,7 +179,7 @@ class DriveParkAndWalk(object):
 def _new_street_class_param():
     p = _param("street_class", "Class of Missing Streets", "GPString", required=False)
     p.filter.type = "ValueList"
-    p.filter.list = list(fieldmap.CLASSES)
+    p.filter.list = sorted(rules.OSRM_SPEEDS)
     p.value = "residential"
     return p
 

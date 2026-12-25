@@ -1901,6 +1901,7 @@ def apply_gps_repairs(osm_file, proposals, out_osm, highway="residential"):
         for kind, source, drives, back, osm_id, name, shape in cur:
             if shape is None:
                 continue
+            shape = shape.densify("ANGLE", 1.0, 0.1) if getattr(shape, "hasCurves", False) else shape
             for part in shape:      # merged proposals have several parts
                 coords = [(p.X, p.Y) for p in part if p]
                 if len(coords) < 2:

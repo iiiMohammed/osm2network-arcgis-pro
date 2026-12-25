@@ -612,10 +612,10 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
 - **Wrong direction.** At least half of a one-way street, and at least 60 m of it, has two drives or more against
   it on the same stretch, 8 m or less beside it, and there is no drive in its direction since the first of them. Roundabouts are left out.
 - **Missing link.** Two drives or more go on from the end of a street to another street of the same level,
-  up to 40 m away. Motorways and trunk roads get no new junction.
+  up to 40 m away. Motorways, trunk roads and their links get no new junction.
 - **Missing street.** Two drives or more follow the same line for 60 m, mostly more than 20 m from every
   street. The line lies in the middle of the drives. An end joins the street there only when two drives go on
-  along that street, because the new street may pass over it. It joins no motorway, trunk road, bridge or tunnel. Points more than 60 m apart do not count here or for links: the car may have turned
+  along that street, because the new street may pass over it. It joins no motorway, trunk road, link of these, bridge or tunnel. Points more than 60 m apart do not count here or for links: the car may have turned
   between them.
 - **Sure or not.** `sure` is 0, and `note` says why, in these cases:
   - OSM has roadworks there, or all drives are of one Mapillary user.
@@ -625,7 +625,11 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   - The missing link saves less than 60 m, crosses a railway, or lies along a ferry line.
   - Some vehicles may go against the direction of the one-way street, for example buses, or cars at some hours.
   - The new street follows one that is closed to cars, a ferry line, a railway or a busway, or lies in a car park.
-  - The new street crosses a primary or secondary road. The drives do not tell whether it runs over or under it.
+  - The new street crosses a railway or a motorway, trunk, primary or secondary road. The drives do not tell
+    whether it runs over or under it.
+  - The one-way street is a motorway, trunk, primary or secondary road, the drives lie more than 3 m to one side of
+    it, or a street closed to cars runs beside it. The drives may then have been on its other carriageway. A missing
+    carriageway about 5 m away can still go unnoticed.
   - A street beside the new one was edited in OpenStreetMap after the last drive, so it may have been moved.
   - Fewer than two of the drives reached 25 km/h there in a recording that has a twentieth of its steps at 40 km/h
     or more. They may have been walks or bicycle rides.

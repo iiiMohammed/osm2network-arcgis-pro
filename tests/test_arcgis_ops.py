@@ -506,6 +506,25 @@ def test_track_points_come_with_the_fields_that_were_chosen(ops):
     assert list(ops._point_rows("layer", "seen", "trip", "car")) == [("t", 46.1, 24.1, "7", "v")]
 
 
+def test_an_edited_curve_and_another_datum_are_read_as_they_are(ops):
+    Point = SimpleNamespace
+    arc = [Point(X=46.0, Y=24.0), Point(X=46.001, Y=24.001), Point(X=46.002, Y=24.0)]
+
+    class Shape(list):
+        hasCurves = True
+
+        def densify(self, *args):
+            return [arc]
+    ops.arcpy.ListTransformations.return_value = ["Local_To_WGS_1984"]
+    ops.has_fields, ops._repair = MagicMock(return_value=True), MagicMock()
+    cursor = ops.arcpy.da.SearchCursor
+    cursor.return_value.__enter__.return_value = [
+        ("missing street", "own", 2, 0, None, None, Shape([[arc[0], arc[2]]]))]
+    ops.apply_gps_repairs("a.osm", "layer", "b.osm")
+    assert ops._repair.call_args.args[2][0].coords == [(p.X, p.Y) for p in arc]
+    assert cursor.call_args.kwargs["datum_transformation"] == "Local_To_WGS_1984"
+
+
 def test_the_editor_link_opens_the_way_or_the_place(ops):
     line = [(46.1, 24.1), (46.2, 24.2), (46.3, 24.3)]
     assert ops._edit_url(12, line).endswith("edit?way=12")

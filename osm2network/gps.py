@@ -53,12 +53,14 @@ STEP_M, PIECE_M = 8.0, 20.0
 GAP_S, GAP_M, MAX_MS = 30.0, 150.0, 60.0    # a recording is cut here
 DRIVES = 2              # drives that a proposal needs, unless the user asks for more
 SIDE_M = 8.0            # a wrong direction: the drives must lie on the street, not on one beside it
+ASIDE_M = 3.0           # drives farther to one side may be on a carriageway that is not in the file
 SAME_M = 12.0           # drives this close and parallel are on the same missing street
 STREET_M = 60.0         # shortest missing street
 JOIN_M = 30.0           # the end of a missing street joins a street up to this far
 GAIN = 1.1              # a missing street is of use when the way along the streets is longer by this
 LINK_M = 40.0           # longest missing link
 TOUCH_M = 10.0          # the end of a repair that the user has moved joins a street up to this far
+TOO_SHORT = 0.1         # two nodes this close are one
 WELD_M = 3.0            # an existing point this close is the junction
 AREA_M = 40.0           # roadworks this close are named in the note
 ROADWORKS = "roadworks in OSM"
@@ -68,7 +70,8 @@ SLOW = "slow, maybe by bicycle or on foot"
 FERRY = "a ferry in OSM"
 RAIL = "a railway or busway in OSM"
 OTHERS = "some vehicles may go against it in OSM"
-CROSSES = "crosses a main road, maybe over or under it"
+CROSSES = "crosses a main road or railway, maybe over or under it"
+CARRIAGEWAY = "maybe driven on another carriageway that is not in OSM"
 EDITED = "street edited in OSM since the drives"
 EDITED_BESIDE = "the street beside it was edited in OSM since the drives"
 SHUT = "a street that is closed to cars"
@@ -79,8 +82,8 @@ ONE_PERSON = "all drives are of one Mapillary user"
 STREETS = set(rules.OSRM_SPEEDS) | {"road", "track", "busway", "pedestrian"}
 RAILS = {"tram", "light_rail", "rail", "subway", "narrow_gauge", "monorail"}
 TRACKS = {"bus_guideway", "raceway", "corridor"}
-MAIN = {"primary", "primary_link", "secondary", "secondary_link"}
-NO_NEW_JUNCTION = {"motorway", "motorway_link", "trunk"}
+MAIN = {c + link for c in ("motorway", "trunk", "primary", "secondary") for link in ("", "_link")}
+NO_NEW_JUNCTION = {"motorway", "motorway_link", "trunk", "trunk_link"}
 
 TILES = "https://tiles.mapillary.com/maps/vtp/mly1_public/2/14/%d/%d"
 ZOOM = 14
@@ -274,7 +277,7 @@ def _download(x, y, token):
                 raise ValueError("Mapillary refused the access token (HTTP %d). Use the client token of your own "
                                  "application from https://www.mapillary.com/dashboard/developers" % e.code) from None
             problem = "HTTP %d" % e.code
-        except (OSError, http.client.HTTPException) as e:
+        except (OSError, http.client.HTTPException, ValueError) as e:
             problem = type(e).__name__
         time.sleep(wait)
     raise ValueError("Mapillary did not answer (%s). Try again later." % problem)
@@ -293,9 +296,10 @@ def read_mapillary(box, token, since=None, log=print, fetch=None, tick=None):
     for k, (x, y) in enumerate(tiles):
         if tick:
             tick(k, len(tiles))
+        tile = fetch(x, y)
         try:
-            images = list(_images(fetch(x, y), x, y))
-        except (IndexError, KeyError, TypeError, UnicodeDecodeError):
+            images = list(_images(tile, x, y))
+        except (IndexError, KeyError, TypeError, ValueError):
             raise ValueError("Mapillary sent a tile that cannot be read (%d/%d/%d). Try again later." % (ZOOM, x, y)) from None
         for p, lon, lat in images:
             t = p.get("captured_at")
@@ -478,7 +482,8 @@ def _areas(path, net):
             t.get("amenity") == "parking")
 
     def rail(t):
-        return (t.get("railway") in RAILS and _flat(t.get("tunnel"))) or t.get("highway") in TRACKS
+        return (t.get("railway") in RAILS and _flat(t.get("tunnel"))) or t.get("highway") in TRACKS or (
+            t.get("route") == "shuttle_train" or t.get("aeroway") in ("runway", "taxiway"))
     ways = []
     for w in rd.read_ways(path, lambda t: "highway" in t or t.get("route") == "ferry" or keep(t) or rail(t)):
         if w[0] in open_to and _others_against(w[1]):
@@ -713,7 +718,7 @@ def check(path, tracks, log=print, least=DRIVES):
     # your own drives first: a proposal needs enough drives of one source, because the sources have different terms
     for source, mine in ((OWN, st.own), (MAPILLARY, ~st.own)):
         if mine.any():
-            repairs += _directions(net, st, ways, against, part, dist, mine, source, repairs, works, least)
+            repairs += _directions(net, st, ways, against, part, dist, mine, source, repairs, works, shut, least)
             repairs += _links(net, st, seg, mine, source, repairs, works, ferries, rails, closed, least)
             on = np.where(seg >= 0, seg, against)
             repairs += _missing(net, st, on, far, mine, source, repairs, works, shut, ferries, rails, parks, least)
@@ -755,22 +760,26 @@ def _evidence(net, st, good, bad):
     return rows
 
 
-def _directions(net, st, ways, against, part, dist, mine, source, known, works, least):
+def _directions(net, st, ways, against, part, dist, mine, source, known, works, shut, least):
     """One-way streets that were driven only against their direction, since the first of these drives."""
     done = {r.osm_id for r in known if r.kind == REVERSE}
     good, bad = ways
     of_way = defaultdict(list)
     for e in range(len(net.edges)):
         of_way[net.way[e]].append(e)
-    side, spots, quick = defaultdict(list), defaultdict(list), defaultdict(set)
+    side, spots, dirs, quick = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(set)
+    aside = defaultdict(lambda: defaultdict(list))      # way -> drive -> metres to the left of the drive
     cells = defaultdict(set)        # (edge, 25 m of it) -> drives
     for k in np.flatnonzero(against >= 0):
         s = against[k]
         e, d = int(net.edge[s]), int(st.drive[k])
         side[net.way[e]].append(dist[k])
-        spots[net.way[e]].append(st.mid[k])
         if mine[d]:
+            spots[net.way[e]].append(st.mid[k])
             spot = net.along[s] + part[k] * net.index.len[s]        # the middle of a step that may be longer than a cell
+            dirs[net.way[e]].append(st.dir[k])
+            off = net.index.s[s, :2] - st.mid[k]
+            aside[net.way[e]][d].append(st.dir[k][0] * off[1] - st.dir[k][1] * off[0])
             for c in range(int(max(0.0, spot - st.len[k] / 2) // 25), int((spot + st.len[k] / 2) // 25) + 1):
                 cells[e, c].add(d)
             if st.fast[k]:
@@ -795,6 +804,10 @@ def _directions(net, st, ways, against, part, dist, mine, source, known, works, 
             note = ROADWORKS
         elif w in net.others:
             note = OTHERS
+        elif shut is not None and (shut.nearest(np.array(spots[w]), SNAP_M, np.array(dirs[w]), ANGLE)[0] >= 0).mean() > 0.3:
+            note = SHUT
+        elif net.highway[es[0]] in MAIN or abs(np.median([np.median(m) for m in aside[w].values()])) > ASIDE_M:
+            note = CARRIAGEWAY
         elif len(quick[w]) < least:
             note = SLOW
         for e in es:
@@ -807,9 +820,14 @@ def _directions(net, st, ways, against, part, dist, mine, source, known, works, 
 
 def _others_against(tags):
     """Whether a one-way street is open in the other direction to buses, taxis or others, or at some hours."""
-    return any((k.startswith("oneway:") and k != "oneway:bicycle" and v not in ("yes", "1", "true"))
-               or (k.startswith("busway") and v.startswith("opposite"))
-               or (k.startswith("lanes:") and k.endswith(":backward") and v != "0") for k, v in tags.items())
+    motor = {"oneway", "busway", "bus", "psv", "taxi", "motorcar", "motor_vehicle", "vehicle", "access"}
+    for key, value in tags.items():
+        first, *rest = key.split(":")
+        if first == "lanes" and "backward" in rest and value != "0" or first in motor and (
+                value.startswith("opposite") or {"backward", "forward", "conditional"} & set(rest)
+                or first == "oneway" and rest and rest != ["bicycle"] and value not in ("yes", "1", "true")):
+            return True
+    return False
 
 
 def _links(net, st, seg, mine, source, known, works, ferries, rails, closed, least):
@@ -999,7 +1017,8 @@ def _missing(net, st, on, far, mine, source, known, works, shut, ferries, rails,
             note = SLOW
         elif any(net.highway[net.edge[s]] in MAIN and not any(net.level[net.edge[s]])
                  and min(math.dist(a + (b - a) * t, p) for p in line[[0, -1]]) > TOUCH_M
-                 for a, b in zip(line, line[1:]) for t, s, _ in _crossings(a, b, net.segs)):
+                 for a, b in zip(line, line[1:]) for t, s, _ in _crossings(a, b, net.segs)) or (
+                rails is not None and any(_crossings(a, b, rails.s) for a, b in zip(line, line[1:]))):
             note = CROSSES
         elif st.one_person(set(fw) | set(bw)):
             note = ONE_PERSON
@@ -1127,15 +1146,22 @@ def _turn(tags):
     return out
 
 
-def _crossings(p, q, segs):
-    """(part of the line p-q, segment, part of the segment) where the line crosses segments, in the order of the line."""
+def _crossings(p, q, segs, slack=0.0):
+    """(part of the line p-q, segment, part of the segment) where the line crosses segments, in the order of the line.
+
+    slack: metres by which either may be too short to touch the other.
+    """
     d, a, e = q - p, segs[:, :2], segs[:, 2:] - segs[:, :2]
     det = d[0] * e[:, 1] - d[1] * e[:, 0]
     with np.errstate(divide="ignore", invalid="ignore"):
         t = ((a[:, 0] - p[0]) * e[:, 1] - (a[:, 1] - p[1]) * e[:, 0]) / det
         u = ((a[:, 0] - p[0]) * d[1] - (a[:, 1] - p[1]) * d[0]) / det
-        hit = np.flatnonzero((det != 0) & (t > 0) & (t <= 1) & (u >= 0) & (u < 1))
-    return sorted((float(t[k]), int(k), float(u[k])) for k in hit)
+        if slack:
+            x, y = slack / max(math.hypot(*d), 1e-9), slack / np.maximum(np.hypot(*e.T), 1e-9)
+            hit = np.flatnonzero((det != 0) & (t >= -x) & (t <= 1 + x) & (u >= -y) & (u <= 1 + y))
+        else:
+            hit = np.flatnonzero((det != 0) & (t > 0) & (t <= 1) & (u >= 0) & (u < 1))
+    return sorted((min(1.0, max(0.0, float(t[k]))), int(k), min(1.0, max(0.0, float(u[k])))) for k in hit)
 
 
 def _close(way, spot):
@@ -1143,6 +1169,13 @@ def _close(way, spot):
     off = np.hypot(*(way[1] - spot).T)
     k = int(np.argmin(off))
     return k if off[k] <= WELD_M else None
+
+
+def _joined_near(way, spot, s, owner, inserts):
+    """Whether the new street has a node of the segment s of a street close to the spot."""
+    k, a, b = owner[s]
+    nodes = {a, b, *(n for _, n in inserts.get((k, a, b), []))}
+    return any(n in nodes and math.dist(p, spot) <= TOUCH_M for n, p in zip(way[0], way[1]))
 
 
 def _put(way, spot, node):
@@ -1154,11 +1187,33 @@ def _put(way, spot, node):
     way[1] = np.insert(way[1], k, spot, axis=0)
 
 
-def _weave(made, nodes, next_node, plane):
-    """Join the new streets [refs, places, whether each end meets no street] where they end on or cross each other."""
+def _one_node_per_place(made, inserts, new):
+    """Use one node where two in a row of a new street lie at one place, because a piece without a length is no road."""
+    same = {}
+
+    def find(n):
+        while n in same:
+            n = same[n]
+        return n
+    for refs, places, *_ in made:
+        for a, b, p, q in zip(refs, refs[1:], places, places[1:]):
+            a, b = find(a), find(b)
+            if a != b and math.dist(p, q) < TOO_SHORT and (a in new or b in new):
+                same.update({a: b} if a in new else {b: a})
+    for way in made:
+        refs = [find(n) for n in way[0]]
+        keep = [k for k in range(len(refs)) if not k or refs[k] != refs[k - 1]]
+        way[0][:], way[1] = [refs[k] for k in keep], way[1][keep]
+    for points in inserts.values():
+        points[:] = [(t, find(n)) for t, n in points]
+
+
+def _weave(made, nodes, new_ids, plane):
+    """Join the new streets [refs, places, whether each end meets no street, ends] where they end on or cross each other."""
     def add(spot):
-        nodes.append((next_node,) + plane.lonlat(spot)[0])
-        return next_node
+        nodes.append((new_ids[0],) + plane.lonlat(spot)[0])
+        new_ids[0] -= 1
+        return nodes[-1][0]
     for way in made:
         for e in (0, -1):
             near = [(gap, k, spot) for k, m in enumerate(made) if way[2][e] and m is not way
@@ -1170,7 +1225,6 @@ def _weave(made, nodes, next_node, plane):
             at = _close(m, spot)
             if at is None:
                 node = add(spot)
-                next_node -= 1
                 _put(m, spot, node)
             else:
                 node, spot = m[0][at], m[1][at]
@@ -1181,7 +1235,7 @@ def _weave(made, nodes, next_node, plane):
     for i, way in enumerate(made):
         for m in made[:i]:
             hits = [p + (q - p) * t for p, q in zip(way[1], way[1][1:])
-                    for t, _, _ in _crossings(p, q, np.hstack([m[1][:-1], m[1][1:]]))]
+                    for t, _, _ in _crossings(p, q, np.hstack([m[1][:-1], m[1][1:]]), WELD_M)]
             for spot in hits:
                 if any(math.dist(spot, p) <= TOUCH_M for r, p in zip(way[0], way[1]) if r in m[0]):
                     continue        # they meet here already
@@ -1192,7 +1246,6 @@ def _weave(made, nodes, next_node, plane):
                     _put(m, way[1][here], way[0][here])
                 else:
                     node = add(spot)
-                    next_node -= 1
                     _put(way, spot, node)
                     _put(m, spot, node)
 
@@ -1237,7 +1290,7 @@ def apply_repairs(source, target, repairs, highway="residential", log=print, war
     if new:
         # ids below every id of the file, also of buildings and other things that are no streets
         rd = E._reader(source)
-        next_node = min(0, min((min(i) for i, _, _ in rd.read_nodes(source) if len(i)), default=0)) - 1
+        new_ids = [min(0, min((min(i) for i, _, _ in rd.read_nodes(source) if len(i)), default=0)) - 1]
         next_way = min(0, min((w[0] for w in _raw_ways(source)), default=0)) - 1
         segs, owner, plain, tip = [], [], [], []
         for k, (_, tags, way_refs) in enumerate(after):
@@ -1259,7 +1312,43 @@ def apply_repairs(source, target, repairs, highway="residential", log=print, war
         index = _Index(segs)
         inserts = defaultdict(list)     # (way, first node, second node) -> [(position, new node)]
         there = short = 0
-        made = []       # [refs, places of the refs, whether each end meets no street]
+
+        def new_node(p):
+            nodes.append((new_ids[0],) + plane.lonlat(p)[0])
+            new_ids[0] -= 1
+            return nodes[-1][0], p
+
+        def junction(s, where, added):
+            """(node, place) of a junction on a street. An existing point this close is the junction."""
+            k, a, b = owner[s]
+            got = [(0.0, a), (1.0, b)] + inserts.get((k, a, b), [])
+            off, at, node = min((abs(where - t) * index.len[s], t, n) for t, n in got)
+            p, d = index.s[s, :2], index.s[s, 2:] - index.s[s, :2]
+            if off <= WELD_M:
+                return node, p + d * at
+            node, spot = new_node(p + d * where)
+            inserts[k, a, b].append((where, node))
+            added.append((k, a, b))
+            return node, spot
+
+        def past_end(joined, spot, s):
+            """Whether this crossing is the junction of an end of the line, or lies behind it on the same street."""
+            return any(math.dist(spot, end) <= TOUCH_M and (owner[s][0] == way or node in after[owner[s][0]][2])
+                       for end, way, node in joined)
+
+        def missed(way):
+            """(segment, part of it) of a street that the new one crosses without a junction, or None."""
+            for p, q in zip(way[1], way[1][1:]):
+                for t, s, u in _crossings(p, q, segs):
+                    spot = p + (q - p) * t
+                    if plain[s] and not past_end(way[3], spot, s) and not _joined_near(way, spot, s, owner, inserts):
+                        return s, u
+            return None
+        between = defaultdict(list)     # (first node, last node) -> places of the streets between them
+        for _, tags, refs in after:
+            if tags.get("highway") in rules.OSRM_SPEEDS and len(refs) > 1:
+                between[min(refs[0], refs[-1]), max(refs[0], refs[-1])].append(refs)
+        made = []       # [refs, their places, whether each end meets no street, (end, way that it joins, existing node there)]
         for r in new:
             line = plane.xy(r.coords)
             if _length(line) < 1:
@@ -1285,44 +1374,50 @@ def apply_repairs(source, target, repairs, highway="residential", log=print, war
                     seg[e], pos[e] = wide[0][e], wide[2][e]
             # the street as places on streets (segment, part) and free places, with a junction where it crosses a street
             course = [(int(seg[0]), float(pos[0])) if seg[0] >= 0 else line[0]]
+            joined = [(end, owner[s][0], owner[s][1] if where * index.len[s] <= WELD_M else
+                       owner[s][2] if (1 - where) * index.len[s] <= WELD_M else None)
+                      for end, s, where in zip(line[[0, -1]], seg, pos) if s >= 0]
             for j, (p, q) in enumerate(zip(line, line[1:])):
-                for t, s, u in _crossings(p, q, segs):
-                    spot = p + (q - p) * t
-                    if plain[s] and math.dist(spot, line[0]) > TOUCH_M and math.dist(spot, line[-1]) > TOUCH_M:
-                        course.append((s, u))
-                if j < len(line) - 2:
+                hits = [(p + (q - p) * t, s, u) for t, s, u in _crossings(p, q, segs, WELD_M) if plain[s]]
+                # an end that reaches a little past its junction crosses the same street once more
+                hits = [h for h in hits if not past_end(joined, h[0], h[1])]
+                course += [(s, u) for _, s, u in hits]
+                if j < len(line) - 2 and not any(math.dist(spot, q) <= WELD_M for spot, _, _ in hits):
                     course.append(q)
             course.append((int(seg[1]), float(pos[1])) if seg[1] >= 0 else line[-1])
+            begun, added = len(nodes), []
             refs, places = [], []
             for p in course:
-                if isinstance(p, tuple):
-                    s, where = p
-                    k, a, b = owner[s]
-                    got = [(0.0, a), (1.0, b)] + inserts.get((k, a, b), [])
-                    off, at, node = min((abs(where - t) * index.len[s], t, n) for t, n in got)
-                    near = off <= WELD_M        # an existing point this close is the junction
-                    p = index.s[s, :2] + (index.s[s, 2:] - index.s[s, :2]) * (at if near else where)
-                    if near:
-                        if not refs or refs[-1] != node:
-                            refs.append(node)
-                            places.append(p)
-                        continue
-                    inserts[k, a, b].append((where, next_node))
-                refs.append(next_node)
-                places.append(p)
-                nodes.append((next_node,) + plane.lonlat(p)[0])
-                next_node -= 1
-            if len(refs) < 2:
-                short += 1
+                node, spot = junction(*p, added) if isinstance(p, tuple) else new_node(p)
+                if not refs or refs[-1] != node:
+                    refs.append(node)
+                    places.append(spot)
+            made.append([refs, np.array(places), [bool(s < 0) for s in seg], joined])
+            twin = len(refs) > 1 and any(
+                len(c) > 1 and np.mean([_to_line(p, c)[1] <= TOUCH_M for p in points]) > 0.9
+                for c in map(place, between.get((min(refs[0], refs[-1]), max(refs[0], refs[-1])), ())))
+            if len(refs) < 2 or twin:
+                for key in added:
+                    inserts[key].pop()
+                del nodes[begun:]
+                made.pop()
+                short, there = short + (not twin), there + twin
                 continue
             tags = {"highway": highway, "oneway": "no" if r.back else "yes"}
             if r.name:
                 tags["name"] = r.name
             after.append((next_way, tags, refs))
-            made.append([refs, np.array(places), [bool(s < 0) for s in seg]])
             next_way -= 1
             count[r.kind] += 1
-        _weave(made, nodes, next_node, plane)
+        _weave(made, nodes, new_ids, plane)
+        for way in made:        # junctions move the lines a little, so that they may cross other streets now
+            for _ in range(20):
+                found = missed(way)
+                if not found:
+                    break
+                node, spot = junction(*found, [])
+                _put(way, spot, node)
+        _one_node_per_place(made, inserts, {n[0] for n in nodes})
         used = {r for m in made for r in m[0]}
         nodes = [n for n in nodes if n[0] in used]
         open_ends = sum(sum(m[2]) for m in made)

@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 import osm2network
-from osm2network import edges as E, fieldmap as F
+from osm2network import edges as E, fieldmap as F, rules
 
 ROOT = Path(__file__).resolve().parents[1]
 AMS = str(ROOT / "tests" / "data" / "amsterdam-centre-roads.osm.pbf")
@@ -185,3 +185,14 @@ def test_tables_give_the_mapping_back():
     back = F.from_tables(*F.to_tables(mapping))
     assert [F.tags(r, back) for r in rows] == [F.tags(r, mapping) for r in rows]
     assert F.check(rows, mapping) != F.check(rows, back)      # "?" is now ignored on purpose
+
+
+@pytest.mark.parametrize("name", ["CheckStreetsWithGPSTracks", "ApplyGPSRepairs"])
+def test_gps_repairs_offer_only_classes_for_cars(monkeypatch, name):
+    with monkeypatch.context() as patch:
+        patch.setitem(sys.modules, "arcpy", SimpleNamespace(Parameter=Parameter))
+        patch.setattr(osm2network, "arcgis_ops", SimpleNamespace(), raising=False)
+        patch.setattr(importlib, "reload", lambda module: module)
+        params = runpy.run_path(str(ROOT / "OSM2Network.pyt"))[name]().getParameterInfo()
+    classes = next(p for p in params if p.name == "street_class").filter.list
+    assert "residential" in classes and all(rules.modes({"highway": c})[0] for c in classes)

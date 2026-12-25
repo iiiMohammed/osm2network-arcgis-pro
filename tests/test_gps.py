@@ -668,7 +668,8 @@ def test_a_link_does_not_end_in_the_middle_of_a_bridge(tmp_path):
 
 
 @pytest.mark.parametrize("tag, value", [("oneway:bus", "no"), ("oneway:conditional", "-1 @ (Mo-Fr 06:00-10:00)"),
-                                        ("busway", "opposite_lane"), ("lanes:psv:backward", "1")])
+                                        ("busway", "opposite_lane"), ("lanes:psv:backward", "1"), ("psv", "opposite_lane"),
+                                        ("bus:lanes:backward", "designated"), ("vehicle:forward", "no")])
 def test_a_street_that_some_may_use_against_its_direction_is_not_sure(tmp_path, tag, value):
     path = town(tmp_path / "a.osm", {2: (NORTH, {"highway": "tertiary", "oneway": "yes", tag: value})}.items())
     back = [(1090, 300), (110, 300)]
@@ -733,3 +734,70 @@ def test_a_repaired_file_is_not_merged_again(tmp_path):
     with pytest.raises(ValueError, match="Merge into the original"):
         merge.merge_file(str(tmp_path / "out.osm"), str(tmp_path / "m.osm"),
                          [([at(700, 0), at(700, 300)], {"highway": "residential"})], **quiet)
+
+
+@pytest.mark.parametrize("north, off, note", [
+    (0, "tertiary", None), (7, "tertiary", gps.CARRIAGEWAY), (0, "primary", gps.CARRIAGEWAY)])
+def test_drives_on_a_carriageway_that_osm_lacks_do_not_turn_the_other(tmp_path, north, off, note):
+    path = town(tmp_path / "a.osm", {2: (NORTH, {"highway": off, "oneway": "yes"})}.items())
+    tracks = [drive([(1090, 300 + north), (110, 300 + north)], d) for d in (0, 1)]
+    assert notes(gps.check(path, tracks, **quiet)[1]) == [(gps.REVERSE, note)]
+
+
+def test_a_carriageway_for_buses_beside_the_street_is_named(tmp_path):
+    path = town(tmp_path / "a.osm", {9: ([50, 51], {"highway": "busway"})}.items(), {50: (1100, 302), 51: (100, 302)}.items())
+    tracks = [drive([(1090, 302), (110, 302)], d) for d in (0, 1)]
+    assert notes(gps.check(path, tracks, **quiet)[1]) == [(gps.REVERSE, gps.SHUT)]
+
+
+@pytest.mark.parametrize("tags", [{"highway": "trunk"}, {"highway": "motorway"}, {"railway": "rail"}])
+def test_a_street_across_a_railway_or_motorway_may_be_a_bridge(tmp_path, tags):
+    path = town(tmp_path / "a.osm", {9: ([50, 51], tags)}.items(), {50: (300, 150), 51: (800, 150)}.items())
+    assert notes(gps.check(path, BY_THE_NEW_STREET, **quiet)[1]) == [(gps.STREET, gps.CROSSES)]
+
+
+def test_a_new_street_joins_both_carriageways_near_its_end(tmp_path):
+    ways = {9: ([50, 51], {"highway": "tertiary", "oneway": "yes"}), 8: ([52, 53], {"highway": "tertiary", "oneway": "-1"})}
+    nodes = {50: (300, 150), 51: (800, 150), 52: (300, 158), 53: (800, 158)}
+    got = applied(tmp_path, town(tmp_path / "a.osm", ways.items(), nodes.items()), street((550, 0), (550, 159)))
+    assert got[-1][2][-1] in got[8][2] and got[-1][2][-2] in got[9][2]
+
+
+def test_a_repair_that_is_left_out_leaves_no_trace(tmp_path):
+    path, said = town(tmp_path / "a.osm"), []
+    got = applied(tmp_path, path, street((550, 0), (550, 7)), said=said)
+    assert got[1][2] == MAIN and "too short" in said[0]
+
+
+def test_streets_that_only_touch_are_joined(tmp_path):
+    ways = {9: ([50, 51], {"highway": "residential"}), 8: ([52, 53], {"highway": "residential"})}
+    nodes = {50: (549.5, 100), 51: (300, 100), 52: (550, 200), 53: (800, 230)}
+    got = applied(tmp_path, town(tmp_path / "a.osm", ways.items(), nodes.items()),
+                  street((550, 0), (550, 200), (560, 300)))       # a side street that ends on it, a bend on a street's end
+    assert 50 in got[-1][2] and 52 in got[-1][2] and len(set(got[-1][2])) == len(got[-1][2]) == 4
+
+
+def test_two_new_streets_at_one_junction_have_no_piece_without_length(tmp_path):
+    ways = {9: ([50, 51], {"highway": "residential"})}
+    path = town(tmp_path / "a.osm", ways.items(), {50: (550, 150), 51: (800, 150)}.items())
+    got = applied(tmp_path, path, street((550, 0), (550, 150), (560, 300), back=1),
+                  street((300, 150), (550, 150), back=1))
+    assert got[-2][2][-1] == 50 and 50 in got[-1][2]
+    ways, ids, lons, lats = E.read_osm(str(tmp_path / "out.osm"), **quiet)
+    edges = list(E.build_edges(ways, ids, lons, lats))
+    ends = [e.ends for e in edges]
+    assert all(e.values[E.FIELD_NAMES.index("car_ok")] for e in E.keep_largest_components(edges, **quiet))
+    assert sum(50 in e for e in ends) == 4
+
+
+def test_a_moved_end_does_not_add_the_street_twice(tmp_path):
+    path, twice, said = town(tmp_path / "a.osm"), str(tmp_path / "c.osm"), []
+    moved = street((550, 8), (550, 292))
+    applied(tmp_path, path, moved)
+    assert gps.apply_repairs(str(tmp_path / "out.osm"), twice, [moved], warn=said.append, **quiet) == {}
+    assert said == ["1 missing streets and links are already in the file"]
+
+
+def test_a_page_in_place_of_a_tile_is_named():
+    with pytest.raises(ValueError, match="tile that cannot be read"):
+        gps.read_mapillary((46, 24, 46.001, 24.001), "x", log=quiet["log"], fetch=lambda x, y: b"<!DOCTYPE html><html>")
