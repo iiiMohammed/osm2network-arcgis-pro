@@ -159,7 +159,7 @@ def city(work, osm):
     gdb, tb = new_gdb(work, "gpscity.gdb"), arcpy.osm2network
     tb.CreateOSMNetworkDataset(osm, gdb, "OSM", "OSM_ND")
     nd, roads = os.path.join(gdb, "OSM", "OSM_ND"), os.path.join(gdb, "OSM", "Roads")
-    with arcpy.da.SearchCursor(roads, ["SHAPE@XY"], "highway = 'secondary'") as cur:
+    with arcpy.da.SearchCursor(roads, ["SHAPE@XY"], "highway = 'secondary'", spatial_reference=WGS84) as cur:
         spots = [r[0] for r in cur]
     route = arcpy.nax.Route(nd)
     route.travelMode = arcpy.nax.GetTravelModes(nd)["Driving"]
@@ -167,6 +167,8 @@ def city(work, osm):
         for k in (0, len(spots) // 3, 2 * len(spots) // 3, len(spots) - 1):
             cur.insertRow([str(k), arcpy.PointGeometry(arcpy.Point(*spots[k]), WGS84)])
     res = route.solve()
+    if not res.solveSucceeded:
+        return {"pass": False, "messages": [str(m) for m in res.solverMessages(arcpy.nax.MessageSeverity.All)]}
     with res.searchCursor(arcpy.nax.RouteOutputDataType.Routes, ["SHAPE@"]) as cur:
         shape = next(iter(cur))[0].projectAs(WGS84)
     base = shape.firstPoint
@@ -189,6 +191,7 @@ def main(work, osm=None):
     arcpy.CheckOutExtension("Network")
     arcpy.ImportToolbox(os.path.join(REPO, "OSM2Network.pyt"))
     result = {"arcgis_pro": arcpy.GetInstallInfo()["Version"], "town": town(work)}
+    print(json.dumps(result, indent=1))
     if osm:
         result["city"] = city(work, osm)
     result["pass"] = all(c["pass"] for c in result["town"]) and result.get("city", {"pass": True})["pass"]
