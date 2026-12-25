@@ -1301,6 +1301,7 @@ def suggest_parcel_uses(layer, field):
 
 def _parcel_codes(layer, field):
     """{value in the table: the same as text, or its description} for the land use field of the parcels."""
+    field = next((f.name for f in arcpy.ListFields(layer) if f.name.lower() == field.lower()), field)
     label = _labels(layer, [field]).get(field, {})
     with arcpy.da.SearchCursor(layer, [field]) as cur:
         codes = {row[0] for row in cur}
@@ -1321,7 +1322,7 @@ class _LayerParcels(PC.Parcels):
         wrong = sorted(set(chosen.values()) - set(PC.USES))
         if wrong:
             raise arcpy.ExecuteError("%s is not a use. Choose from: %s" % (wrong[0], ", ".join(PC.USES)))
-        self.use = {c: PC.USES[chosen.get(text, chosen.get(str(c), PC.guess(text)))] for c, text in codes.items()}
+        self.use = {c: PC.USES[chosen.get(str(c), chosen.get(text, PC.guess(text)))] for c, text in codes.items()}
         # a name of its own: a second run in the same session may still hold the first layer
         self.layer = arcpy.management.MakeFeatureLayer(layer, "osm2network_parcels_" + uuid.uuid4().hex).getOutput(0)
 

@@ -6,6 +6,7 @@ wall, so nothing found does not prove that the way is free. numpy only, no ArcGI
 Tags: https://wiki.openstreetmap.org/wiki/Key:barrier (linear barriers), Key:building, Key:railway,
 Key:waterway and Tag:natural%3Dwater.
 """
+from array import array
 import math
 
 import numpy as np
@@ -55,9 +56,13 @@ def read(path, places):
     areas = rd.read_relations(path, lambda t: t.get("type") == "multipolygon" and kind(t) in ("building", "water"))
     for _, tags, members in areas:
         part_of.update((ref, kind(tags)) for what, ref, _ in members if what == "way")
-    out, far = [], []
+    out, far = [], (array("q"), array("q"), [])
     for wid, tags, refs in rd.read_ways(path, lambda t: kind(t) is not None, part_of):
-        what = kind(tags) or part_of[wid]
+        what = kind(tags)
+        if what is None:
+            if "highway" in tags:
+                continue        # a road along the shore, not the shore itself
+            what = part_of[wid]
         seen = [r in at for r in refs]
         if what == "building" and not any(seen):
             continue        # no wall of a building is so long that both of its ends are out of sight
@@ -65,18 +70,29 @@ def read(path, places):
             if x and y:
                 out.append(at[a] + at[b] + (what,))
             else:
-                far.append((a, b, what))
-    # a railway or a canal can pass close by between two nodes that are far away
-    ends = {r for a, b, _ in far for r in (a, b)} - set(at)
-    for ids, lons, lats in rd.read_nodes(path, ends) if ends else ():
-        at.update(zip(ids, zip(lons, lats)))
-    for a, b, what in far:
-        if a in at and b in at:
-            (x1, y1), (x2, y2) = at[a], at[b]
-            steps = int(max(abs(x1 - x2) / dx, abs(y1 - y2) / dy)) + 1
-            if any((math.floor((x1 + (x2 - x1) * k / steps) / dx), math.floor((y1 + (y2 - y1) * k / steps) / dy)) in cells
-                   for k in range(steps + 1)):
-                out.append((x1, y1, x2, y2, what))
+                for part, value in zip(far, (a, b, what)):
+                    part.append(value)
+    if not far[0]:
+        return out
+    # a railway or a canal can pass close by between two nodes that are far away. All of the file is in this
+    # list, so it stays in arrays
+    a, b = (np.frombuffer(part, np.int64) for part in far[:2])
+    ends = np.unique(np.concatenate([a, b]))
+    xy = np.full((len(ends), 2), np.nan)
+    for ids, lons, lats in rd.read_nodes(path):
+        k = np.minimum(np.searchsorted(ends, ids), len(ends) - 1)
+        ours = ends[k] == np.asarray(ids)
+        xy[k[ours]] = np.column_stack([lons, lats])[ours]
+    p, q = xy[np.searchsorted(ends, a)], xy[np.searchsorted(ends, b)]
+    low, high = (np.array([(i + e, j + e) for i, j in cells]) * (dx, dy) for e in (0, 1))
+    with np.errstate(invalid="ignore"):
+        close = (np.maximum(p, q) >= low.min(0)).all(1) & (np.minimum(p, q) <= high.max(0)).all(1)
+    for k in np.flatnonzero(close).tolist():
+        (x1, y1), (x2, y2) = p[k].tolist(), q[k].tolist()
+        steps = int(max(abs(x1 - x2) / dx, abs(y1 - y2) / dy)) + 1
+        if any((math.floor((x1 + (x2 - x1) * i / steps) / dx), math.floor((y1 + (y2 - y1) * i / steps) / dy)) in cells
+               for i in range(steps + 1)):
+            out.append((x1, y1, x2, y2, far[2][k]))
     return out
 
 

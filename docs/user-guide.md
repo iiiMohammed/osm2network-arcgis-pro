@@ -368,7 +368,9 @@ How it decides:
 - Every match with an OpenStreetMap street gets a probability from the distance, the angle, the name, the
   class and your other lines. The tool learns from your layer what each sign is worth. Below 50% your name
   and speed are not used, and the place is in the review points.
-- One line in the middle of a divided road stands for both sides. The U-turns of OpenStreetMap stay.
+- One line in the middle of a divided road stands for both sides. The U-turns of OpenStreetMap stay. A new street that ends on
+  that line is joined to the side it comes from. An opening in the median that OpenStreetMap does not have is
+  not made; such places are listed for review.
 - A street of yours that OpenStreetMap has as a pedestrian street, or that lies right on a footpath or
   cycle path, is not added. It would let cars through. The place is in the review points.
 - Without a direction field, a new street is open in both directions.

@@ -205,6 +205,18 @@ def test_dialog_starts_the_land_use_again_for_another_field(dialog):
     assert p[13].values == [["1", "Unknown"], ["3", "Unknown"]]
 
 
+def test_dialog_starts_the_land_use_again_for_another_layer(dialog):
+    tool, p, ops = dialog
+    p[11].value, p[11].altered, p[12].value, p[12].altered = "north", True, "USE", True
+    ops.suggest_parcel_uses = Mock(return_value=[["1", "Unknown"]])
+    tool.updateParameters(p)
+    p[12].hasBeenValidated = p[13].hasBeenValidated = True
+    p[11].value = "south"
+    ops.suggest_parcel_uses.return_value = [["7", "Unknown"]]
+    tool.updateParameters(p)
+    assert p[13].values == [["7", "Unknown"]]
+
+
 def test_parcels_are_read_with_their_use_and_holes(ops):
     api, point = ops.arcpy, lambda x, y: SimpleNamespace(X=x, Y=y)
     square = [point(0, 0), point(0, 9), point(9, 9), point(0, 0)]
@@ -229,6 +241,10 @@ def test_parcels_are_read_with_their_use_and_holes(ops):
     land = ops._LayerParcels("parcels", "landuse", [["سكني", "Park"]])
     ring = [(0, 0), (0, 9), (9, 9), (0, 0)]
     assert land.near([(1, 1)]) == [([ring, ring], "passage"), ([ring, ring], "park"), ([ring, ring], None)]
+    land.passages((0, 0, 5, 5))
+    assert ops.suggest_parcel_uses("parcels", "landuse") == [["سكني", "Building plot"], ["ممر مشاة", "Passage for walking"]]
+    by_code = ops._LayerParcels("parcels", "LANDUSE", [["سكني", "Building plot"], ["2", "Park"]])
+    assert by_code.use[2] == "park"
     land.passages((0, 0, 5, 5))
     assert asked[-1] == "LANDUSE IN (1)"
     with pytest.raises(api.ExecuteError, match="Shop is not a use"):

@@ -982,3 +982,75 @@ def test_a_building_or_lake_that_is_a_relation_is_seen(tmp_path, tags, kind):
         "".join('<tag k="%s" v="%s"/>' % kv for kv in tags.items()))
     found = obstacles.read(osm_file(tmp_path / "area.osm", [ring], area), [ll(100, 8)])
     assert obstacles.between(ll(100, 8), ll(100, 0), found) == kind
+
+
+def test_a_footbridge_lands_also_when_a_wall_hides_every_way():
+    path = {"highway": "footway"}
+    data = osm([(10, path, [(0, 0), (400, 0)]), (11, path, [(0, 60), (400, 60)])])
+    walls = [ll(-100, 2) + ll(500, 2) + ("water",)]
+    for tags, expected in ((dict(path, bridge="yes"), {10, 11}), (path, {11})):
+        ways, _, _, _, rep = M.merge(*data, [([ll(100, 4), ll(100, 56)], tags)], M.Options(align=False), quiet, lambda _: walls)
+        assert joined(ways, rep) == expected
+        assert ("joined although something is in between" in kinds(rep)) == (10 in expected)
+
+
+def test_a_road_along_a_lake_is_not_its_shore(tmp_path):
+    ways = [(10, ROAD, [(0, 0), (400, 0)]), (12, {}, [(400, 0), (400, 300), (0, 300), (0, 0)])]
+    lake = ('<relation id="1"><member type="way" ref="10" role="outer"/><member type="way" ref="12" role="outer"/>'
+            '<tag k="type" v="multipolygon"/><tag k="natural" v="water"/></relation>')
+    path = osm_file(tmp_path / "lake.osm", ways, lake)
+    assert obstacles.between(ll(100, 6), ll(100, -6), obstacles.read(path, [ll(100, 6)])) is None
+    assert obstacles.between(ll(100, 306), ll(100, 294), obstacles.read(path, [ll(100, 306)])) == "water"
+
+
+def test_a_one_way_loop_is_not_joined_to_itself():
+    loop = [(100, 0), (100, 100), (200, 100), (200, 200), (60, 200), (60, 60), (92, 60)]
+    rep = run(GRID[:1], [(loop, dict(ROAD, oneway="yes"))])[1][4]
+    assert [link[2] for link in rep["links"]] == [False]
+
+
+@pytest.mark.parametrize("tags", [{"highway": "primary", "bridge": "yes"}, {"highway": "motorway"}])
+def test_a_street_from_the_side_does_not_meet_the_open_end_of_a_bridge(tags):
+    streets = [(10, tags, [(-200, 0), (100, 0)]), (11, ROAD, [(-200, 0), (-200, -200)])]
+    for line, on in (([(300, 0), (102, 0)], True), ([(100, -150), (100, -2)], False)):
+        ways, rep = [run(streets, [(line, ROAD)])[1][k] for k in (0, 4)]
+        assert joined(ways, rep) == ({10} if on else set())
+    # unless the user has that bridge as well, with the street at its end
+    ways, _, _, _, rep = run(streets, [([(-200, 0), (100, 0)], tags), ([(100, -150), (100, 0)], ROAD)])[1]
+    assert joined(ways, rep) == {10} and rep["new"] == 1
+
+
+@pytest.mark.parametrize("known", [150, 450, 520, 560])
+def test_the_part_drawn_against_a_one_way_street_is_known_and_the_rest_is_new(known):
+    one = dict(ROAD, oneway="yes")
+    streets = [(10, one, [(0, 0), (known, 0), (known, -200)])]
+    ways, _, _, _, rep = run(streets, [([(600, 0), (0, 0)], one)])[1]
+    assert "opposite direction in OSM" in kinds(rep)
+    assert rep["new_km"] == pytest.approx((600 - known) / 1000, abs=0.012)
+    assert joined(ways, rep) == {10}
+
+
+def halves(length, y, tip=0.0, tags=None):
+    """A divided road, one line of the user for it at y, and a street from the other side that ends tip m off that line."""
+    big = {"highway": "primary", "name": "K"}
+    one = dict(big, oneway="yes")
+    streets = [(1, one, [(-400, -10), (0, -10), (400, -10)]), (2, one, [(400, 10), (0, 10), (-400, 10)]),
+               (3, ROAD, [(-400, -10), (-400, -200)]), (4, ROAD, [(400, 10), (400, 200)])]
+    if tags:
+        streets.append((5, tags, [(50, 10), (50, 10 + length)]))
+    ways, _, _, _, rep = run(streets, [([(-400, y), (400, y)], big), ([(50, y + tip), (50, 10 + length)], ROAD)])[1]
+    return joined(ways, rep), rep
+
+
+@pytest.mark.parametrize("y", [0, -7, -10])
+@pytest.mark.parametrize("length", [40, 200])
+@pytest.mark.parametrize("tip", [0.0, 1.5])
+def test_one_line_for_a_divided_road_opens_no_median(y, length, tip):
+    on, rep = halves(length, y, tip)
+    assert on == {2} and "ends in the median, joined to one side" in kinds(rep)
+
+
+@pytest.mark.parametrize("y", [-7, -10])
+def test_the_way_from_a_known_street_to_the_one_line_is_not_new(y):
+    on, rep = halves(200, y, tags=ROAD)
+    assert rep["new"] == 0 and "ends in the median, joined to one side" in kinds(rep)

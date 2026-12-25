@@ -660,7 +660,7 @@ class MergeStreetsWithOSM(object):
 
     def updateParameters(self, parameters):
         land, use, uses = parameters[11:14]
-        if land.value and use.valueAsText and use.altered and not use.hasBeenValidated:
+        if land.value and use.valueAsText and any(p.altered and not p.hasBeenValidated for p in (land, use)):
             try:
                 got = arcgis_ops.suggest_parcel_uses(land.value, use.valueAsText)
                 # a script sets the field and the table at once: keep its rows. In the dialog the table that is
