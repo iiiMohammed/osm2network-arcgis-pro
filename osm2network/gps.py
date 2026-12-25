@@ -74,6 +74,7 @@ RAIL = "a railway or busway in OSM"
 OTHERS = "some vehicles may go against it in OSM"
 CROSSES = "crosses a main road or railway, maybe over or under it"
 CROSSES_STREET = "crosses another street, maybe over or under it"
+PORTAL = "passes the end of a bridge or tunnel, maybe over or under it"
 CARRIAGEWAY = "maybe driven on another carriageway that is not in OSM"
 EDITED = "street edited in OSM since the drives"
 EDITED_BESIDE = "a street beside it or at its end was edited in OSM since the drives"
@@ -422,6 +423,12 @@ class _Streets(object):
                 roads[n] += 1
         self.after = None   # for way_along()
         self.joinable = np.array([h not in NO_NEW_JUNCTION and not any(v) for h, v in zip(self.highway, self.level)])[self.edge]
+        flat = defaultdict(set)
+        for k, e in enumerate(self.edges):
+            for n, p in zip(e.ends, (lines[k][0], lines[k][-1])):
+                flat[n, tuple(p)].add(any(self.level[k]))
+        # where a street on the ground goes onto a bridge or into a tunnel
+        self.portals = np.array([p for (_, p), kinds in flat.items() if len(kinds) == 2]).reshape(-1, 2)
         self.dead = {}      # node at which a street just ends -> (edge, its place)
         for k, e in enumerate(self.edges):
             for n, p in zip(e.ends, (lines[k][0], lines[k][-1])):
@@ -487,8 +494,8 @@ def _areas(path, net):
     works, shut, ferries, rails, parks, closed, open_to = [], [], [], [], [], set(), set(net.way.tolist())
 
     def keep(t):
-        return t.get("highway") in ("construction", "proposed") or t.get("construction") not in (None, "no", "minor") or (
-            t.get("amenity") == "parking")
+        return t.get("highway") in ("construction", "proposed") or t.get("amenity") == "parking" or (
+            "highway" in t and t.get("construction") not in (None, "no", "minor"))
 
     def rail(t):
         return (t.get("railway") in RAILS and _flat(t.get("tunnel"))) or t.get("highway") in TRACKS or (
@@ -838,7 +845,7 @@ def _directions(net, st, ways, against, part, dist, mine, source, known, works, 
             note = SHUT
         elif net.highway[es[0]] in MAIN or abs(np.median([np.median(m) for m in aside[w].values()])) > ASIDE_M:
             note = CARRIAGEWAY
-        elif len(quick[w]) < least:
+        elif len(quick[w] & drives) < least:
             note = SLOW
         for e in es:
             coords = net.edges[e].coords
@@ -889,20 +896,30 @@ def _links(net, st, seg, dist, mine, source, known, works, ferries, rails, close
                 if owner[n] == e:
                     found[n, other][way_out][int(st.drive[i])].append((i, j))
     out = []
-    best = {}
+    spots = defaultdict(list)       # dead end -> (place on the other street, distance, street, drives there, drives back)
     for (n, other), (go, come) in found.items():
-        if len(set(go) | set(come)) >= least:
-            score = len(set(go) | set(come))
-            if n not in best or score > best[n][0]:
-                best[n] = score, other, go, come
-    taken = [r.coords for r in known if r.kind == LINK]
-    for n, (_, other, go, come) in sorted(best.items()):
-        go, come = _opened(go, come, least)
         spot, gap = _to_line(ends[n], net.lines[other])
         if gap > LINK_M or gap < 0.1 or net.highway[other] in NO_NEW_JUNCTION:
             continue
         if any(net.level[other]) and min(math.dist(spot, p) for p in net.lines[other][[0, -1]]) > WELD_M:
             continue        # no junction in the middle of a bridge or tunnel
+        spots[n].append((spot, gap, other, go, come))
+    best = {}
+    for n, places in spots.items():
+        for spot, gap, other, _, _ in places:
+            # drives that turn different ways at a junction go on to different streets there
+            here = [p for p in places if math.dist(p[0], spot) <= WELD_M]
+            go, come = defaultdict(list), defaultdict(list)
+            for _, _, _, there, back in here:
+                for all_, some in ((go, there), (come, back)):
+                    for d, steps in some.items():
+                        all_[d] += steps
+            score = len(set(go) | set(come)), -gap
+            if score[0] >= least and (n not in best or score > best[n][0]):
+                best[n] = score, spot, gap, other, {p[2] for p in here}, go, come
+    taken = [r.coords for r in known if r.kind == LINK]
+    for n, (_, spot, gap, other, streets, go, come) in sorted(best.items()):
+        go, come = _opened(go, come, least)
         line = net.plane.lonlat([ends[n], spot] if go else [spot, ends[n]])
         if line in taken or line[::-1] in taken:
             continue
@@ -929,16 +946,16 @@ def _links(net, st, seg, dist, mine, source, known, works, ferries, rails, close
         elif len(gains) < least:
             note = NO_GAIN
         elif _plainly_on(net, st, seg, owner[n], ends[n], drives) < enough or (
-                _close_to(net, st, seg, dist, other, spot, drives) < enough):
+                _close_to(net, st, seg, dist, streets, spot, drives) < enough):
             note = BESIDE
-        elif _crosses(net, np.array([ends[n], spot]), 1.0, set(net.highway)):
+        elif _meets(net, ends[n], spot, streets | {owner[n]}):
             note = CROSSES_STREET       # apply_repairs() would join them, also when the link lies on a bridge
         elif sum(any(_quick(st, i, -1, ends[n]) and _quick(st, j, 1, ends[n]) for i, j in {**go, **come}[d]
                      + (go[d] if d in go else [])) for d in drives) < least:
             note = SLOW
         out.append(Repair(LINK, source, line, osm_id=int(net.way[owner[n]]), name=net.names[owner[n]], drives=len(a),
                           back=len(b), against=0, last=_date(max(st.day[d] for d in drives)), joins=2, note=note,
-                          beside={int(net.way[other])}))
+                          beside={int(net.way[e]) for e in streets}))
     return out
 
 
@@ -970,10 +987,10 @@ def _plainly_on(net, st, seg, edge, end, drives):
     return int((metres >= min(30.0, net.length[edge] / 2)).sum())
 
 
-def _close_to(net, st, seg, dist, edge, spot, drives):
-    """Number of drives that were on this street near the spot, and not on another one beside it."""
+def _close_to(net, st, seg, dist, streets, spot, drives):
+    """Number of drives that were on one of these streets near the spot, and not on another one beside it."""
     k = np.flatnonzero(seg >= 0)
-    k = k[(net.edge[seg[k]] == edge) & (np.hypot(*(st.mid[k] - spot).T) <= 120.0)]
+    k = k[np.isin(net.edge[seg[k]], list(streets)) & (np.hypot(*(st.mid[k] - spot).T) <= 120.0)]
     return sum(bool(len(m)) and np.median(m) <= SIDE_M for m in (dist[k[st.drive[k] == d]] for d in drives))
 
 
@@ -983,6 +1000,19 @@ def _crosses(net, line, margin, kinds):
     return any(net.highway[net.edge[k[s]]] in kinds and not any(net.level[net.edge[k[s]]])
                and min(math.dist(a + (b - a) * t, p) for p in line[[0, -1]]) > margin
                for a, b in zip(line, line[1:]) for t, s, _ in _crossings(a, b, net.segs[k]))
+
+
+def _meets(net, p, q, streets):
+    """Whether apply_repairs() would join the link p-q to a street on the ground that does not meet one of these streets."""
+    k = _around(net, np.array([p, q]), WELD_M)
+    known = {n for e in streets for n in net.edges[e].ends}
+    crossed = {net.edge[k[s]] for _, s, _ in _crossings(p, q, net.segs[k], WELD_M)} - set(streets)
+    return any(not any(net.level[e]) and not known & set(net.edges[e].ends) for e in crossed)
+
+
+def _by_portal(net, line):
+    """Whether the line passes a place where a street goes onto a bridge or into a tunnel, not counting the ends of the line."""
+    return any(_to_line(p, line)[1] <= WELD_M and min(math.dist(p, e) for e in line[[0, -1]]) > TOUCH_M for p in net.portals)
 
 
 def _around(net, points, metres):
@@ -1088,6 +1118,7 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
             mixed = not any(whole)
             fw, bw = (fw if whole[0] or mixed else []), (bw if whole[1] or mixed else [])
             fw, bw = _opened(fw, bw, least)
+        quick &= set(fw) | set(bw)
         note = None
         if works is not None and (works.nearest(points[q], AREA_M)[0] >= 0).mean() > 0.3:
             note = ROADWORKS
@@ -1118,6 +1149,8 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
         elif _crosses(net, line, TOUCH_M, MAIN) or (
                 rails is not None and any(_crossings(a, b, rails.s) for a, b in zip(line, line[1:]))):
             note = CROSSES
+        elif _by_portal(net, line):
+            note = PORTAL
         elif st.one_person(set(fw) | set(bw)):
             note = ONE_PERSON
         beside = net.index.nearest(points[q], STREET_M, dirs[q], ANGLE)[0]
@@ -1566,7 +1599,7 @@ def apply_repairs(source, target, repairs, highway="residential", log=print, war
                 made.pop()
                 short, there = short + (not twin), there + twin
                 continue
-            tags = {"highway": highway, "oneway": "no" if r.back else "yes"}
+            tags = {"highway": highway, "oneway": "yes" if not r.back else "-1" if r.drives == 0 else "no"}
             if r.name:
                 tags["name"] = r.name
             after.append((next_way, tags, refs))

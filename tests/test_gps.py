@@ -1032,3 +1032,57 @@ def test_a_link_over_or_under_another_street_is_not_sure(tmp_path, tags):
     tracks = [drive([(110, 0), (400, 0), (400, 150), (800, 150), (800, 0), (1090, 0)], d) for d in (0, 1, 2)]
     links = [r for r in gps.check(path, tracks, **quiet)[1] if r.kind == gps.LINK]
     assert [(r.sure, r.note) for r in links] == [(False, gps.CROSSES_STREET)]
+
+
+GAP = {60: (500, 25), 61: (500, 140), 62: (500, 165)}
+
+
+def links_of(path, tracks):
+    return [(r.drives, r.back, r.note) for r in gps.check(path, tracks, **quiet)[1] if r.kind == gps.LINK]
+
+
+def test_a_link_beside_the_end_of_a_bridge_is_not_sure(tmp_path):
+    high = {"highway": "residential", "bridge": "yes", "layer": "1"}
+    nodes = {**GAP, 63: (500, 280), 64: (300, 138), 65: (700, 138), 66: (500, 0.5)}
+    ways = {9: ([4, 70, 61], high), 8: ([62, 63], high), 7: ([64, 65], {"highway": "residential"}),
+            6: ([63, 25], {"highway": "residential"})}
+    path = town(tmp_path / "a.osm", ways.items(), {**nodes, 70: (500, 40)}.items())
+    tracks = [drive([(400, 0), (500, 40), (500, 300), (1090, 300)], d) for d in (0, 1)]
+    assert links_of(path, tracks) == [(2, 0, gps.CROSSES_STREET)]
+
+
+def test_a_street_past_a_tunnel_portal_is_not_sure(tmp_path):
+    nodes = {60: (300, 150), 61: (548, 150), 62: (800, 150)}
+    ways = {9: ([3, 60, 61], {"highway": "residential"}),
+            8: ([61, 62], {"highway": "residential", "tunnel": "yes", "layer": "-1"}),
+            7: ([62, 8], {"highway": "residential"})}
+    path = town(tmp_path / "a.osm", ways.items(), nodes.items())
+    assert [r.note for r in gps.check(path, BY_THE_NEW_STREET, **quiet)[1] if r.kind == gps.STREET] == [gps.PORTAL]
+
+
+def test_a_building_site_is_no_roadworks(tmp_path):
+    nodes = {60: (560, 100), 61: (560, 200)}
+    for tags, note in (({"building": "construction", "construction": "apartments"}, None),
+                       ({"highway": "construction", "construction": "residential"}, gps.ROADWORKS)):
+        path = town(tmp_path / "a.osm", {9: ([60, 61], tags)}.items(), nodes.items())
+        assert [r.note for r in gps.check(path, BY_THE_NEW_STREET, **quiet)[1] if r.kind == gps.STREET] == [note]
+
+
+def test_drives_that_turn_different_ways_after_a_gap_support_one_link(tmp_path):
+    path = town(tmp_path / "a.osm", {2: (NORTH, {"highway": "tertiary"}), 9: ([5, 60, 61], {"highway": "residential"}),
+                                     8: ([25, 25 + 100], {"highway": "footway"})}.items(),
+                {60: (500, 25), 61: (500, 275), 125: (500, 400)}.items())
+    tracks = [drive([(110, 0), (500, 0), (500, 300), (x, 300)], d) for d, x in enumerate((110, 1090))]
+    assert links_of(path, tracks) == [(2, 0, None)]
+
+
+def test_cars_on_a_part_do_not_vouch_for_bicycles_on_the_rest(tmp_path):
+    rides = [drive(ALONG, d, ms=8.0) for d in (0, 1)]
+    cars = [drive([(110, 0), (550, 0), (550, 100)], d) for d in (2, 3)]
+    _, repairs, _ = gps.check(town(tmp_path / "a.osm"), rides + cars, **quiet)
+    assert [(r.drives, r.note) for r in repairs if r.kind == gps.STREET] == [(2, gps.SLOW)]
+
+
+def test_a_street_driven_only_against_its_line_is_one_way_that_way(tmp_path):
+    made = applied(tmp_path, town(tmp_path / "a.osm"), street((550, 0), (550, 300), drives=0, back=2))
+    assert [rules.oneway(w[1]) for i, w in made.items() if i < 0] == ["TF"]

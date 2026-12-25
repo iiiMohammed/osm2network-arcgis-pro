@@ -606,9 +606,9 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
 
   | Fewest drives | Turned directions found | Wrong ones | Removed streets found | Lines more than 10 m off |
   |---|---|---|---|---|
-  | 2 | 112 | 8 | 109 | 17 of 192 |
-  | 3 | 53 | 4 | 54 | 12 of 102 |
-  | 4 | 31 | 1 | 34 | 8 of 64 |
+  | 2 | 112 | 8 | 109 | 18 of 193 |
+  | 3 | 53 | 4 | 54 | 13 of 103 |
+  | 4 | 31 | 1 | 34 | 9 of 65 |
   | 5 | 23 | 1 | 22 | 7 of 45 |
 - **On a street.** A step is on a street within 18 m and 30 degrees, in a permitted direction. Only when
   there is none is it compared with the closed direction.
@@ -631,7 +631,7 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
     be a bridge or tunnel.
   - Some vehicles may go against the direction of the one-way street, for example buses, or cars at some hours.
   - The new street follows one that is closed to cars, a ferry line, a railway or a busway, or lies in a car park.
-  - The new street crosses a railway or a motorway, trunk, primary or secondary road. The drives do not tell
+  - The new street passes the end of a bridge or tunnel, or crosses a railway or a motorway, trunk, primary or secondary road. The drives do not tell
     whether it runs over or under it.
   - The one-way street is a motorway, trunk, primary or secondary road, the drives lie more than 3 m to one side of
     it, or a street closed to cars runs beside it. The drives may then have been on its other carriageway. A missing

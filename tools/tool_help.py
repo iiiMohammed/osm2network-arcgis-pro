@@ -601,8 +601,8 @@ TOOLS = {
             "with real-time navigation or route guidance, but they allow editing OpenStreetMap. The field edit_url opens "
             "the place in the OpenStreetMap editor.",
             "More drives per repair give fewer proposals, but not better ones: in a test on Riyadh with streets damaged on "
-            "purpose, 11% of the proposed missing streets were wrong with 2 drives and 15% with 3 to 5, while 5 drives found "
-            "only a sixth of the streets that 2 drives found. Look at the proposals in any case.",
+            "purpose, 9% of the proposed missing streets were wrong with 2 drives and 13% to 16% with 3 to 5, while 5 "
+            "drives found only a fifth of the streets that 2 drives found. Look at the proposals in any case.",
             "Old tracks can follow roads that were rebuilt since. Keep Oldest Track Date recent.",
             "No network dataset or extension is needed. Name Mapillary (CC BY-SA 4.0) as the source when you share results "
             "made with it.",
@@ -655,7 +655,7 @@ TOOLS = {
             "The input is the Output Proposed Repairs of Check Streets With GPS Tracks. Select the proposals to apply, or "
             "set a definition query. Without either, all of them are applied, also those that are not sure.",
             "You may edit the lines and the fields drives and back before. A line with back = 0 becomes one-way in the "
-            "direction in which it is drawn.",
+            "direction in which it is drawn, and one with drives = 0 in the other direction.",
             "Proposals that rest on Mapillary only are left out, because its terms do not allow use in connection with route "
             "guidance. Correct them in OpenStreetMap with edit_url instead.",
             "Use the same OSM file that was checked. It is never changed.",
