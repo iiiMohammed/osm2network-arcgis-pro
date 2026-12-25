@@ -569,7 +569,7 @@ def test_compare_warns_when_the_network_has_no_route_at_all(ops):
 def test_the_place_is_found_when_every_trip_is_broken(ops):
     _, written, _ = _compare(ops, {})
     place, = written["gdb/places"]
-    assert (place["trips"], place["broken"]) == (1, 1) and place["stretch_m"] < 1000
+    assert (place["trips"], place["broken"]) == (1, 1) and 1000 < place["stretch_m"] < 1500
 
 
 def test_random_trips_that_could_not_be_made_are_reported(ops):

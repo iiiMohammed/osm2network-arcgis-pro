@@ -143,7 +143,7 @@ def test_locate_finds_the_lost_part_of_a_broken_route():
         return out
 
     W.locate([place], solve)
-    assert place.meters < 40 and abs(xy(place.point)[0] - 2200) < 40
+    assert place.meters < 80 and abs(xy(place.point)[0] - 2200) < 40
 
 
 def test_locate_keeps_the_stretch_when_nothing_stands_out():
@@ -180,6 +180,19 @@ def test_broken_trips_that_were_not_searched_are_named():
     left = W.locate_broken(rows, lambda pairs: (found * len(pairs))[:len(pairs)], batch=1, most=2)
     assert left == rows[2:]
     assert W.locate_broken(rows[:1], lambda pairs: [None] * len(pairs)) == rows[:1]
+
+
+def test_a_long_lost_road_is_one_place_for_both_directions():
+    east = line((0, 0), *[(x, 0, 0.05) for x in range(50, 10001, 50)])
+    west = line((10000, 0), *[(x, 0, 0.05) for x in range(9950, -1, -50)])
+    changes = [W.compare(r, None) for r in (east, west)]
+
+    def solve(pairs):           # the bridge from 4,000 to 5,000 m is gone
+        return [None if min(xy(a)[0], xy(b)[0]) < 5000 and max(xy(a)[0], xy(b)[0]) > 4000 else 0.0 for a, b in pairs]
+    assert W.locate_broken(changes, solve) == []
+    place, = W.group(changes)
+    W.locate([place], solve)
+    assert len(place.members) == 2 and 1000 <= place.meters < 1200 and abs(xy(place.point)[0] - 4500) < 50
 
 
 def test_a_slower_part_does_not_explain_a_broken_trip():

@@ -312,8 +312,9 @@ def _search(stretches, solve, rounds):
     """[(first, last) position or None] of the part of each stretch that the new network lost.
 
     Short trips along a stretch, each over two steps so that a cause at the end of one lies inside the next, are
-    solved on the new network. The one that loses the most time against the old route holds the cause. When none of
-    them has a route, they tell nothing about the place, so the stretch stays as it is.
+    solved on the new network. The one that loses the most time against the old route holds the cause. Neighbours
+    without a route are one lost road, whose two ends trips from both directions must find. When none has a route, they
+    tell nothing about the place, so the stretch stays as it is.
     stretches: [(old route, minutes that a part must lose at least)].
     """
     spans = [(0, len(line) - 1) for line, _ in stretches]
@@ -323,21 +324,25 @@ def _search(stretches, solve, rounds):
         trips = []
         for n in open_ones:
             at = _positions(stretches[n][0], LEGS, *spans[n])
-            for span in zip(at, at[2:]):
+            for k, span in enumerate(zip(at, at[2:])):
                 part = _cut(stretches[n][0], *span)
                 if part[0][:2] != part[-1][:2]:
-                    trips.append((n, span, part))
+                    trips.append((n, k, span, part))
         if not trips:
             break
-        worst, answers = {}, solve([(part[0][:2], part[-1][:2]) for _, _, part in trips])
-        useful = {n for (n, _, _), minutes in zip(trips, answers) if minutes is not None}
-        for (n, span, part), minutes in zip(trips, answers):
+        worst, last, answers = {}, {}, solve([(part[0][:2], part[-1][:2]) for _, _, _, part in trips])
+        useful = {n for (n, _, _, _), minutes in zip(trips, answers) if minutes is not None}
+        for (n, k, span, part), minutes in zip(trips, answers):
             if n not in useful:
                 continue
             lost = float("inf") if minutes is None else minutes - (part[-1][2] - part[0][2])
             if lost >= stretches[n][1] and lost > worst.get(n, 0.0):
-                worst[n], spans[n], found[n] = lost, span, span
+                worst[n], last[n], spans[n] = lost, k, span
+            elif math.isinf(lost) and last[n] == k - 1:
+                last[n], spans[n] = k, (spans[n][0], span[1])
         open_ones = list(worst)
+        for n in open_ones:
+            found[n] = spans[n]
     return found
 
 
