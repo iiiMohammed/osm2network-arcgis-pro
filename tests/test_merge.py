@@ -1523,3 +1523,21 @@ def test_the_other_side_of_a_road_goes_through_between_two_close_cross_streets(g
     ways, ids, lons, lats, rep = run(streets, lines)[1]
     west = [w for w in ways if w[0] < 0 and w[1].get("name") == "West"]
     assert len(west) == 1 and rep["new_km"] == pytest.approx(0.4, abs=0.02)
+
+
+@pytest.mark.parametrize("off", [(1.2, 1.0), (-1.4, -1.0), (1.4, 0.6), (0.0, 0.0)])
+def test_a_street_that_crosses_a_one_way_street_at_a_slant_stays_whole(off):
+    """Its vertex joins the junction, and the line itself crosses a metre or two beside it: that is one place."""
+    one = {"highway": "primary", "oneway": "yes"}
+    lines = [([(-300, 0), off, (300, 0)], one), ([(-50, -50), off, (50, 50)], ROAD)]
+    ways = run([(1, one, [(-300, 0), (0, 0), (300, 0)])], lines)[1][0]
+    new, = (w for w in ways if w[0] < 0)
+    on_road = {r for w in ways if w[0] == 1 for r in w[2]}
+    assert sum(r in on_road for r in new[2]) == 1
+
+
+def test_a_one_way_street_with_a_node_that_the_file_leaves_out():
+    ways, ids, lons, lats = osm([(1, {"highway": "primary", "oneway": "yes"}, [(-300, 0), (0, 0), (300, 0)])])
+    ways = [(w, t, [*r, 10 ** 9]) for w, t, r in ways]
+    user = [([ll(0, 0), ll(8, 0), ll(8, 150)], ROAD)]
+    assert M.merge(ways, ids, lons, lats, user, log=lambda *a: None)[4]["new"] == 1
