@@ -619,6 +619,7 @@ def _files(ops, *existing):
 @pytest.mark.parametrize("path, text", [
     ("x.gdb/Trips", "never replaces data"),
     ("x.gdb/OSM", "never replaces data"),
+    ("x.gdb/Tests/Trips", "never replaces data"),
     ("x.gdb/OSM/New", "outside the feature dataset"),
     ("folder/New.shp", "in a geodatabase"),
     ("x.gpkg/New", "in a geodatabase"),

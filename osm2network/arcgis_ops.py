@@ -1395,9 +1395,10 @@ def output_problem(path):
     and before a tool runs, so the old result is lost even when the run fails, and the user's trips when they are
     named by another spelling of their path. So the toolbox asks this in its validation too.
     """
+    exists = "%s exists. This tool never replaces data: choose a new name, or delete the old one first."
     if arcpy.Exists(path):
-        return "%s exists. This tool never replaces data: choose a new name, or delete the old one first." % path
-    folder = os.path.dirname(path)
+        return exists % path
+    folder, name = os.path.split(path)
     if folder.lower() in ("memory", "in_memory"):
         return None
     try:
@@ -1405,6 +1406,9 @@ def output_problem(path):
     except (OSError, RuntimeError):
         return "%s does not exist." % (folder or path)
     if about.dataType == "FeatureDataset":
+        elsewhere = os.path.join(os.path.dirname(folder), name)     # a name is unique in the whole geodatabase
+        if arcpy.Exists(elsewhere):
+            return exists % elsewhere
         if any(child.dataType == "NetworkDataset" for child in about.children):
             return ("Save the result outside the feature dataset of a network, which is replaced when the network is "
                     "created again.")
@@ -1432,7 +1436,8 @@ def _write_features(path, shape_type, fields, spatial_ref, rows, has_m="DISABLED
     """Write a new feature class; nothing is left of it when that fails."""
     rows = list(rows)
     folder, name = os.path.split(path)
-    arcpy.management.CreateFeatureclass(folder, name, shape_type, has_m=has_m, spatial_reference=spatial_ref)
+    with arcpy.EnvManager(overwriteOutput=False):
+        arcpy.management.CreateFeatureclass(folder, name, shape_type, has_m=has_m, spatial_reference=spatial_ref)
     try:
         _add_fields(path, fields)
         with arcpy.da.InsertCursor(path, [f[0] for f in fields] + ["SHAPE@"]) as cur:
