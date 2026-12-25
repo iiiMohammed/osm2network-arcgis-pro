@@ -553,6 +553,9 @@ def _cross(p1, p2, s):
     return t, u, (den != 0) & (t >= 0) & (t <= 1) & (u >= 0) & (u <= 1)
 
 
+ON_STREET_M = 2.0       # a step this close to a street lies on it
+
+
 def _bridge(tags):
     return (tags.get("bridge", "no") != "no" or tags.get("tunnel", "no") != "no"
             or tags.get("layer", "0") not in ("0", ""))
@@ -1443,6 +1446,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     _one_way_ahead(added, ways, own, sp, ids, index, car, flow, node_xy, new_nodes, unknown, rep)
     out = _apply_names(ways, own, a_pos, index.len, votes, user, ins, silent, opt.names, weak, rep)
     _side_links(ways, own, sp, taken, flow, index, votes, ids, node_xy, rep)
+    added, piece_of = _off_one_ways(added, piece_of, out, place, opt, rep)
     out += added
     doubt = [n for n in doubt if n not in centre]
     out += _missing_links(out, doubt, lines, user, ids, node_xy, new_nodes, weld_node, len(added),
@@ -1667,6 +1671,71 @@ def _missing_links(ways, doubt, lines, user, ids, node_xy, new_nodes, weld_node,
             if pair[0] != pair[1]:
                 add(n, pair[0], pair[1], size)
     return out
+
+
+def _off(p, line):
+    """Distance from point p to a line of points."""
+    a, d = line[:-1], np.diff(line, axis=0)
+    t = np.clip(((p - a) * d).sum(1) / np.maximum((d * d).sum(1), 1e-9), 0, 1)
+    return float(np.hypot(*(a + d * t[:, None] - p).T).min())
+
+
+def _off_one_ways(added, piece_of, ways, place, opt, rep):
+    """Take the steps out of the new streets that lie on a one-way OSM street and allow the other direction too.
+
+    An end that moves to a junction, or a line that joins a street at a slant or crosses it in two places, leaves such a
+    step of a few metres. The one-way street already joins its two ends, in the direction that is allowed. A step in the
+    middle leaves two new streets. Returns the new streets, with new ids, and their pieces.
+    """
+    ahead, ends = defaultdict(set), set()       # node -> the next nodes on one-way streets; nodes with such a street behind
+    for _, tags, refs in ways:
+        way = rules.oneway(tags) if _drives(tags) else "B"
+        if way != "B":
+            for a, b in zip(refs, refs[1:]):
+                ahead[a if way == "FT" else b].add(b if way == "FT" else a)
+                ends.add(b if way == "FT" else a)
+
+    def runs(step):
+        """Does a one-way street go from the first to the last node of this step of a new street, on the step itself?"""
+        if step[0] not in ahead or step[-1] not in ends:
+            return False
+        line, street = np.array([place(r) for r in step]), [step[0]]
+        while street[-1] != step[-1]:
+            near = [n for n in ahead.get(street[-1], ()) if n not in street and _off(place(n), line) <= ON_STREET_M]
+            if not near:
+                return False
+            street.append(step[-1] if step[-1] in near else min(near, key=lambda n: math.dist(place(n), place(street[-1]))))
+        street = np.array([place(r) for r in street])
+        return all(_off(p, street) <= ON_STREET_M for p in line)
+
+    kept, pieces, lines = [], {}, []
+    used, nodes = Counter(r for _, _, refs in added for r in refs), {r for _, _, refs in ways for r in refs}
+    for (w, tags, refs), n in zip(added, rep["new_ways"]):
+        parts, way = [refs], rules.oneway(tags)
+        if tags["highway"] in CAR:
+            # the steps between places where other streets join; the other points only give the street its shape
+            at = [k for k, r in enumerate(refs) if r in nodes or used[r] > 1 or k in (0, len(refs) - 1)]
+            parts = [refs[:1]]
+            for step in (refs[a:b + 1] for a, b in zip(at, at[1:])):
+                d = sum(math.dist(place(a), place(b)) for a, b in zip(step, step[1:]))
+                # a longer one-way street of the user is the other side of a road, drawn close by
+                if step[0] != step[-1] and (way == "B" or d <= opt.noise_m) and (
+                        way != "FT" and runs(step) or way != "TF" and runs(step[::-1])):
+                    rep["new_km"] -= d / 1000
+                    if d > opt.noise_m:
+                        rep["issues"].append(("opposite direction in OSM", n, None, (place(step[0]) + place(step[-1])) / 2))
+                    parts.append(step[-1:])
+                else:
+                    parts[-1] = parts[-1] + step[1:]
+        parts = [p for p in parts if len(p) > 1]
+        rep["new"] += len(parts) - 1
+        for p in parts:
+            kept.append((-(len(kept) + 1), tags, p))
+            lines.append(n)
+            if w in piece_of:
+                pieces[kept[-1][0]] = piece_of[w]
+    rep["new_ways"] = lines
+    return kept, pieces
 
 
 def _one_way_ahead(added, ways, own, sp, ids, index, car, flow, node_xy, new_nodes, unknown, rep):

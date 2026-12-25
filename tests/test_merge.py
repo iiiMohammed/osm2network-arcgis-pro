@@ -1491,3 +1491,23 @@ def test_a_new_district_larger_than_the_map_is_joined_at_its_only_access():
                  ([(200 + 100 * k, 150 + 100 * j) for j in range(4)], ROAD)]
     rep = run([(10, ROAD, [(0, 0), (200, 0), (400, 0)]), (11, ROAD, [(200, 0), (200, -200)])], grid)[1][4]
     assert [link[2:4] for link in rep["links"]] == [(True, "not connected otherwise")]
+
+
+@pytest.mark.parametrize("side", [True, False])
+@pytest.mark.parametrize("tags", [ROAD, {"highway": "residential", "oneway": "yes"}, {"highway": "residential", "oneway": "-1"}])
+def test_a_new_street_does_not_open_a_one_way_street_against_its_direction(side, tags):
+    """It meets the one-way street 8 m beside the junction. The step between the two lies on the one-way street."""
+    one = {"highway": "primary", "oneway": "yes"}
+    streets = [(1, one, [(-300, 0), (0, 0), (300, 0)])] + [(2, ROAD, [(0, 0), (0, -200)])] * side
+    lines = [([(-300, 0), (300, 0)], {"highway": "primary"}), ([(0, -200), (0, 0), (8, 0), (8, 150)], tags)]
+    ways, ids, lons, lats, rep = run(streets, lines)[1]
+    at = {int(n): ((x - LON) * KX, (y - LAT) * KY) for n, x, y in zip(ids, lons, lats)}
+    new = [w for w in ways if w[0] < 0]
+    steps = [(at[a], at[b]) for w in new for a, b in zip(w[2], w[2][1:])]
+    on_road = [s for s in steps if max(abs(s[0][1]), abs(s[1][1])) < 1 and math.dist(*s) > 1]
+    if tags.get("oneway") == "yes":     # the same direction: nothing is opened
+        assert len(new) == 1
+    else:
+        assert not on_road and len(new) == rep["new"] == len(rep["new_ways"]) == 2 - side
+    assert len({w[0] for w in new}) == len(new) and rep["not_connected"] == 0
+    assert rep["new_km"] == pytest.approx(0.15 if side else 0.35, abs=0.01)
