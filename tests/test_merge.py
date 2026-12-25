@@ -1313,6 +1313,25 @@ def test_a_street_across_a_divided_road_to_a_known_street_joins_both_sides(short
     assert joined(ways, rep) == {1, 2, 5, 6}
 
 
+@pytest.mark.parametrize("off", [0, 1.5])
+@pytest.mark.parametrize("stop", [25, None])
+def test_a_street_over_a_service_road_reaches_the_side_of_the_divided_road(stop, off):
+    one, top = {"highway": "primary", "oneway": "yes"}, 150 if stop else 28     # known down to there, or all new
+    streets = [(1, one, [(-900, -7), (900, -7)]), (2, one, [(900, 7), (-900, 7)]),
+               (4, {"highway": "service"}, [(-900, 14), (900, 14)]), (6, ROAD, [(-900, top), (0, top), (900, top)])]
+    streets += [(5, ROAD, [(0, top), (0, stop)])] if stop else []
+    ways, ids, lons, lats, rep = run(streets, [([(-900, off), (0, off), (900, off)], {"highway": "primary"}),
+                                               ([(-900, top), (0, top), (900, top)], ROAD),
+                                               ([(0, top), (0, off)], ROAD)])[1]
+    assert joined(ways, rep) == {2, 4, 5 if stop else 6}
+    assert "ends in the median, joined to one side" in kinds(rep)
+
+
+def test_a_result_without_streets_for_cars_still_counts_the_unconnected_ones():
+    streets = [(1, {"highway": "residential", "motor_vehicle": "no"}, [(-300, 0), (300, 0)])]
+    assert run(streets, [([(0, 0), (0, 200)], {"highway": "footway"})])[1][4]["not_connected"] == 0
+
+
 def test_a_layer_without_a_line_of_even_number_does_not_stop_the_merge():
     # only the second line lies near a street, 2 m off, and is long enough to ask for a local shift
     rep = M.merge(*osm([(10, ROAD, [(0, 0), (3000, 0)])]),

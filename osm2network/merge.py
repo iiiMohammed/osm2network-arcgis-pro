@@ -1195,6 +1195,8 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                     g = known_at(n, item[0])
                     if near and g >= 0 and join[n] is car and own[g] != own[c[1]] and not reaches(g, c[1], item[1]):
                         near = []       # it has not: that street is crossed on the way from the end of the known part
+                # a service road before the divided road is crossed on the way to its side
+                near = [c for c in near if c[1] in halves] or near
                 if near:
                     c = max(near) if side == 0 else min(near)
                     # a short line may be the link between the two sides itself: then it crosses nothing before its end.
@@ -1894,6 +1896,7 @@ def _islands(ways, rep, new_nodes):
     """Report groups of new streets that no car can reach from the OSM network."""
     top = _Groups(ways).top
     count = Counter(top(refs[0]) for _, tags, refs in ways if _drives(tags))
+    rep["not_connected"] = 0
     if not count:
         return
     main, groups = count.most_common(1)[0][0], defaultdict(list)
