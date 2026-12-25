@@ -487,6 +487,35 @@ class _Paths(object):
         return (cost, path) if best is None or cost < best[0] else best
 
 
+def _roads(lines, vid, user):
+    """The road of each user line, as a number: pieces of one class and name that go on from each other straight ahead."""
+    up, ends = list(range(len(lines))), defaultdict(list)
+
+    def top(n):
+        while up[n] != n:
+            up[n] = n = up[up[n]]
+        return n
+
+    what = [(t.get("highway"), norm_name(t.get("name"))) for _, t in user]
+    for n, (q, vs) in enumerate(zip(lines, vid)):
+        if len(q) < 2 or vs[0] == vs[-1]:
+            continue
+        for v, p in ((vs[0], q), (vs[-1], q[::-1])):
+            far = np.flatnonzero(np.hypot(*(p - p[0]).T) >= 15.0)       # a drawing may wriggle at its end
+            out = p[far[0] if len(far) else -1] - p[0]
+            ends[v].append((n, out / max(float(np.hypot(*out)), 1e-9)))
+    for here in ends.values():
+        # the straightest pairs first, each end once
+        pairs = sorted((float(a @ b), m, n) for i, (m, a) in enumerate(here) for n, b in here[i + 1:]
+                       if m != n and what[m] == what[n] and a @ b < -0.7)
+        used = set()
+        for _, m, n in pairs:
+            if m not in used and n not in used:
+                used |= {m, n}
+                up[top(m)] = top(n)
+    return [top(n) for n in range(len(lines))]
+
+
 def _sides(s, u, index, ok, flow, taken, opt):
     """One centreline for a divided road: opposite one-way sides to the left and right of each sample."""
     one, two = np.full(len(s), -1), np.full(len(s), -1)
@@ -865,7 +894,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     degree = Counter(v for vs in vid for v in (vs[0], vs[-1]))
     tips = [(n, k) for n, lo, hi, cum in pieces for k, at in ((0, lo == 0), (-1, hi == cum[-1]))
             if at and pool[n] is car and degree[vid[n][k]] == 1 and vid[n][k] not in matched_at]
-    on = np.flatnonzero(open_at & street[line_of])
+    on = np.flatnonzero(open_at & street[line_of] & ~(deck[followed] & (followed >= 0)))      # no street ends on a bridge
     for (n, k), i in zip(tips, _touched([lines[n][k] for n, k in tips], [n for n, _ in tips], all_s[on], all_u[on],
                                         line_of[on], opt)):
         if i >= 0:
@@ -878,6 +907,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                 meets[v][int(line_of[i])] = [int(followed[i])] if followed[i] >= 0 else []
     # --- connect new pieces
     spot, halves_at = {v: q[k] for q, vs in zip(lines, vid) for k, v in enumerate(vs)}, {}
+    road_of = _roads(lines, vid, user)
     new_nodes, ins = [], defaultdict(list)       # ins: way -> [(ref index + t, node id)]
     weld_node, on_way = {}, defaultdict(list)
     close = 1.0 if worst < 1.0 else opt.snap_m      # places this close on an OSM street are one junction
@@ -1028,10 +1058,6 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     def place(node):
         return new_nodes[-node - 1] if node < 0 else node_xy[np.searchsorted(ids, node)]
 
-    def same_road(m, n):
-        a, b = user[m][1], user[n][1]
-        return a.get("highway") == b.get("highway") and norm_name(a.get("name")) == norm_name(b.get("name"))
-
     def followed_at(v):
         """The OSM segments that the user's known streets follow at user vertex v."""
         return {h for hs in meets.get(v, {}).values() for h in hs}
@@ -1050,15 +1076,9 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
             near = near[car[near] & (flow[near] != 0)] if len(near) else near
             t = np.clip(((p - segs[near, :2]) * index.dir[near]).sum(1), 0, index.len[near])
             to = segs[near, :2] + index.dir[near] * t[:, None] - p
-            this = [n for n, hs in meets.get(v, {}).items() if hs]
-            road = set(this)        # the user may cut a road at each junction: all its pieces
-            while this:
-                n = this.pop()
-                more = {m for w in (vid[n][0], vid[n][-1]) for m in meets.get(w, {}) if m not in road and same_road(m, n)}
-                road |= more
-                this += more
-            free = np.array([sum(c for n, c in votes.get(g, {}).items() if n not in road) * opt.step_m <= 0.5 * index.len[g]
-                             for g in near.tolist()], bool)
+            road = {road_of[n] for n, hs in meets.get(v, {}).items() if hs}
+            others = [sum(c for n, c in votes.get(g, {}).items() if road_of[n] not in road) for g in near.tolist()]
+            free = np.array(others) * opt.step_m <= 0.5 * index.len[near]
             for h in (h for h in followed_at(v) if flow[h]):
                 a, (here,) = ways[own[h]][1], to[near == h] if (near == h).any() else np.zeros((1, 2))
                 against = free & ((index.dir[near] * flow[near][:, None]) @ (index.dir[h] * flow[h]) < -0.8)

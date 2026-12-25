@@ -1401,6 +1401,22 @@ def test_a_one_way_street_beside_a_divided_road_is_no_half_of_it(piece, beside, 
     assert joined(ways, rep) == ({1, 2, 3, 6} if top == 150 else {1, 2})
 
 
+def test_pieces_of_a_road_go_straight_on_and_cross_streets_do_not_link_two_roads():
+    lines = [np.array(p, float) for p in ([(0, 0), (100, 0)], [(200, 5), (100, 0)], [(100, 0), (100, 50)], [(100, -50), (100, 0)],
+                                          [(200, 5), (300, 5)])]
+    vid = [[0, 1], [2, 1], [1, 3], [4, 1], [2, 5]]
+    road = M._roads(lines, vid, [(None, {})] * 5)
+    assert road[0] == road[1] == road[4] and road[2] == road[3] != road[0]
+    assert len(set(M._roads(lines, vid, [(None, {"name": str(n)}) for n in range(5)]))) == 5
+
+
+def test_a_street_that_ends_beside_a_known_bridge_is_not_joined_to_the_ground():
+    streets = [(1, {"highway": "primary", "bridge": "yes", "layer": "1"}, [(-300, 0), (300, 0)]),
+               (2, ROAD, [(-300, -3), (300, -3)])]
+    ways, _, _, _, rep = run(streets, [([(-300, 0), (300, 0)], {"highway": "primary"}), ([(0, 150), (0, 2)], ROAD)])[1]
+    assert not joined(ways, rep)
+
+
 def test_a_result_without_streets_for_cars_still_counts_the_unconnected_ones():
     streets = [(1, {"highway": "residential", "motor_vehicle": "no"}, [(-300, 0), (300, 0)])]
     assert run(streets, [([(0, 0), (0, 200)], {"highway": "footway"})])[1][4]["not_connected"] == 0
