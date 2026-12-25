@@ -196,22 +196,24 @@ def test_a_long_lost_road_is_one_place_for_both_directions():
 
 
 @pytest.mark.parametrize("broken", [False, True])
-def test_a_closed_road_with_a_detour_is_reported_whole(broken):
-    # the street from 1,000 to 2,000 m is gone: a trip on it starts and ends at the nearer end of it
-    route = line((0, 0), (1000, 0, 2), (2000, 0, 2), (3000, 0, 2))
-    detour = line((0, 0), (1000, 0, 2), (1000, 900, 2), (2000, 900, 2), (2000, 0, 2), (3000, 0, 2))
+@pytest.mark.parametrize("start, end", [(1000, 2000), (980, 1660), (1340, 2020)])
+def test_a_closed_road_with_a_detour_is_reported_whole(broken, start, end):
+    # the street is gone: a trip on it starts and ends at the nearer end of it. The other streets became 10% slower
+    route = line((0, 0), (start, 0, start / 500), (end, 0, (end - start) / 500), (3000, 0, (3000 - end) / 500))
+    detour = line((0, 0), (start, 0, start / 500), (start, 900, 2), (end, 900, 2), (end, 0, 2), (3000, 0, (3000 - end) / 500))
     c = W.compare(route, None if broken else detour)
+    middle = (start + end) / 2
 
     def solve(pairs):
         out = []
         for ends in pairs:
-            a, b = (x if x <= 1000 or x >= 2000 else 1000 if x < 1500 else 2000 for x in (xy(p)[0] for p in ends))
-            out.append(None if a == b else (b - a) / 500.0 + (4.0 if a <= 1000 and b >= 2000 else 0.0))
+            a, b = (x if x <= start or x >= end else start if x < middle else end for x in (xy(p)[0] for p in ends))
+            out.append(None if a == b else 1.1 * (b - a) / 500.0 + (4.0 if a <= start and b >= end else 0.0))
         return out
     assert W.locate_broken([c], solve) == []
     place, = W.group([c])
     W.locate([place], solve)
-    assert 900 <= place.meters <= 1200 and abs(xy(place.point)[0] - 1500) <= 100
+    assert 0.9 * (end - start) <= place.meters <= 1.3 * (end - start) and abs(xy(place.point)[0] - middle) <= 100
 
 
 def test_a_slower_part_does_not_explain_a_broken_trip():

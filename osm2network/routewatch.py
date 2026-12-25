@@ -308,15 +308,35 @@ def _cell(p):
     return round(p[0], 5), round(p[1], 5)
 
 
+def _lost_run(losses, limit):
+    """(first, last) index of the neighbouring parts that make up the lost road, or None.
+
+    losses: [(minutes lost, minutes on the old route)] of short trips along a stretch, infinite without a route.
+    The trip that loses the most holds the cause. On a closed road, a trip whose ends move to the same end of the road
+    has no route, and one whose ends move to different ends takes the detour. So neighbours belong to the road when
+    they have no route or lose at least half of their time again, but not when the roads there are just a bit slower.
+    """
+    if all(math.isinf(lost) for lost, _ in losses):
+        return None         # they tell nothing about the place
+    top = max(range(len(losses)), key=lambda k: losses[k][0])
+    if losses[top][0] < max(limit, 1e-9):
+        return None
+
+    def belongs(k):
+        return 0 <= k < len(losses) and losses[k][0] >= max(0.1, losses[k][1] / 2.0)
+    first = last = top
+    while belongs(first - 1):
+        first -= 1
+    while belongs(last + 1):
+        last += 1
+    return first, last
+
+
 def _search(stretches, solve, rounds):
     """[(first, last) position or None] of the part of each stretch that the new network lost.
 
     Short trips along a stretch, each over two steps so that a cause at the end of one lies inside the next, are
-    solved on the new network. The one that loses the most time against the old route holds the cause. When none has a
-    route, they tell nothing about the place, so the stretch stays as it is.
-    A part without a route and its neighbours that have none, or that lose time too (over the middle of a closed road
-    they take the detour), are one lost road: trips from both directions must find both its ends. Of two lost roads the
-    first counts.
+    solved on the new network and compared with the old route. Of two lost roads the first counts.
     stretches: [(old route, minutes that a part must lose at least)].
     """
     spans = [(0, len(line) - 1) for line, _ in stretches]
@@ -326,25 +346,22 @@ def _search(stretches, solve, rounds):
         trips = []
         for n in open_ones:
             at = _positions(stretches[n][0], LEGS, *spans[n])
-            for k, span in enumerate(zip(at, at[2:])):
+            for span in zip(at, at[2:]):
                 part = _cut(stretches[n][0], *span)
                 if part[0][:2] != part[-1][:2]:
-                    trips.append((n, k, span, part))
+                    trips.append((n, span, part))
         if not trips:
             break
-        worst, last, answers = {}, {}, solve([(part[0][:2], part[-1][:2]) for _, _, _, part in trips])
-        useful = {n for (n, _, _, _), minutes in zip(trips, answers) if minutes is not None}
-        for (n, k, span, part), minutes in zip(trips, answers):
-            if n not in useful:
-                continue
-            lost = float("inf") if minutes is None else minutes - (part[-1][2] - part[0][2])
-            if lost >= stretches[n][1] and lost > worst.get(n, 0.0):
-                worst[n], last[n], spans[n] = lost, k, span
-            elif lost >= 0.1 and math.isinf(worst.get(n, 0.0)) and last[n] == k - 1:
-                last[n], spans[n] = k, (spans[n][0], span[1])
-        open_ones = list(worst)
-        for n in open_ones:
-            found[n] = spans[n]
+        answers = {n: [] for n in open_ones}
+        for (n, span, part), minutes in zip(trips, solve([(part[0][:2], part[-1][:2]) for _, _, part in trips])):
+            old = part[-1][2] - part[0][2]
+            answers[n].append((span, (math.inf if minutes is None else minutes - old, old)))
+        open_ones = []
+        for n, parts in answers.items():
+            run = _lost_run([loss for _, loss in parts], stretches[n][1]) if parts else None
+            if run:
+                spans[n] = found[n] = parts[run[0]][0][0], parts[run[1]][0][1]
+                open_ones.append(n)
     return found
 
 
