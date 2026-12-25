@@ -506,7 +506,7 @@ def _compare(ops, now, saved=None, **kw):
         return solved.pop() if solved else {}
     ops._solve_trips = solve
     written = {}
-    ops._write_lines = lambda path, kind, fields, sr, rows, **_: written.update({path: [
+    ops._write_features = lambda path, kind, fields, sr, rows, **_: written.update({path: [
         dict(zip([f[0] for f in fields], r)) for r in rows]})
     result = ops.compare_test_routes("gdb/OSM/nd", "gdb/saved", "gdb/changes", "gdb/places", **kw)
     return result, written, calls

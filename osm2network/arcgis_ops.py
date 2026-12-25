@@ -1379,7 +1379,7 @@ def _outside_network(nd, path):
                                  "the network is created again")
 
 
-def _write_lines(path, shape_type, fields, spatial_ref, rows, has_m="DISABLED"):
+def _write_features(path, shape_type, fields, spatial_ref, rows, has_m="DISABLED"):
     folder, name = os.path.split(path)
     if arcpy.Exists(path):
         arcpy.management.Delete(path)
@@ -1419,7 +1419,7 @@ def save_test_routes(nd, out_routes, trips=None, name_field=None, travel_modes=(
         solved = _solve_by_mode(nd, modes, wanted)
         if not solved:
             raise arcpy.ExecuteError("None of the %d trips has a route" % len(wanted))
-        _write_lines(out_routes, "POLYLINE", TRIP_FIELDS, arcpy.Describe(nd).spatialReference, (
+        _write_features(out_routes, "POLYLINE", TRIP_FIELDS, arcpy.Describe(nd).spatialReference, (
             wanted[k][:2] + wanted[k][2] + wanted[k][3] + solved[k] for k in sorted(solved)), has_m="ENABLED")
         _msg("%d of %d test routes saved to %s" % (len(solved), len(wanted), out_routes))
         if len(solved) < len(wanted):
@@ -1500,10 +1500,10 @@ def _write_changes(nd, rows, solved, changes, places, out_changes, out_places):
                     yield (name, mode, c.kind, part, before, after, c.minutes, pct, meters, new_meters, c.place,
                            line(points))
 
-    _write_lines(out_changes, "POLYLINE", CHANGE_FIELDS, sr, lines())
+    _write_features(out_changes, "POLYLINE", CHANGE_FIELDS, sr, lines())
     if out_places:
         kinds = (W.BROKEN, W.MOVED, W.SLOWER, W.FASTER, W.OTHER)
-        _write_lines(out_places, "POINT", PLACE_FIELDS, sr, (
+        _write_features(out_places, "POINT", PLACE_FIELDS, sr, (
             (number, len(p.members)) + tuple(sum(c.kind == kind for c in p.members) for kind in kinds)
             + (max((c.minutes for c in p.members if c.minutes is not None), key=abs, default=None), p.meters,
                _wgs(*p.point).projectAs(sr)) for number, p in enumerate(places, 1)))
