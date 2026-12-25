@@ -1775,7 +1775,8 @@ def _off_one_ways(added, piece_of, ways, lines, ids, place, opt, rep):
                             now[0] = step[-1]       # nothing joins there: it begins where the line leaves the street
                         rep["new_km"] -= d / 1000
                         continue
-                    if d > ONE_PLACE_M and not (beside is None and (through or first and last)):
+                    # a step that the line only crosses stays if the street goes on, or others join, at both of its ends
+                    if d > ONE_PLACE_M and not (beside is None and (first or len(now) > 1) and (last or b < at[-1])):
                         rep["new_km"] -= d / 1000
                         rep["issues"].append(("opposite direction in OSM", n, None, (place(step[0]) + place(step[-1])) / 2))
                         parts.append(step[-1:])
