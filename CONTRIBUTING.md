@@ -29,6 +29,8 @@ datasets. Bug reports, OSM tagging fixes, documentation and new features are all
 
 Comment on an issue to say you are working on it.
 
+When an issue does not say how to choose between two goals, [PRODUCT.md](PRODUCT.md) does.
+
 ## Project layout
 
 | Path | What it is | Needs ArcGIS? |
