@@ -1086,3 +1086,44 @@ def test_cars_on_a_part_do_not_vouch_for_bicycles_on_the_rest(tmp_path):
 def test_a_street_driven_only_against_its_line_is_one_way_that_way(tmp_path):
     made = applied(tmp_path, town(tmp_path / "a.osm"), street((550, 0), (550, 300), drives=0, back=2))
     assert [rules.oneway(w[1]) for i, w in made.items() if i < 0] == ["TF"]
+
+
+@pytest.mark.parametrize("aside", [5, 12])
+def test_a_missing_street_beside_a_dead_end_makes_no_sure_link_of_it(tmp_path, aside):
+    # the dead end stops 25 m short of the street in the east; the missing street runs beside its last 100 m
+    nodes = {60: (475, 150), 61: (100, 150), 62: (500, 150 - aside)}
+    ways = {3: ([1, 61, 21], {"highway": "tertiary"}), 9: ([61, 60], {"highway": "residential"}),
+            8: ([5, 62, 25], {"highway": "residential"})}
+    path = town(tmp_path / "a.osm", ways.items(), nodes.items())
+    into = [(500, 5), (500, 150 - aside), (380, 150 - aside)]
+    tracks = [drive(into[::way], d, ms=11.5) for d, way in enumerate((1, 1, -1, -1))]
+    assert not [r for r in gps.check(path, tracks, **quiet)[1] if r.kind == gps.LINK and r.sure]
+
+
+def test_a_new_street_that_ends_along_a_street_nobody_went_on_to_is_not_sure(tmp_path):
+    ways = {9: ([50, 51], {"highway": "residential"})}
+    path = town(tmp_path / "a.osm", ways.items(), {50: (558, 120), 51: (558, 295)}.items())
+    route = [(110, 0), (550, 0), (550, 100), (535, 130), (550, 160), (535, 190)]
+    _, repairs, _ = gps.check(path, [drive(route[::w], d) for d, w in enumerate((1, -1, 1, -1))], **quiet)
+    line = gps.Repair(gps.STREET, gps.OWN, [at(550, 100), at(550, 180)], drives=2, back=2)
+    net = gps._Streets(path, [], **quiet)
+    assert gps._join(net, net.plane.xy(line.coords), lambda *_: False)[3]
+    assert not [r for r in repairs if r.sure and r.joins == 2]
+
+
+def test_a_very_short_piece_of_a_split_street_is_left_out(tmp_path):
+    said, path = [], town(tmp_path / "a.osm")
+    pieces = street((550, 112), (550.6, 117)), street((550.6, 117), (552, 180), (700, 192))
+    assert gps.apply_repairs(path, str(tmp_path / "out.osm"), pieces, warn=said.append, **quiet) == {gps.STREET: 1}
+    text = (tmp_path / "out.osm").read_text()
+    assert text.count("<way id=\"-") + text.count("<way id='-") == 1
+    assert "1 missing streets and links are too short to add" in said
+
+
+def test_a_missing_street_that_meets_the_street_beside_it_later_makes_no_sure_link(tmp_path):
+    # the dead end meets the missing street, which runs 15 m beside the main street and then joins it
+    nodes = {60: (400, 200), 61: (400, 28)}
+    ways = {1: (MAIN, {"highway": "tertiary"}), 9: ([24, 60, 61], {"highway": "residential"})}
+    path = town(tmp_path / "a.osm", ways.items(), nodes.items())
+    tracks = [drive([(110, 300), (400, 300), (400, 15), (455, 15), (465, 0), (1090, 0)], d, ms=11.5) for d in range(3)]
+    assert not [r for r in gps.check(path, tracks, **quiet)[1] if r.kind == gps.LINK and r.sure]

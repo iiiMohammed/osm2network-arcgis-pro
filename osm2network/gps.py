@@ -74,6 +74,7 @@ RAIL = "a railway or busway in OSM"
 OTHERS = "some vehicles may go against it in OSM"
 CROSSES = "crosses a main road or railway, maybe over or under it"
 CROSSES_STREET = "crosses another street, maybe over or under it"
+STUCK = "ends beside a street that too few drives went on to"
 PORTAL = "passes the end of a bridge or tunnel, maybe over or under it"
 CARRIAGEWAY = "maybe driven on another carriageway that is not in OSM"
 EDITED = "street edited in OSM since the drives"
@@ -945,8 +946,8 @@ def _links(net, st, seg, dist, mine, source, known, works, ferries, rails, close
             note = FEW
         elif len(gains) < least:
             note = NO_GAIN
-        elif _plainly_on(net, st, seg, owner[n], ends[n], drives) < enough or (
-                _close_to(net, st, seg, dist, streets, spot, drives) < enough):
+        elif _plainly_on(net, st, seg, dist, owner[n], ends[n], drives, go, come) < enough or (
+                _close_to(net, st, seg, dist, streets, spot, drives, go, come) < enough):
             note = BESIDE
         elif _meets(net, ends[n], spot, streets | {owner[n]}):
             note = CROSSES_STREET       # apply_repairs() would join them, also when the link lies on a bridge
@@ -978,8 +979,16 @@ def _place(net, edge, spot):
     return k[best], float(t[best])
 
 
-def _plainly_on(net, st, seg, edge, end, drives):
-    """Number of drives that were on this street near its end where no other street explains their positions."""
+def _plainly_on(net, st, seg, dist, edge, end, drives, go, come):
+    """Number of drives that were on this street near its end where no other street explains their positions.
+
+    They must have come along it, or gone on: a missing street may run beside its last part.
+    """
+    near = np.flatnonzero((seg >= 0) & (np.hypot(*(st.mid - end).T) <= 120.0))
+    near = near[net.edge[seg[near]] == edge]
+    aside = {d: float(np.median(dist[near[st.drive[near] == d]])) for d in set(st.drive[near].tolist())}
+    drives = [d for d in drives if any(_along_from(net, st, seg, edge, k, way, aside.get(d, SNAP_M)) for k, way in
+                                       [(i, -1) for i, _ in go.get(d, ())] + [(j, 1) for _, j in come.get(d, ())])]
     k = np.flatnonzero(seg >= 0)
     k = k[(net.edge[seg[k]] == edge) & np.isin(st.drive[k], list(drives)) & (np.hypot(*(st.mid[k] - end).T) <= 120.0)]
     k = k[net.index.nearest(st.mid[k], SNAP_M, st.dir[k], ANGLE, ok=net.edge != edge)[0] < 0]
@@ -987,11 +996,36 @@ def _plainly_on(net, st, seg, edge, end, drives):
     return int((metres >= min(30.0, net.length[edge] / 2)).sum())
 
 
-def _close_to(net, st, seg, dist, streets, spot, drives):
+def _along_from(net, st, seg, edge, k, way, aside):
+    """Whether a drive that was on this street in step k came to it (way -1) or left it (way 1) by another street of the file,
+    or began or ended on it."""
+    last, run = k, st.run[k]
+    while 0 <= k < len(seg) and st.run[k] == run and abs(st.at[k] - st.at[last]) <= 2 * PIECE_M:
+        if seg[k] >= 0:
+            if net.edge[seg[k]] == edge:
+                last = k
+            elif set(net.edges[net.edge[seg[k]]].ends) & set(net.edges[edge].ends):
+                return aside <= SIDE_M
+        k += way
+    return aside <= ASIDE_M and not (0 <= k < len(seg) and st.run[k] == run)
+
+
+def _close_to(net, st, seg, dist, streets, spot, drives, go, come):
     """Number of drives that were on one of these streets near the spot, and not on another one beside it."""
     k = np.flatnonzero(seg >= 0)
-    k = k[np.isin(net.edge[seg[k]], list(streets)) & (np.hypot(*(st.mid[k] - spot).T) <= 120.0)]
-    return sum(bool(len(m)) and np.median(m) <= SIDE_M for m in (dist[k[st.drive[k] == d]] for d in drives))
+    k = k[np.isin(net.edge[seg[k]], list(streets))]
+    away = np.hypot(*(st.mid[k] - spot).T)
+
+    def right_after(j, way):
+        there = k[(st.run[k] == st.run[j]) & (way * (st.at[k] - st.at[j]) >= 0) & (abs(st.at[k] - st.at[j]) <= REACH_M)]
+        return np.median(dist[there]) <= SIDE_M
+    count = 0
+    for d in drives:
+        there = dist[k[(st.drive[k] == d) & (away <= 120.0)]]
+        # a missing street may run beside this one and meet it later
+        count += bool(len(there) and np.median(there) <= SIDE_M and any(
+            right_after(j, way) for j, way in [(j, 1) for _, j in go.get(d, ())] + [(i, -1) for i, _ in come.get(d, ())]))
+    return count
 
 
 def _crosses(net, line, margin, kinds):
@@ -1104,7 +1138,7 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
             continue
         used = np.array(sorted({k for i in q for k in near[i]}))
         quick = set(st.drive[used[st.fast[used]]].tolist())
-        line, joins, spots = _join(
+        line, joins, spots, stuck = _join(
             net, line, lambda s, spot, used=used: _reached(net, st, on, dist, every, s, spot, used) >= least)
         line = _simplify(line, 2.0)
         if _length(line) < STREET_M:
@@ -1149,6 +1183,8 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
         elif _crosses(net, line, TOUCH_M, MAIN) or (
                 rails is not None and any(_crossings(a, b, rails.s) for a, b in zip(line, line[1:]))):
             note = CROSSES
+        elif stuck:
+            note = STUCK
         elif _by_portal(net, line):
             note = PORTAL
         elif st.one_person(set(fw) | set(bw)):
@@ -1226,7 +1262,8 @@ def _longest(ok, length):
 def _join(net, line, reached):
     """Lead both ends to the street there, if the drives went on along it.
 
-    Returns the line, the number of joined ends and (segment, part of it) of both.
+    Returns the line, the number of joined ends, (segment, part of it) of both, and whether apply_repairs() would join
+    an end that no drive went on from.
     """
     seg, dist, pos = net.index.nearest(line[[0, -1]], JOIN_M, ok=net.joinable)
     joins, spots = 0, []
@@ -1235,13 +1272,15 @@ def _join(net, line, reached):
         spots.append(spot if s >= 0 and reached(s, spot) else None)
     line = line if spots[0] is not None else _short_of(net, line[::-1])[::-1]
     line = line if spots[1] is not None else _short_of(net, line)
+    refused = line[[e for e, spot in zip((0, -1), spots) if spot is None]]
+    stuck = bool((net.index.nearest(refused, TOUCH_M, ok=net.joinable)[0] >= 0).any())
     if spots[0] is not None and spots[1] is not None and math.dist(*spots) < STREET_M / 2:
         spots[1] = None     # a loop back to the same place
     if spots[0] is not None:
         line, joins = np.vstack([spots[0], line]), joins + 1
     if spots[1] is not None:
         line, joins = np.vstack([line, spots[1]]), joins + 1
-    return line, joins, list(zip(seg.tolist(), pos.tolist()))
+    return line, joins, list(zip(seg.tolist(), pos.tolist())), stuck
 
 
 def _short_of(net, line):
@@ -1542,6 +1581,7 @@ def apply_repairs(source, target, repairs, highway="residential", log=print, war
         for _, tags, refs in after:
             if tags.get("highway") in rules.OSRM_SPEEDS and len(refs) > 1:
                 between[min(refs[0], refs[-1]), max(refs[0], refs[-1])].append(refs)
+        new_kind = {}   # id of a new way -> kind of its repair
         made = []       # [refs, their places, whether each end meets no street, (end, way that it joins, existing node there)]
         for r in new:
             line = plane.xy(r.coords)
@@ -1603,6 +1643,7 @@ def apply_repairs(source, target, repairs, highway="residential", log=print, war
             if r.name:
                 tags["name"] = r.name
             after.append((next_way, tags, refs))
+            new_kind[next_way] = r.kind
             next_way -= 1
             count[r.kind] += 1
         _weave(made, nodes, new_ids, plane)
@@ -1614,6 +1655,12 @@ def apply_repairs(source, target, repairs, highway="residential", log=print, war
                 node, spot = junction(*found, [])
                 _put(way, spot, node)
         _one_node_per_place(made, inserts, {n[0] for n in nodes})
+        for m in [m for m in made if len(set(m[0])) < 2]:       # nothing is left of a very short one
+            made = [x for x in made if x is not m]
+            k = next(k for k, w in enumerate(after) if w[2] is m[0])
+            count[new_kind[after[k][0]]] -= 1
+            after[k][2].clear()
+            short += 1
         used = {r for m in made for r in m[0]}
         nodes = [n for n in nodes if n[0] in used]
         open_ends = sum(sum(m[2]) for m in made)
@@ -1630,5 +1677,6 @@ def apply_repairs(source, target, repairs, highway="residential", log=print, war
         if open_ends:
             warn("%d ends of new streets meet no street within %g m on the ground. Cars reach a new street only through "
                  "an end that meets one" % (open_ends, TOUCH_M))
+    after = [w for w in after if w[0] >= 0 or w[2]]
     osmwrite.write(source, target, ways, after, nodes)
     return dict(count)

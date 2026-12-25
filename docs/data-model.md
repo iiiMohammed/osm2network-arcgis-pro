@@ -626,7 +626,7 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   - The street of a wrong direction, or a street at one end of a missing link, was edited in OpenStreetMap after the
     last drive.
   - The street with the missing link goes on as a way that is closed to cars, or fewer than two drives, or
-    less than half of them, were on it where no other street explains their positions.
+    less than half of them, came along it and were on it where no other street explains their positions.
   - The missing link saves less than 60 m, crosses a railway or another street, or lies along a ferry line. The link may
     be a bridge or tunnel.
   - Some vehicles may go against the direction of the one-way street, for example buses, or cars at some hours.
@@ -640,6 +640,7 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
     keeps the time of the points apart: a street that was only moved is not noticed.
   - Fewer than two of the drives reached 25 km/h there in a recording that has a twentieth of its steps at 40 km/h
     or more. They may have been walks or bicycle rides.
+  - An end of the new street lies within 10 m of a street that too few drives went on to.
   - The new street meets no street, or only one at one end, unless three drives or more used it in both directions.
   - The new street goes more than 100 m away from every street, and the streets within 1 km lie on one side only. It
     may be past the edge of the extract, where every street seems to be missing.
