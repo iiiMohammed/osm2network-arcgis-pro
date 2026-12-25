@@ -994,3 +994,29 @@ def test_the_side_of_a_drive_is_right_on_a_long_straight_street(tmp_path, aside,
     tracks = [gps.Track(gps.OWN, None, [(1.79e9 + d * 86400 + k, *at(*p)) for k, p in enumerate(wave)]) for d in (0, 1)]
     _, repairs, _ = gps.check(path, tracks, **quiet)
     assert [(r.osm_id, r.note) for r in repairs if r.kind == gps.REVERSE] == [(9, note)]
+
+
+@pytest.mark.parametrize("way", [8, 9])
+def test_a_link_to_a_street_edited_since_the_drives_is_not_sure(tmp_path, way):
+    nodes = {60: (500, 25), 61: (500, 140), 62: (500, 165), 63: (500, 280)}
+    ways = {9: ([5, 60, 61], {"highway": "residential"}), 8: ([62, 63, 25], {"highway": "residential"})}
+    path = town(tmp_path / "a.osm", ways.items(), nodes.items())
+    tracks = [drive([(110, 0), (500, 0), (500, 300), (1090, 300)], d) for d in (0, 1)]
+    links = [r for r in gps.check(path, tracks, **quiet)[1] if r.kind == gps.LINK]
+    assert [r.sure for r in links] == [True]
+    text = open(path).read().replace("<way id='%d'" % way, "<way id='%d' timestamp='2030-01-01T00:00:00Z'" % way)
+    open(path, "w").write(text)
+    links = [r for r in gps.check(path, tracks, **quiet)[1] if r.kind == gps.LINK]
+    assert [r.sure for r in links] == [False]
+
+
+def test_a_link_ends_at_the_junction_of_an_elevated_street(tmp_path):
+    high = {"highway": "residential", "layer": "1"}
+    nodes = {60: (300, 100), 61: (500, 100), 62: (700, 100), 63: (500, 125), 64: (500, 250), 65: (480, 60)}
+    ways = {9: ([60, 61, 62], high), 8: ([63, 64], high), 7: ([61, 65], {"highway": "footway"}),
+            6: ([3, 60], {"highway": "residential"}), 5: ([7, 62], {"highway": "residential"})}
+    path = town(tmp_path / "a.osm", ways.items(), nodes.items())
+    said = []
+    r = gps.Repair(gps.LINK, gps.OWN, [at(500, 125), at(500, 100)], drives=2, back=2)
+    made, = [w[2] for w in applied(tmp_path, path, r, said=said).values() if w[0] < 0]
+    assert set(made) == {63, 61} and not said

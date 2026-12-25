@@ -623,7 +623,8 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   between them.
 - **Sure or not.** `sure` is 0, and `note` says why, in these cases:
   - OSM has roadworks there, or all drives are of one Mapillary user.
-  - The street of a wrong direction or missing link was edited in OpenStreetMap after the last drive.
+  - The street of a wrong direction, or a street at one end of a missing link, was edited in OpenStreetMap after the
+    last drive.
   - The street with the missing link goes on as a way that is closed to cars, or fewer than two drives, or
     less than half of them, were on it where no other street explains their positions.
   - The missing link saves less than 60 m, crosses a railway or a main road, or lies along a ferry line.

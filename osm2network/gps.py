@@ -16,7 +16,7 @@ only the directions that were driven.
 numpy only, no ArcGIS dependency.
 """
 import bisect
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 import heapq
 import http.client
@@ -75,7 +75,7 @@ OTHERS = "some vehicles may go against it in OSM"
 CROSSES = "crosses a main road or railway, maybe over or under it"
 CARRIAGEWAY = "maybe driven on another carriageway that is not in OSM"
 EDITED = "street edited in OSM since the drives"
-EDITED_BESIDE = "the street beside it was edited in OSM since the drives"
+EDITED_BESIDE = "a street beside it or at its end was edited in OSM since the drives"
 SHUT = "a street that is closed to cars"
 BESIDE = "beside the street that it would join"
 CLOSED = "the street goes on, closed to cars"
@@ -936,7 +936,8 @@ def _links(net, st, seg, dist, mine, source, known, works, ferries, rails, close
                      + (go[d] if d in go else [])) for d in drives) < least:
             note = SLOW
         out.append(Repair(LINK, source, line, osm_id=int(net.way[owner[n]]), name=net.names[owner[n]], drives=len(a),
-                          back=len(b), against=0, last=_date(max(st.day[d] for d in drives)), joins=2, note=note))
+                          back=len(b), against=0, last=_date(max(st.day[d] for d in drives)), joins=2, note=note,
+                          beside={int(net.way[other])}))
     return out
 
 
@@ -1448,6 +1449,7 @@ def apply_repairs(source, target, repairs, highway="residential", log=print, war
         new_ids = [min(0, min((min(i) for i, _, _ in rd.read_nodes(source) if len(i)), default=0)) - 1]
         next_way = min(0, min((w[0] for w in _raw_ways(source)), default=0)) - 1
         segs, owner, plain, tip = [], [], [], []
+        shared = Counter(n for w in after for n in set(w[2]))
         for k, (_, tags, way_refs) in enumerate(after):
             if tags.get("highway") not in rules.OSRM_SPEEDS or not rules.modes(tags)[0]:
                 continue
@@ -1460,7 +1462,10 @@ def apply_repairs(source, target, repairs, highway="residential", log=print, war
                 segs.append(np.r_[c[i], c[i + 1]])
                 owner.append((k, int(refs[i]), int(refs[i + 1])))
                 plain.append(free)
-                tip.append((i == 0, i == len(refs) - 2))
+                # check() also ends links at the existing junctions of a bridge or tunnel
+                old = tags["highway"] not in NO_NEW_JUNCTION
+                tip.append((i == 0 or old and shared[way_refs[i]] > 1,
+                            i == len(refs) - 2 or old and shared[way_refs[i + 1]] > 1))
         if not segs:
             raise ValueError("no street in %s is open to cars" % source)
         segs, plain = np.array(segs), np.array(plain)
@@ -1520,7 +1525,7 @@ def apply_repairs(source, target, repairs, highway="residential", log=print, war
                     np.mean([_to_line(p, m[1])[1] <= WELD_M for p in points]) > 0.9 for m in made)):
                 there += 1
                 continue
-            # a junction needs a street on the ground that is no motorway or trunk road, or the end of any street
+            # a junction needs a street on the ground that is no motorway or trunk road, or an existing end or junction
             seg, dist, pos = index.nearest(line[[0, -1]], 1.5)
             wide = index.nearest(line[[0, -1]], TOUCH_M, ok=plain)
             for e, (s, where) in enumerate(zip(seg, pos)):
