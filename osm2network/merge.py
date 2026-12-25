@@ -1446,7 +1446,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     _one_way_ahead(added, ways, own, sp, ids, index, car, flow, node_xy, new_nodes, unknown, rep)
     out = _apply_names(ways, own, a_pos, index.len, votes, user, ins, silent, opt.names, weak, rep)
     _side_links(ways, own, sp, taken, flow, index, votes, ids, node_xy, rep)
-    added, piece_of = _off_one_ways(added, piece_of, out, place, opt, rep)
+    added, piece_of = _off_one_ways(added, piece_of, out, lines, place, opt, rep)
     out += added
     doubt = [n for n in doubt if n not in centre]
     out += _missing_links(out, doubt, lines, user, ids, node_xy, new_nodes, weld_node, len(added),
@@ -1673,19 +1673,27 @@ def _missing_links(ways, doubt, lines, user, ids, node_xy, new_nodes, weld_node,
     return out
 
 
-def _off(p, line):
-    """Distance from point p to a line of points."""
+def _along(p, line):
+    """(distance from point p to a line of points, position there along the line)."""
     a, d = line[:-1], np.diff(line, axis=0)
     t = np.clip(((p - a) * d).sum(1) / np.maximum((d * d).sum(1), 1e-9), 0, 1)
-    return float(np.hypot(*(a + d * t[:, None] - p).T).min())
+    off, size = np.hypot(*(a + d * t[:, None] - p).T), np.hypot(*d.T)
+    k = int(off.argmin())
+    return float(off[k]), float(size[:k].sum() + t[k] * size[k])
 
 
-def _off_one_ways(added, piece_of, ways, place, opt, rep):
+def _off(p, line):
+    """Distance from point p to a line of points."""
+    return _along(p, line)[0]
+
+
+def _off_one_ways(added, piece_of, ways, lines, place, opt, rep):
     """Take the steps out of the new streets that lie on a one-way OSM street and allow the other direction too.
 
     An end that moves to a junction, or a line that joins a street at a slant or crosses it in two places, leaves such a
     step of a few metres. The one-way street already joins its two ends, in the direction that is allowed. A step in the
-    middle leaves two new streets. Returns the new streets, with new ids, and their pieces.
+    middle leaves two new streets. A street that the user drew beside the one-way street, such as the other side of the
+    road, keeps its steps. Returns the new streets, with new ids, and their pieces.
     """
     ahead, ends = defaultdict(set), set()       # node -> the next nodes on one-way streets; nodes with such a street behind
     for _, tags, refs in ways:
@@ -1708,7 +1716,15 @@ def _off_one_ways(added, piece_of, ways, place, opt, rep):
         street = np.array([place(r) for r in street])
         return all(_off(p, street) <= ON_STREET_M for p in line)
 
-    kept, pieces, lines = [], {}, []
+    def beside(step, n):
+        """Did the user draw this step, as a line that runs beside the street and not on it or across it?"""
+        a, b = place(step[0]), place(step[-1])
+        size = math.dist(a, b)
+        (off_a, at_a), (off_b, at_b) = _along(a, lines[n]), _along(b, lines[n])
+        return (abs(at_a - at_b) >= 0.5 * size and abs(off_a - off_b) <= 0.35 * size       # up to 20 degrees
+                and (off_a + off_b) / 2 > ON_STREET_M)
+
+    kept, pieces, new_lines = [], {}, []
     used, nodes = Counter(r for _, _, refs in added for r in refs), {r for _, _, refs in ways for r in refs}
     for (w, tags, refs), n in zip(added, rep["new_ways"]):
         parts, way = [refs], rules.oneway(tags)
@@ -1720,9 +1736,9 @@ def _off_one_ways(added, piece_of, ways, place, opt, rep):
                 d = sum(math.dist(place(a), place(b)) for a, b in zip(step, step[1:]))
                 # a longer one-way street of the user is the other side of a road, drawn close by
                 if step[0] != step[-1] and (way == "B" or d <= opt.noise_m) and (
-                        way != "FT" and runs(step) or way != "TF" and runs(step[::-1])):
+                        way != "FT" and runs(step) or way != "TF" and runs(step[::-1])) and not beside(step, n):
                     rep["new_km"] -= d / 1000
-                    if d > opt.noise_m:
+                    if d > opt.noise_m or len(at) == 2:     # long, or all of the street
                         rep["issues"].append(("opposite direction in OSM", n, None, (place(step[0]) + place(step[-1])) / 2))
                     parts.append(step[-1:])
                 else:
@@ -1731,10 +1747,10 @@ def _off_one_ways(added, piece_of, ways, place, opt, rep):
         rep["new"] += len(parts) - 1
         for p in parts:
             kept.append((-(len(kept) + 1), tags, p))
-            lines.append(n)
+            new_lines.append(n)
             if w in piece_of:
                 pieces[kept[-1][0]] = piece_of[w]
-    rep["new_ways"] = lines
+    rep["new_ways"] = new_lines
     return kept, pieces
 
 

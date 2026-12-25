@@ -1511,3 +1511,15 @@ def test_a_new_street_does_not_open_a_one_way_street_against_its_direction(side,
         assert not on_road and len(new) == rep["new"] == len(rep["new_ways"]) == 2 - side
     assert len({w[0] for w in new}) == len(new) and rep["not_connected"] == 0
     assert rep["new_km"] == pytest.approx(0.15 if side else 0.35, abs=0.01)
+
+
+@pytest.mark.parametrize("gap", [3.5, 5, 9])
+def test_the_other_side_of_a_road_goes_through_between_two_close_cross_streets(gap):
+    """OSM has one side of the road. The other side joins the same junctions, but the user drew it beside the first."""
+    one, xs = {"highway": "primary", "oneway": "yes"}, (-200, 0, 20, 200)
+    streets = [(1, one, [(x, 0) for x in xs])] + [(2 + k, ROAD, [(x, -120), (x, 0), (x, 120)]) for k, x in enumerate(xs)]
+    lines = [([(x, 0) for x in xs], one), ([(x, gap) for x in xs[::-1]], dict(one, name="West"))]
+    lines += [([(x, -120), (x, 0), (x, gap), (x, 120)], ROAD) for x in xs]
+    ways, ids, lons, lats, rep = run(streets, lines)[1]
+    west = [w for w in ways if w[0] < 0 and w[1].get("name") == "West"]
+    assert len(west) == 1 and rep["new_km"] == pytest.approx(0.4, abs=0.02)
