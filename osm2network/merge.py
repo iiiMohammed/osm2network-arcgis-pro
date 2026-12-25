@@ -884,16 +884,27 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     def blocks(spots):
         """between(p, q, walk=False): what a car or a walker cannot cross from p to q near these places, or None."""
         places = [(float(p[0] / kx + lon0), float(p[1] / ky + lat0)) for p in spots]
-        lines, land_of = [], []
+        lines, land_of, line_box, land_box = [], [], None, None
         if places and obstacles is not None:
             lines = [((x1 - lon0) * kx, (y1 - lat0) * ky, (x2 - lon0) * kx, (y2 - lat0) * ky, what)
                      for x1, y1, x2, y2, what in obstacles(places)]
+            xy4 = np.array([line[:4] for line in lines], float).reshape(-1, 4)
+            line_box = np.minimum(xy4[:, :2], xy4[:, 2:]), np.maximum(xy4[:, :2], xy4[:, 2:])
         if places and parcels is not None:
             land_of = [([metres(ring) for ring in rings], use) for rings, use in parcels.near(places)]
+            land_box = tuple(np.array([side(rings[0], axis=0) for rings, _ in land_of]).reshape(-1, 2)
+                             for side in (np.min, np.max))
+
+        def touching(items, box, p, q):
+            """The items whose box touches the way from p to q: a city has a million of them."""
+            if not items:
+                return []
+            low, high = np.minimum(p, q), np.maximum(p, q)
+            return [items[k] for k in np.flatnonzero(((box[0] <= high) & (box[1] >= low)).all(1)).tolist()]
 
         def between(p, q, walk=False):
-            what = _obstacles.between(p, q, lines)
-            return what + " in between" if what else _parcels.between(p, q, land_of, walk)
+            what = _obstacles.between(p, q, touching(lines, line_box, p, q))
+            return what + " in between" if what else _parcels.between(p, q, touching(land_of, land_box, p, q), walk)
         return between
 
     def metres(ring):
@@ -1892,17 +1903,23 @@ def _join_gaps(ways, closed_off, ids, node_xy, new_nodes, opt, rep, blocks):
                 return True
         return False
 
-    between = blocks([g.point for g in found if g.why is None and g.gap <= opt.join_m] if opt.join != "none" else [])
+    def one_way(g):
+        return rules.oneway(ways[g.way][1]) != "B"
+
+    # a way round is of no use to a street that cars may only enter, or only leave: it is a trap all the same
+    found = [g for g in found if g.why is None or g.why == "around" and one_way(g) and g.target[0] != g.way]
+    between = blocks([g.point for g in found if g.gap <= opt.join_m] if opt.join != "none" else [])
     puts, extend, done = defaultdict(list), {}, set()
-    for g in sorted((g for g in found if g.why is None), key=lambda g: (g.gap, g.node)):
+    for g in sorted(found, key=lambda g: (g.gap, g.node)):
         w, seg, t = g.target
         refs = ways[w][2]
-        if g.node in done or (g.kind == "end" and refs[seg + (t > 0.5)] in done):
-            continue        # the other end has found this one
+        if g.node in done:
+            continue        # another end has found this one
         apart = groups.top(g.node) != groups.top(refs[seg])
         reason = ("not connected otherwise" if apart else
-                  "one-way street" if rules.oneway(ways[g.way][1]) != "B" else None)
-        wall = "median in between" if in_median(g) else between(g.point, g.place) if g.gap <= opt.join_m else None
+                  "one-way street" if one_way(g) else None)
+        wall = "median in between" if in_median(g) else "motorway or trunk road" if \
+            ways[g.way][1]["highway"] in ("motorway", "trunk") else between(g.point, g.place) if g.gap <= opt.join_m else None
         reason = wall or reason
         joined = not wall and g.gap <= opt.join_m and (opt.join == "all" or opt.join == "needed" and bool(reason))
         n = line_of.get(ways[g.way][0])

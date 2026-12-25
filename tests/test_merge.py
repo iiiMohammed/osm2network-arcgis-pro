@@ -886,3 +886,35 @@ def test_a_street_without_a_direction_after_a_one_way_street_is_listed():
                           ([(1, {"highway": "primary"}, [(0, 0), (200, 0)])], line),
                           ([first, (2, ONE_WAY, [(200, 0), (400, 0)])], [(200, 0), (380, 90)])):
         assert kind not in kinds(run(streets, [(user, {})])[1][4])
+
+
+ROAD = {"highway": "residential"}
+
+
+@pytest.mark.parametrize("back", [140, 40])
+def test_a_one_way_street_that_stops_short_is_joined_also_when_there_is_a_way_round(back):
+    line = [(50, 0), (50, back), (90, back), (90, 6)]
+    for tags, expected in ((ONE_WAY, [(True, "one-way street")]), (dict(ONE_WAY, oneway="-1"), [(True, "one-way street")])):
+        rep = run([(10, ROAD, [(0, 0), (400, 0)])], [(line, dict(tags, highway="residential"))])[1][4]
+        assert [link[2:4] for link in rep["links"]] == expected
+    rep = run([(10, ROAD, [(0, 0), (400, 0)])], [(line, ROAD)])[1][4]
+    assert not any(link[2] for link in rep["links"])
+
+
+@pytest.mark.parametrize("cls,made", [("motorway", False), ("trunk", False), ("motorway_link", True), ("primary", True)])
+def test_a_new_motorway_is_not_joined_to_the_street_ahead(cls, made):
+    user = [([(100, 300), (100, 8)], {"highway": cls, "oneway": "yes"})]
+    ways, _, _, _, rep = run([(10, {"highway": "service"}, [(0, 0), (400, 0)])], user)[1]
+    assert [link[2] for link in rep["links"]] == [made] and (len(ways[0][2]) == 3) is made
+
+
+def test_two_streets_that_point_at_one_loose_end_are_both_joined():
+    def at(r, degrees):
+        return r * math.cos(math.radians(degrees)), r * math.sin(math.radians(degrees))
+
+    streets = [(10, ROAD, [(-200, 0), (-100, 0), (0, 0)]), (11, ROAD, [(-200, 0), (-200, -200)])]
+    user = [([at(5, 18), at(150, 18)], ROAD), ([at(7, -18), at(150, -18)], ROAD)]
+    ways, _, _, _, rep = run(streets, user)[1]
+    assert [link[2] for link in rep["links"]] == [True, True] and rep["not_connected"] == 0
+    end = next(w[2][-1] for w in ways if w[0] == 10)
+    assert all(end in w[2] for w in ways if w[0] < 0)

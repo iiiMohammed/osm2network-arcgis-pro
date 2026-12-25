@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import time
 import urllib.request
+import uuid
 
 import arcpy
 import numpy as np
@@ -1303,7 +1304,7 @@ def _parcel_codes(layer, field):
     label = _labels(layer, [field]).get(field, {})
     with arcpy.da.SearchCursor(layer, [field]) as cur:
         codes = {row[0] for row in cur}
-    return {c: F._text(label.get(c, c)) for c in codes if F._text(c) is not None}
+    return {c: F._text(label.get(c, c)) or F._text(c) for c in codes if F._text(c) is not None}
 
 
 class _LayerParcels(PC.Parcels):
@@ -1321,7 +1322,11 @@ class _LayerParcels(PC.Parcels):
         if wrong:
             raise arcpy.ExecuteError("%s is not a use. Choose from: %s" % (wrong[0], ", ".join(PC.USES)))
         self.use = {c: PC.USES[chosen.get(text, chosen.get(str(c), PC.guess(text)))] for c, text in codes.items()}
-        self.layer = arcpy.management.MakeFeatureLayer(layer, "osm2network_parcels").getOutput(0)
+        # a name of its own: a second run in the same session may still hold the first layer
+        self.layer = arcpy.management.MakeFeatureLayer(layer, "osm2network_parcels_" + uuid.uuid4().hex).getOutput(0)
+
+    def close(self):
+        arcpy.management.Delete(self.layer)
 
     def near(self, places):
         wgs84 = arcpy.SpatialReference(4326)
@@ -1431,6 +1436,9 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
                                          parcels=land)
     except ValueError as e:
         raise arcpy.ExecuteError(str(e)) from None
+    finally:
+        if land:
+            land.close()
     given = {k for k, _ in mapping["fields"].items()}
     if "average_speed" in given:
         _msg("Your driving speeds were set on %d streets of OSM and on your new streets. Every speed profile uses them "
@@ -1454,7 +1462,7 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
     if "passages" in rep:
         _msg("Your parcels have %d passages for walking, %d of them without a path. See the review points."
              % (rep["passages"], rep["passages_without_path"]))
-    if land and max(map(abs, rep.get("shift_m") or (0, 0))) > 2:
+    if land and (rep.get("bent") or max(map(abs, rep.get("shift_m") or (0, 0))) > 2):
         arcpy.AddWarning("Your streets were moved to fit OpenStreetMap, but your parcels were not. If both come from the "
                          "same source, check the links of the loose ends.")
     wgs84 = arcpy.SpatialReference(4326)

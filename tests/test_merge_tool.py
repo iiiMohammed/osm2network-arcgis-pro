@@ -193,6 +193,18 @@ def test_dialog_proposes_the_land_use_and_keeps_the_choices_of_the_user(dialog):
     assert ops.merge_streets.call_args.args[11:] == ("parcels", "LANDUSE", p[13].values)
 
 
+def test_dialog_starts_the_land_use_again_for_another_field(dialog):
+    tool, p, ops = dialog
+    p[11].value, p[12].value, p[12].altered = "parcels", "A", True
+    ops.suggest_parcel_uses = Mock(return_value=[["1", "Unknown"], ["2", "Unknown"]])
+    tool.updateParameters(p)
+    p[13].values, p[13].hasBeenValidated = [["1", "Street"], ["2", "Unknown"]], True
+    p[12].value = "B"
+    ops.suggest_parcel_uses.return_value = [["1", "Unknown"], ["3", "Unknown"]]
+    tool.updateParameters(p)
+    assert p[13].values == [["1", "Unknown"], ["3", "Unknown"]]
+
+
 def test_parcels_are_read_with_their_use_and_holes(ops):
     api, point = ops.arcpy, lambda x, y: SimpleNamespace(X=x, Y=y)
     square = [point(0, 0), point(0, 9), point(9, 9), point(0, 0)]
@@ -211,6 +223,9 @@ def test_parcels_are_read_with_their_use_and_holes(ops):
 
     api.da.SearchCursor.side_effect = search
     assert ops.suggest_parcel_uses("parcels", "LANDUSE") == [["سكني", "Building plot"], ["ممر مشاة", "Passage for walking"]]
+    codes[2] = ""         # a code without a description
+    assert ops.suggest_parcel_uses("parcels", "LANDUSE") == [["2", "Unknown"], ["ممر مشاة", "Passage for walking"]]
+    codes[2] = "سكني"
     land = ops._LayerParcels("parcels", "landuse", [["سكني", "Park"]])
     ring = [(0, 0), (0, 9), (9, 9), (0, 0)]
     assert land.near([(1, 1)]) == [([ring, ring], "passage"), ([ring, ring], "park"), ([ring, ring], None)]
@@ -240,6 +255,26 @@ def test_links_of_loose_ends_are_written(ops, monkeypatch):
     ops.merge_streets("a.osm", "layer", "b.osm", [["name", "N"]], join="all", out_links="g.gdb/links")
     assert [c.args[0][:4] for c in rows.call_args_list] == [(77, "joined", 8.0, "not connected otherwise"),
                                                             (None, "suggested", 12.0, "may be a dead end")]
+
+
+@pytest.mark.parametrize("moved,warned", [({}, False), ({"shift_m": (3.0, 0.1)}, True), ({"bent": True}, True)])
+def test_parcels_that_stay_behind_are_named_and_their_layer_is_deleted(ops, monkeypatch, moved, warned):
+    rep = {"links": [], "driving_speeds": 0, "speeds": 0, "outside": 0, "not_connected": 0, "shift_m": (0.1, 0.1), **moved}
+
+    def merge_file(osm, out, read, options, log, parcels):
+        read((0, 0, 1, 1))
+        return rep, [], []
+
+    monkeypatch.setattr(ops.M, "merge_file", merge_file)
+    monkeypatch.setattr(ops, "_read_streets", lambda *a: a[-1].append(1))
+    api = ops.arcpy
+    api.ListFields.return_value = [SimpleNamespace(name="N", type="String", domain="")]
+    api.da.ListSubtypes.return_value = {}
+    for _ in range(2):
+        ops.merge_streets("a.osm", "layer", "b.osm", [["name", "N"]], parcels="parcels")
+    assert any("your parcels were not" in str(c.args[0]) for c in api.AddWarning.call_args_list) is warned
+    names = [c.args[1] for c in api.management.MakeFeatureLayer.call_args_list]
+    assert len(set(names)) == len(names) == 2 and api.management.Delete.call_count >= 2
 
 
 def test_wrong_tables_are_refused():

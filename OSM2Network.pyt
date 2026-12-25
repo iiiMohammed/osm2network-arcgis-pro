@@ -663,7 +663,9 @@ class MergeStreetsWithOSM(object):
         if land.value and use.valueAsText and use.altered and not use.hasBeenValidated:
             try:
                 got = arcgis_ops.suggest_parcel_uses(land.value, use.valueAsText)
-                mine = {str(v): u for v, u in uses.values or []}
+                # a script sets the field and the table at once: keep its rows. In the dialog the table that is
+                # there already belongs to the field before this one
+                mine = {} if uses.hasBeenValidated else {str(v): u for v, u in uses.values or []}
                 uses.values = [[v, mine.pop(v, u)] for v, u in got] + [[v, u] for v, u in mine.items()]
             except (RuntimeError, OSError):
                 pass        # the layer cannot be read yet; the check of the parameter says why
