@@ -77,7 +77,7 @@ Catalog pane and choose **Refresh** to load your changes; the toolbox reloads it
 Tests alone do not show that a change works. Before you commit a change to what the toolbox does, run it
 and try to break it, from the repository root. The small extracts in `tests/data` are enough: no download is needed.
 
-1. Set up once: `pip install numpy pytest ruff osmium`. Then `ruff check .`, `pytest` and `python tools/check_public.py`.
+1. Set up once: `pip install numpy pytest ruff osmium`. Then `ruff check .`, `pytest` and, after you commit, `python tools/check_public.py origin/main HEAD`.
 2. **Reading, rules and routing** need no ArcGIS. Run them on real roads and read the report:
    - `python tools/od_benchmark.py quality --osm tests/data/amsterdam-centre-roads.osm.pbf --md <temp>/report.md`
    - `python tools/od_benchmark.py generate --osm tests/data/amsterdam-centre-roads.osm.pbf --od <temp>/od.csv --pairs 30 --seed 1`, before your change
