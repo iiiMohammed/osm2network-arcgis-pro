@@ -7,7 +7,9 @@
 2. The extract, 200 random driving trips and 50 walking trips. The same network and an update with the same file must
    give no change. Then three busy main streets are deleted, one at a time: the trips over them must change, and the
    first place must be near the street.
-3. The saved routes as trips of a new run keep names, travel modes and ends.
+3. The saved routes as trips of a new run keep names, travel modes and ends, and a line drawn into them is solved.
+4. Trips in another datum keep their place. Outputs that would replace the roads or the saved routes, or that are
+   shapefiles, are refused. The solver's message is shown when no trip has a route.
 
 Writes <work_folder>/route_watch_result.json. Exit code 0 means pass.
 """
@@ -73,6 +75,62 @@ def polyline(points):
     return arcpy.Polyline(arcpy.Array([arcpy.Point(*p) for p in points]), WGS84)
 
 
+def refused(name, wanted, still, run):
+    """run() must stop with a message that has the wanted text, and the feature class still must be left."""
+    try:
+        run()
+        got = "not refused"
+    except arcpy.ExecuteError:
+        got = arcpy.GetMessages(2)
+    check(name, wanted in got and arcpy.Exists(still), got[-300:])
+
+
+def safety(gdb, nd, trips, saved):
+    """Inputs and outputs that went wrong before."""
+    tb = arcpy.osm2network
+    network = os.path.dirname(nd)
+    arcpy.env.workspace = network
+    road = arcpy.ListFeatureClasses(feature_type="Polyline")[0]
+    arcpy.env.workspace = None
+    refused("safety: the roads by their short path", "outside the feature dataset", os.path.join(network, road),
+            lambda: tb.SaveTestRoutes(nd, os.path.join(gdb, road), trips, "label"))
+    arcpy.management.CreateFeatureDataset(gdb, "Tests", arcpy.Describe(nd).spatialReference)
+    inside = os.path.join(gdb, "Tests", "Kept")
+    tb.SaveTestRoutes(nd, inside, trips, "label")
+    refused("safety: the saved routes by their short path", "not overwritten", inside,
+            lambda: tb.CompareTestRoutes(nd, inside, os.path.join(gdb, "Kept")))
+    refused("safety: shapefile", "in a geodatabase", saved,
+            lambda: tb.SaveTestRoutes(nd, os.path.join(os.path.dirname(gdb), "routes.shp"), trips, "label"))
+
+    local = arcpy.SpatialReference(20438)       # Ain el Abd UTM zone 38N
+    change = arcpy.ListTransformations(WGS84, local, arcpy.Describe(trips).extent)
+    shifted = os.path.join(gdb, "TripsLocal")
+    arcpy.management.Project(trips, shifted, local, change[0])
+    out = os.path.join(gdb, "SavedLocal")
+    tb.SaveTestRoutes(nd, out, shifted, "label")
+    ends = {r["trip"]: (r["from_lon"], r["from_lat"]) for r in rows(saved) if r["travel_mode"] == "Driving"}
+    gaps = {r["trip"]: round(E.haversine(r["from_lon"], r["from_lat"], *ends[r["trip"]]), 2) for r in rows(out)}
+    check("safety: trips in another datum", len(gaps) == len(ends) and max(gaps.values()) < 2, (change[0], gaps))
+
+    drawn = os.path.join(gdb, "Drawn")
+    arcpy.management.CopyFeatures(saved, drawn)
+    with arcpy.da.InsertCursor(drawn, ["SHAPE@"]) as cur:
+        cur.insertRow([polyline([at(200, 0), at(800, 400)])])
+    counts = compare(nd, drawn, gdb, "drawn")[0]
+    text = arcpy.GetMessages()
+    again = os.path.join(gdb, "SavedDrawn")
+    tb.SaveTestRoutes(nd, again, drawn)
+    got = Counter(r["travel_mode"] for r in rows(again))
+    check("safety: a line drawn into the saved routes", counts == (0, 0) and "1 lines are not complete" in text
+          and got == {"Driving": 4, "Walking": 3}, (counts, dict(got)))
+
+    # both ends of the only trip on different sides of a missing bridge: the whole solve fails
+    only = os.path.join(gdb, "Only")
+    arcpy.management.CopyFeatures(arcpy.management.MakeFeatureLayer(
+        saved, "only", "trip = 'over' AND travel_mode = 'Driving'"), only)
+    return only
+
+
 def town(work):
     """Two ladders of streets, 0-1000 m and 2000-3000 m, and a bridge between them."""
     nodes, ways = {}, []
@@ -110,6 +168,8 @@ def town(work):
     inner = [polyline([at(1000, 0), at(2000, 0)])]
     check("town: same network", compare(nd, saved, gdb, "same")[:3] == ((0, 0), [], []), "no change")
 
+    only = safety(gdb, nd, trips, saved)
+
     tb.UpdateOSMNetworkDataset(nd, files["slow"], keep_connected=False)
     counts, lines, places, _ = compare(nd, saved, gdb, "slow")
     drive = {(r["trip"], r["change"]) for r in lines if r["travel_mode"] == "Driving"}
@@ -124,6 +184,10 @@ def town(work):
     check("town: no bridge", counts == (4, 4) and kinds == wanted and len(places) == 2
           and all(off(p, inner) < 5 and p["stretch_m"] < 200 for p in places),
           (counts, sorted(kinds), [(p["trips"], round(off(p, inner)), round(p["stretch_m"])) for p in places]))
+
+    counts = compare(nd, only, gdb, "only")[0]
+    check("town: the solver's message is shown", counts == (1, 1) and "cause is in its message" in arcpy.GetMessages(),
+          arcpy.GetMessages(1))
 
     again = os.path.join(gdb, "SavedCut")
     tb.SaveTestRoutes(nd, again, saved)

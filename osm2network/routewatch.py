@@ -21,7 +21,7 @@ from .edges import haversine
 from .odbench import DEFAULT_BANDS
 
 __all__ = ["BROKEN", "MOVED", "SLOWER", "FASTER", "OTHER", "Change", "Place", "pick_trips", "compare", "group",
-           "locate"]
+           "locate", "locate_broken"]
 
 BROKEN, MOVED, SLOWER, FASTER, OTHER = "Broken", "End moved", "Slower", "Faster", "Other way"
 MATCH_M = 10.0          # two routes are at the same place when they are this close
@@ -142,16 +142,19 @@ def _rising(pairs):
 def _shared(old, new):
     """[(position on old, position on new)] of the places both routes pass, in travel order.
 
-    Roads that were not edited keep their exact points, so only the others are measured.
+    Roads that were not edited keep their exact points, so only the others are measured. A point that both routes pass
+    equally often, as on a way out and back, is matched pass by pass.
     """
     (ox, oy, _), (nx, ny, _) = old, new
     keys = [[(round(a * 2), round(b * 2)) for a, b in zip(x.tolist(), y.tolist())] for x, y in ((ox, oy), (nx, ny))]
     counts = [Counter(k) for k in keys]
-    where = {k: j for j, k in enumerate(keys[1])}
+    where = {}
+    for j, k in enumerate(keys[1]):
+        where.setdefault(k, deque()).append(j)
     pairs, loose = [], []
     for i, k in enumerate(keys[0]):
-        if counts[0][k] == 1 and counts[1][k] == 1:
-            pairs.append((i, float(where[k])))
+        if counts[0][k] == counts[1][k]:
+            pairs.append((i, float(where[k].popleft())))
         elif counts[0][k] == 1:
             loose.append(i)
     if loose:
@@ -215,7 +218,10 @@ def compare(before, after, min_percent=10.0, min_minutes=1.0):
     index = np.arange(len(after))
     gained = np.diff(np.interp(j, index, new[2]) - old[2][i.astype(int)])
     long_old, long_new = np.diff(s_old[i.astype(int)]), np.diff(np.interp(j, index, s_new))
-    other = (np.diff(i) > 1) | (np.abs(long_new - long_old) > MATCH_M)
+    other = np.abs(long_new - long_old) > MATCH_M
+    for k in np.flatnonzero(np.diff(i) > 1):        # points without a match can still lie on the new route
+        skipped = slice(int(i[k]) + 1, int(i[k + 1]))
+        other[k] |= _nearest(old[0][skipped], old[1][skipped], *new[:2])[0].max() > MATCH_M
 
     spot = None
     if max(shift) > END_SHIFT_M:
@@ -233,11 +239,13 @@ def compare(before, after, min_percent=10.0, min_minutes=1.0):
     return Change(kind, _cut(before, i[a], i[b + 1]), _cut(after, j[a], j[b + 1]), minutes, spot)
 
 
-def _positions(line, count):
-    """count + 1 positions spread evenly along a route."""
+def _positions(line, count, first=0, last=None):
+    """count + 1 positions spread evenly along a route, or along the part between two positions."""
     x, y, _ = _meters(line, line[0])
     s = _along(x, y)
-    return np.interp(np.linspace(0, s[-1], count + 1), s, np.arange(len(s))).tolist()
+    index = np.arange(len(s))
+    start, end = np.interp([first, len(s) - 1 if last is None else last], index, s)
+    return np.interp(np.linspace(start, end, count + 1), s, index).tolist()
 
 
 def _steps(line, count):
@@ -245,34 +253,41 @@ def _steps(line, count):
     return [_cut(line, p, p)[0] for p in _positions(line, count)]
 
 
-def _run(line, cells, top):
-    """The unbroken part of a line around the point top whose points all lie in cells."""
+def _parts(line):
+    """The parts of a line between two points, the same in both directions; the point itself when there is only one."""
     at = [_cell(p) for p in line]
-    first = last = at.index(top)
-    while first and at[first - 1] in cells:
+    return [tuple(sorted(pair)) for pair in zip(at, at[1:])] or [(cell,) for cell in at]
+
+
+def _run(line, shared, top):
+    """The unbroken piece of a line around the part top whose parts are all shared."""
+    parts = _parts(line)
+    first = last = parts.index(top)
+    while first and parts[first - 1] in shared:
         first -= 1
-    while last + 1 < len(at) and at[last + 1] in cells:
+    while last + 1 < len(parts) and parts[last + 1] in shared:
         last += 1
-    return line[first:last + 1]
+    return line[first:last + 2]
 
 
 def group(changes):
     """The places that explain the changes, those with the most trips first; sets the place number of every change.
 
-    Trips that changed for one reason share the road where it happened. So the point that most of the changed
-    stretches pass is taken as a place, then the same is done with the trips that are left. It is a lead, not a proof.
+    Trips that changed for one reason share the road where it happened. So the piece of road that most of the
+    changed stretches use is taken as a place, then the same is done with the trips that are left. Trips that only
+    cross each other share no road. It is a lead, not a proof.
     """
     left, places = [], []
     for c in changes:
         # a new road is on the new route; a closed, slower or missing one is on the old route
         spots = {"old": [] if c.kind == FASTER else c.spot, "new": c.after if c.kind in (FASTER, OTHER) else []}
-        left.append((c, spots, {(side,) + _cell(p) for side, line in spots.items() for p in line}))
+        left.append((c, spots, {(side, part) for side, line in spots.items() for part in _parts(line)}))
     while left:
-        counts = Counter(cell for _, _, cells in left for cell in cells)
+        counts = Counter(part for _, _, parts in left for part in parts)
         top = max(counts.items(), key=lambda kv: (kv[1], kv[0]))[0]
         members = [m for m in left if top in m[2]]
-        common = {cell[1:] for cell in set.intersection(*(cells for _, _, cells in members)) if cell[0] == top[0]}
-        line = _run(members[0][1][top[0]], common, top[1:])     # they can share another road further on
+        common = {part for side, part in set.intersection(*(m[2] for m in members)) if side == top[0]}
+        line = _run(members[0][1][top[0]], common, top[1])     # they can share another road further on
         places.append(Place(line, [c for c, _, _ in members], top[0] == "old"))
         left = [m for m in left if top not in m[2]]
     places.sort(key=lambda p: -len(p.members))
@@ -286,27 +301,73 @@ def _cell(p):
     return round(p[0], 5), round(p[1], 5)
 
 
+def _search(stretches, solve, rounds):
+    """[(first, last) position or None] of the part of each stretch that the new network lost.
+
+    Short trips along a stretch, each over two steps so that a cause at the end of one lies inside the next, are
+    solved on the new network. The one that loses the most time against the old route holds the cause.
+    stretches: [(old route, minutes that a part must lose at least)].
+    """
+    spans = [(0, len(line) - 1) for line, _ in stretches]
+    found = [None] * len(stretches)
+    open_ones = [n for n, (line, _) in enumerate(stretches) if len(line) > 1]
+    for _ in range(rounds):
+        trips = []
+        for n in open_ones:
+            at = _positions(stretches[n][0], LEGS, *spans[n])
+            for span in zip(at, at[2:]):
+                part = _cut(stretches[n][0], *span)
+                if part[0][:2] != part[-1][:2]:
+                    trips.append((n, span, part))
+        if not trips:
+            break
+        worst = {}
+        for (n, span, part), minutes in zip(trips, solve([(part[0][:2], part[-1][:2]) for _, _, part in trips])):
+            lost = float("inf") if minutes is None else minutes - (part[-1][2] - part[0][2])
+            if lost >= stretches[n][1] and lost > worst.get(n, 0.0):
+                worst[n], spans[n], found[n] = lost, span, span
+        open_ones = list(worst)
+    return found
+
+
+def locate_broken(changes, solve, rounds=2, batch=10, most=100):
+    """Set the spot of each broken trip to the part of its old route that is lost. Do this before group().
+
+    Trips that are broken for different reasons can cross each other where nothing is wrong. The spot keeps the
+    points of the old route on both sides of the lost part, so trips over one closed road still share them. Other
+    trips over a part that was found are not searched again. solve: see locate().
+    """
+    left, asked = [c for c in changes if c.kind == BROKEN], 0
+    while left and asked < most:
+        now, left = left[:batch], left[batch:]
+        asked += len(now)
+        spots = []
+        for c, span in zip(now, _search([(c.before, 0.1) for c in now], solve, rounds)):
+            if span:
+                c.spot = c.before[math.floor(span[0]):math.ceil(span[1]) + 1]
+                spots.append(c.spot)
+        rest = []
+        for c in left:
+            spot = next((s for s in spots if _passes(c.before, s)), None)
+            if spot:
+                c.spot = spot
+            else:
+                rest.append(c)
+        left = rest
+
+
+def _passes(line, part):
+    """Whether a route goes along all points of a part, in its direction and with nothing between them."""
+    at, want = [_cell(p) for p in line], [_cell(p) for p in part]
+    return any(at[k:k + len(want)] == want for k, cell in enumerate(at) if cell == want[0])
+
+
 def locate(places, solve, rounds=2, most=50):
     """Shorten the stretch of each place on an old route to the part that the new network lost.
 
-    Short trips along the stretch, each over two steps so that a cause at the end of one lies inside the next, are
-    solved on the new network. The one that loses the most time against the old route holds the cause.
     solve: takes [(from, to)] as (lon, lat) pairs and gives the minutes of each, None without a route.
     """
-    for _ in range(rounds):
-        trips = []
-        for place in places[:most]:
-            if place.old and len(place.line) > 1:
-                at = _positions(place.line, LEGS)
-                parts = [_cut(place.line, at[k], at[k + 2]) for k in range(LEGS - 1)]
-                trips += [(place, part) for part in parts if part[0][:2] != part[-1][:2]]
-        if not trips:
-            return
-        found = {}
-        for (place, part), minutes in zip(trips, solve([(part[0][:2], part[-1][:2]) for _, part in trips])):
-            lost = float("inf") if minutes is None else minutes - (part[-1][2] - part[0][2])
-            if lost >= place.least and lost > found.get(id(place), (0.0,))[0]:
-                found[id(place)] = lost, part
-        for place in places:
-            if id(place) in found:
-                place.line = found[id(place)][1]
+    old = [p for p in places[:most] if p.old]
+    for place, span in zip(old, _search([(p.line, p.least) for p in old], solve, rounds)):
+        if span:
+            place.line = _cut(place.line, *span)

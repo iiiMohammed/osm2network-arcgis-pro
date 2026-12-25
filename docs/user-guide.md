@@ -477,7 +477,7 @@ An update can close a street or cut a bridge without any error. Fixed trips show
 
 1. Before the update, run **Test routes** > **Save Test Routes**. Give a line layer with one line from the
    start to the end of each trip that matters to you, or leave it empty for 200 random trips. Save the
-   result outside the feature dataset of the network.
+   result in a geodatabase, outside the feature dataset of the network.
 2. Update the network, or create it again from a merged file.
 3. Run **Test routes** > **Compare Test Routes** with the updated network and the saved routes.
 

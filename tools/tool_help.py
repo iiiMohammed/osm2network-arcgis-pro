@@ -228,8 +228,8 @@ TOOLS = {
             "Only roads that a trip uses are watched. Use more trips to cover more roads.",
             "To accept the changes after an update, run this tool on the updated network with the saved test routes as "
             "Your Trips. They keep their names, travel modes and ends.",
-            "Save the result outside the feature dataset of the network, which is replaced when the network is created "
-            "again.",
+            "Save the result in a geodatabase, outside the feature dataset of the network, which is replaced when the "
+            "network is created again.",
             "Requires the Network Analyst extension.",
         ],
         "tags": ["test routes", "monitoring", "quality", "regression", "update"],
@@ -275,7 +275,8 @@ TOOLS = {
         "tags": ["test routes", "monitoring", "quality", "regression", "update"],
         "params": {
             "in_network": ("The network dataset after the update.", None),
-            "in_routes": ("The routes written by Save Test Routes before the update.", None),
+            "in_routes": ("The routes written by Save Test Routes before the update. Lines that were drawn into them "
+                          "later are left out: run Save Test Routes on them first.", None),
             "out_changes": ("The line feature class to write, with the stretches that changed. An existing one is "
                             "replaced.", None),
             "out_places": ("The point feature class to write, with the places to check. An existing one is replaced.",

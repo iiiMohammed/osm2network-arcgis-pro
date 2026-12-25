@@ -90,6 +90,35 @@ def test_out_and_back_and_repeated_points():
     assert W.compare(line((0, 0)), line((0, 0))) is None
 
 
+def test_a_way_out_and_back_is_not_another_way():
+    back = line((0, 0), (500, 0, 10), (1000, 0, 10), (500, 0, 10), (500, 400, 8))
+    assert W.compare(back, [(x, y, t * 1.02) for x, y, t in back]) is None
+    # the same with a point that the new drawing does not have on the way out
+    assert W.compare(back, [(x, y, t * 1.02) for k, (x, y, t) in enumerate(back) if k != 1]) is None
+
+
+def test_broken_trips_that_only_cross_get_their_own_places():
+    # each trip lost its last kilometer; they cross at (1000, 0), where nothing is wrong
+    a = line((0, 0), (1000, 0, 1), (2000, 0, 1), (3000, 0, 1))
+    b = line((1000, -1000), (1000, 0, 1), (1000, 1000, 1), (1000, 2000, 1))
+    twin = a[1:]        # one more trip over the first closed road
+    changes = [W.compare(r, None) for r in (a, b, twin)]
+    asked = []
+
+    def solve(pairs):
+        asked.append(len(pairs))
+        return [None if max(xy(q)[0] for q in pair) > 2001 or max(xy(q)[1] for q in pair) > 1001 else 0.0
+                for pair in pairs]
+
+    W.locate_broken(changes, solve, batch=2)
+    assert len(asked) == 2          # the twin passes the part that was found
+    places = W.group(changes)
+    W.locate(places, solve)
+    assert [len(p.members) for p in places] == [2, 1] and changes[0].place == changes[2].place == 1
+    (x1, y1), (x2, y2) = (xy(p.point) for p in places)
+    assert x1 >= 1990 and y1 == 0 and x2 == 1000 and y2 >= 990
+
+
 def test_trips_with_one_cause_share_a_place():
     other = [(x, y + 3000 * DEG_Y, t) for x, y, t in STRAIGHT]
     changes = [W.compare(STRAIGHT, DETOUR), W.compare(STRAIGHT[1:], DETOUR[1:]), W.compare(other, None)]

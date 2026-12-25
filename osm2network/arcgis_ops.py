@@ -8,6 +8,7 @@ import datetime
 import json
 import os
 import random
+import re
 import shutil
 import tempfile
 import time
@@ -1294,8 +1295,11 @@ def _timed_line(shape, minutes):
     return [(x, y, m * minutes / end if end else 0.0) for x, y, m in points]
 
 
-def _solve_trips(nd, mode, trips):
-    """{id: (minutes, meters, shape)} of the trips {id: ((lon, lat), (lon, lat))} that have a route."""
+def _solve_trips(nd, mode, trips, errors=None):
+    """{id: (minutes, meters, shape)} of the trips {id: ((lon, lat), (lon, lat))} that have a route.
+
+    errors: a list that gets the solver's errors when the whole solve fails.
+    """
     route = arcpy.nax.Route(nd)
     route.travelMode = mode
     route.timeUnits = arcpy.nax.TimeUnits.Minutes
@@ -1305,7 +1309,7 @@ def _solve_trips(nd, mode, trips):
     stops = [(str(k), n, _wgs(*point)) for k, ends in trips.items() for n, point in enumerate(ends, 1)]
     rows = _solve(route, [(arcpy.nax.RouteInputDataType.Stops, ["RouteName", "Sequence", "SHAPE@"], stops)],
                   arcpy.nax.RouteOutputDataType.Routes, ["Name", "Total_Minutes", "Total_Kilometers", "SHAPE@"],
-                  quiet=_NO_ROUTE)
+                  quiet=_NO_ROUTE, errors=errors)
     return {int(k): (minutes, km * 1000.0, shape) for k, minutes, km, shape in rows if shape and shape.pointCount > 1}
 
 
@@ -1332,15 +1336,16 @@ def _random_trips(nd, mode_name, count, seed):
 def _own_trips(layer, name_field, modes):
     """[(name, travel mode, start, end)] from a line layer: each line runs from the start to the end of a trip.
 
-    The result of Save Test Routes keeps its names, travel modes and exact ends.
+    The result of Save Test Routes keeps its names, travel modes and exact ends. A line that was drawn into it later
+    is used as drawn.
     """
     saved = has_fields(layer, [f[0] for f in TRIP_FIELDS])
     fields = ["OID@", "SHAPE@"] + ([f[0] for f in TRIP_FIELDS[:6]] if saved else [name_field] if name_field else [])
     out, used, empty = [], set(), 0
-    with arcpy.da.SearchCursor(layer, fields) as cur:
+    with arcpy.da.SearchCursor(layer, fields, **_in_wgs84(layer)) as cur:
         for oid, shape, *more in cur:
-            if saved:
-                out.append((more[0], more[1], tuple(more[2:4]), tuple(more[4:6])))
+            if saved and more[1] and None not in more[2:]:
+                out.append((more[0] or "Trip %d" % oid, more[1], tuple(more[2:4]), tuple(more[4:6])))
                 continue
             if shape is None or shape.pointCount < 2:
                 empty += 1
@@ -1349,9 +1354,8 @@ def _own_trips(layer, name_field, modes):
             if name in used:
                 name = "%s (%d)" % (name, oid)
             used.add(name)
-            line = shape.projectAs(arcpy.SpatialReference(4326))
-            ends = [(p.X, p.Y) for p in (line.firstPoint, line.lastPoint)]
-            out += [(name, mode, ends[0], ends[1]) for mode in modes]
+            ends = [(p.X, p.Y) for p in (shape.firstPoint, shape.lastPoint)]
+            out += [(name, mode, ends[0], ends[1]) for mode in ([more[1]] if saved and more[1] else modes)]
     if empty:
         arcpy.AddWarning("%d trips without a line left out" % empty)
     return out
@@ -1367,20 +1371,37 @@ def _travel_modes(nd, names):
 
 
 def _same_path(a, b):
-    """Geodatabase names ignore letter case, on every system."""
-    a, b = (os.path.abspath(p).replace("\\", "/").lower() for p in (a, b))
-    return a == b
+    """Whether two paths are one feature class or dataset.
+
+    Geodatabase names ignore letter case and are unique in the whole geodatabase, so a path without the feature
+    dataset means the same feature class. Enterprise names can have the owner in front.
+    """
+    def key(path):
+        path = os.path.abspath(path).replace("\\", "/").lower()
+        inside = re.match(r"(.+?\.(?:gdb|sde|geodatabase))/(?:.*/)?([^/]+)$", path)
+        return (inside[1], inside[2].split(".")[-1]) if inside else path
+    return key(a) == key(b)
 
 
-def _outside_network(nd, path):
-    """Updating or creating a network replaces its feature dataset, so test routes must not lie in it."""
-    if path and _same_path(os.path.dirname(path), os.path.dirname(arcpy.Describe(nd).catalogPath)):
+def _check_output(nd, path):
+    """Stop before a long solve when the result cannot be written, or would be lost with the network.
+
+    Updating or creating a network replaces its feature dataset, so test routes must not lie in it.
+    """
+    if not path:
+        return
+    folder, name = os.path.split(path)
+    if os.path.isdir(folder) and not folder.lower().endswith(".gdb"):
+        raise arcpy.ExecuteError("Save the result in a geodatabase. A shapefile cannot hold its field names: %s" % path)
+    network = os.path.dirname(arcpy.Describe(nd).catalogPath)
+    if _same_path(folder, network) or arcpy.Exists(os.path.join(network, name)):
         raise arcpy.ExecuteError("Save the result outside the feature dataset of the network, which is replaced when "
                                  "the network is created again")
 
 
 def _write_features(path, shape_type, fields, spatial_ref, rows, has_m="DISABLED"):
     folder, name = os.path.split(path)
+    rows = list(rows)       # the old result goes only when the new one is ready
     if arcpy.Exists(path):
         arcpy.management.Delete(path)
     arcpy.management.CreateFeatureclass(folder, name, shape_type, has_m=has_m, spatial_reference=spatial_ref)
@@ -1396,7 +1417,12 @@ def _solve_by_mode(nd, modes, trips):
     for name, mode in modes.items():
         mine = {k: t[2:4] for k, t in enumerate(trips) if t[1] == name}
         _progress("Solving %d trips (%s)" % (len(mine), name))
-        solved.update(_solve_trips(nd, mode, mine))
+        errors = []
+        found = _solve_trips(nd, mode, mine, errors)
+        if errors and not found:
+            arcpy.AddWarning("The solver found no route for any %s trip. If this is not expected, the cause is in its "
+                             "message: %s" % (name, " ".join(dict.fromkeys(errors))))
+        solved.update(found)
     return solved
 
 
@@ -1404,7 +1430,7 @@ def save_test_routes(nd, out_routes, trips=None, name_field=None, travel_modes=(
     """Solve fixed trips and save their routes, to compare with after an update. Returns the number saved."""
     _check_na()
     try:
-        _outside_network(nd, out_routes)
+        _check_output(nd, out_routes)
         if trips:
             if _same_path(arcpy.Describe(trips).catalogPath, out_routes):
                 raise arcpy.ExecuteError("Choose another output. Your trips are not overwritten.")
@@ -1436,7 +1462,7 @@ def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.
     _check_na()
     try:
         for path in (out_changes, out_places):
-            _outside_network(nd, path)
+            _check_output(nd, path)
         names = [f[0] for f in TRIP_FIELDS]
         if not has_fields(saved, names):
             raise arcpy.ExecuteError("Input Test Routes must be made by Save Test Routes")
@@ -1445,9 +1471,13 @@ def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.
         if any(path and _same_path(arcpy.Describe(saved).catalogPath, path) for path in (out_changes, out_places)):
             raise arcpy.ExecuteError("Choose another output. The saved test routes are not overwritten.")
         with arcpy.da.SearchCursor(saved, names + ["SHAPE@"]) as cur:
-            rows = [row for row in cur if row[-1] is not None and row[-1].pointCount > 1]
+            found = list(cur)
+        rows = [row for row in found if None not in row and row[-1].pointCount > 1]
         if not rows:
             raise arcpy.ExecuteError("Input Test Routes has no routes")
+        if len(rows) < len(found):
+            arcpy.AddWarning("%d lines are not complete saved routes and are left out. Give new trips to Save Test "
+                             "Routes first." % (len(found) - len(rows)))
         trips = [(r[0], r[1], r[2:4], r[4:6]) for r in rows]
         modes = _travel_modes(nd, sorted({t[1] for t in trips}))
         solved = _solve_by_mode(nd, modes, trips)
@@ -1463,15 +1493,19 @@ def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.
                 changes[k] = change
         places = []
         for name, mode in modes.items():        # a road can be closed to one travel mode only
-            found = W.group([c for k, c in changes.items() if trips[k][1] == name])
+            mine = [c for k, c in changes.items() if trips[k][1] == name]
+            if not mine:
+                continue
 
             def minutes(pairs, mode=mode):
                 got = _solve_trips(nd, mode, dict(enumerate(pairs)))
                 return [got[k][0] if k in got else None for k in range(len(pairs))]
 
-            if found:
-                _progress("Looking for the cause of the changes (%s)" % name)
-                W.locate(found, minutes)
+            _progress("Looking for the cause of the changes (%s)" % name)
+            if any(trips[k][1] == name for k in solved):    # else nothing tells one part from another
+                W.locate_broken(mine, minutes)
+            found = W.group(mine)
+            W.locate(found, minutes)
             places += found
         places.sort(key=lambda p: -len(p.members))
         for number, place in enumerate(places, 1):
@@ -1820,10 +1854,10 @@ def _access_points(stations, types):
                 if row[1] is not None and wanted & set(row[6].split("; "))}
 
 
-def _solve(solver, inputs, output, fields, quiet=None):
+def _solve(solver, inputs, output, fields, quiet=None, errors=None):
     """Rows of a solved analysis; inputs: [(input type, fields, rows)]. No rows when nothing was found.
 
-    quiet: the start of warnings that are not passed on.
+    quiet: the start of warnings that are not passed on. errors: a list that gets the errors of a failed solve.
     """
     for kind, names, rows in inputs:
         with solver.insertCursor(kind, names) as cur:
@@ -1834,6 +1868,8 @@ def _solve(solver, inputs, output, fields, quiet=None):
         if not quiet or not text.startswith(quiet):
             arcpy.AddWarning(text)
     if not res.solveSucceeded:
+        if errors is not None:
+            errors += [text for _, text in res.solverMessages(arcpy.nax.MessageSeverity.Error)]
         return []
     with res.searchCursor(output, fields) as cur:
         return list(cur)

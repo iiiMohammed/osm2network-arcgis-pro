@@ -492,6 +492,7 @@ def _compare(ops, now, saved=None, **kw):
     """Run compare_test_routes with one saved route per item of saved; now: {trip number: (minutes, points)}."""
     api = ops.arcpy
     api.CheckExtension.return_value = "Available"
+    api.Exists.return_value = False
     api.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path, spatialReference="sr")
     api.nax.GetTravelModes.return_value = {"Driving": "driving"}
     ops.has_fields = lambda *_: True
@@ -503,8 +504,10 @@ def _compare(ops, now, saved=None, **kw):
 
     def solve(nd, mode, trips):
         calls.append(trips)
-        return solved.pop() if solved else {}
-    ops._solve_trips = solve
+        # later solves look for the cause: the road is lost between 0.01 and 0.02
+        return solved.pop() if solved else {k: (0.0, 0.0, None) for k, ((a, _), (b, _)) in trips.items()
+                                            if b < 0.01001 or a > 0.01999}
+    ops._solve_trips = lambda nd, mode, trips, errors=None: solve(nd, mode, trips)
     written = {}
     ops._write_features = lambda path, kind, fields, sr, rows, **_: written.update({path: [
         dict(zip([f[0] for f in fields], r)) for r in rows]})
@@ -545,21 +548,57 @@ def test_compare_warns_when_the_network_has_no_route_at_all(ops):
 
 def test_test_routes_are_not_saved_inside_the_network(ops):
     ops.arcpy.CheckExtension.return_value = "Available"
+    ops.arcpy.Exists.return_value = False
     ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path)
     with pytest.raises(RuntimeError, match="outside the feature dataset"):
         ops.save_test_routes("gdb/OSM/nd", "gdb/osm/../OSM/routes")
     with pytest.raises(RuntimeError, match="outside the feature dataset"):
         ops.compare_test_routes("gdb/OSM/nd", "gdb/saved", "gdb/changes", "gdb/OSM/places")
+    # names are unique in a geodatabase: this one is the road class inside the feature dataset
+    ops.arcpy.Exists.side_effect = lambda path: path.replace("\\", "/") == "gdb/OSM/Roads"
+    with pytest.raises(RuntimeError, match="outside the feature dataset"):
+        ops.save_test_routes("gdb/OSM/nd", "gdb/Roads")
+
+
+def test_test_routes_are_not_saved_as_a_shapefile(ops, tmp_path):
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops.arcpy.Exists.return_value = False
+    with pytest.raises(RuntimeError, match="Save the result in a geodatabase"):
+        ops.save_test_routes("gdb/OSM/nd", str(tmp_path / "routes.shp"))
+    assert not ops.arcpy.nax.Route.called
+
+
+def test_an_old_result_stays_when_the_new_one_fails(ops):
+    def rows():
+        yield (1,)
+        raise ValueError("no more")
+    with pytest.raises(ValueError):
+        ops._write_features("a.gdb/out", "POLYLINE", [("n", "LONG", None, "N")], "sr", rows())
+    assert not ops.arcpy.management.Delete.called
+
+
+def test_one_feature_class_has_many_paths(ops):
+    same = ops._same_path
+    assert same("C:/x.gdb/Tests/Saved", "C:/X.gdb/saved") and same("C:/c.sde/db.owner.Saved", "C:/c.sde/Saved")
+    assert not same("C:/x.gdb/Saved", "C:/y.gdb/Saved") and not same("C:/x.gdb/Saved", "C:/x.gdb/Saved2")
+
+
+def test_the_error_of_a_failed_solve_is_shown(ops):
+    result = ops.arcpy.nax.Route.return_value.solve.return_value
+    result.solveSucceeded = False
+    severity = ops.arcpy.nax.MessageSeverity
+    result.solverMessages.side_effect = lambda kind: [(1, "evaluator failed")] if kind is severity.Error else []
+    assert ops._solve_by_mode("nd", {"Walking": "mode"}, [("A", "Walking", (0, 0), (1, 1))]) == {}
+    text = ops.arcpy.AddWarning.call_args.args[0]
+    assert "Walking" in text and "evaluator failed" in text
 
 
 def test_own_trips_get_names_for_every_travel_mode(ops):
     ops.has_fields = lambda *_: False
 
     def drawn(x):
-        shape = MagicMock(pointCount=2)
-        shape.projectAs.return_value = SimpleNamespace(firstPoint=SimpleNamespace(X=x, Y=1.0),
-                                                       lastPoint=SimpleNamespace(X=x + 1, Y=2.0))
-        return shape
+        return SimpleNamespace(pointCount=2, firstPoint=SimpleNamespace(X=x, Y=1.0),
+                               lastPoint=SimpleNamespace(X=x + 1, Y=2.0))
     ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = [
         (1, drawn(5.0), "Ambulance"), (2, drawn(6.0), "Ambulance"), (3, None, "Lost"), (4, drawn(7.0), None)]
     trips = ops._own_trips("layer", "label", ["Driving", "Walking"])
@@ -567,6 +606,28 @@ def test_own_trips_get_names_for_every_travel_mode(ops):
                                       for m in ("Driving", "Walking")]
     assert trips[0][2:] == ((5.0, 1.0), (6.0, 2.0))
     assert "1 trips without a line" in ops.arcpy.AddWarning.call_args.args[0]
+    assert "datum_transformation" in ops.arcpy.da.SearchCursor.call_args.kwargs
+
+
+def test_a_line_drawn_into_the_saved_routes_is_a_new_trip(ops):
+    ops.has_fields = lambda *_: True
+    line = SimpleNamespace(pointCount=2, firstPoint=SimpleNamespace(X=7.0, Y=1.0), lastPoint=SimpleNamespace(X=8.0, Y=2.0))
+    ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = [
+        (1, line, "A", "Cycling", 5.0, 1.0, 6.0, 2.0), (2, line) + (None,) * 6, (3, line, "B", "Walking") + (None,) * 4]
+    assert ops._own_trips("layer", None, ["Driving"]) == [
+        ("A", "Cycling", (5.0, 1.0), (6.0, 2.0)), ("Trip 2", "Driving", (7.0, 1.0), (8.0, 2.0)),
+        ("B", "Walking", (7.0, 1.0), (8.0, 2.0))]
+
+
+def test_compare_leaves_out_lines_that_were_never_solved(ops):
+    real = ops.compare_test_routes
+
+    def with_a_drawn_line(*args, **kw):
+        ops.arcpy.da.SearchCursor.return_value.__enter__.return_value.append((None,) * 8 + (_shape(OLD),))
+        return real(*args, **kw)
+    ops.compare_test_routes = with_a_drawn_line
+    assert _compare(ops, {0: (6.0, OLD)})[0] == (0, 0)
+    assert "1 lines are not complete saved routes" in ops.arcpy.AddWarning.call_args.args[0]
 
 
 def test_saved_trips_keep_their_travel_mode_and_ends(ops):
@@ -578,6 +639,7 @@ def test_saved_trips_keep_their_travel_mode_and_ends(ops):
 
 def test_test_routes_never_replace_their_input(ops):
     ops.arcpy.CheckExtension.return_value = "Available"
+    ops.arcpy.Exists.return_value = False
     ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path)
     ops.has_fields = lambda *_: True
     for out, places in (("GDB/./Saved", None), ("gdb/changes", "gdb/SAVED")):
