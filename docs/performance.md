@@ -9,6 +9,22 @@ compare rows, not absolute values.
 The historical Update timings on this page cover refreshing road data. They do not measure
 the [upgrade actions](user-guide.md#choose-an-update-action) or recovery backup creation.
 
+## Targets
+
+Each target is a limit. When a change could slow down one of these, measure before and after it on the same
+machine and put both numbers in the pull request. Over the target: fix it, or say there why the limit has to
+move. To make something faster, write the new, lower target here first, then work until the measurement meets it.
+
+| What | Baseline | Target | Command |
+|---|---|---|---|
+| Read Al Khobar and check its 300 test routes, no ArcGIS | 9 s (2026-12-25, 4-core Linux container) | at most 15 s | `python tools/od_benchmark.py check --osm khobar.osm.pbf --od benchmarks/od/khobar.csv --profile "Saudi Arabia" --gate` |
+| Create the Riyadh network | 100 s | at most 120 s | `tests/arcgis/perf_build.py` |
+| Update the Riyadh network | 120 s | at most 145 s | `tests/arcgis/perf_build.py` |
+| Route, 1 stop pair, Riyadh | 90 ms p90 | at most 110 ms p90 | `tests/arcgis/perf_solve.py` |
+| OD cost matrix 25 x 25 with hierarchy, whole country | 2.0 s p90 | at most 2.5 s p90 | `tests/arcgis/perf_solve.py` |
+
+A faster result counts only when the routes stay correct: the test-route check above must still pass.
+
 ## Building and updating the network
 
 | Riyadh, 328,780 edges | Create | Update, before | Update, now |
