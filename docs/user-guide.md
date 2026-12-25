@@ -28,8 +28,8 @@ extract of Al Khobar, Saudi Arabia. Earlier dialogs may show fewer options.
 | An OpenStreetMap extract | `.osm.pbf` (recommended) or `.osm` XML. Start with a small area |
 | A local folder for your data | The examples use `C:\GIS` |
 
-The toolbox needs no extra Python packages and no other software. Apart from the optional
-**1. Download OSM Extract** tool, it does not connect to the internet.
+The toolbox needs no extra Python packages and no other software. It uses the internet only in the
+optional **1. Download OSM Extract** tool, and in **Check Streets With GPS Tracks** when you give a Mapillary token.
 
 ### Tested geodatabases
 
@@ -314,6 +314,27 @@ direction of travel.
 Each trip has a line for the drive and one for the walk, and `total_min` is the time of both. The time
 to look for a free space is not included. The rules are in the [data model](data-model.md#parking).
 
+### Confirm and repair streets with GPS tracks
+
+If you have recorded drives, compare the streets with them before you create or update the network.
+To [add your own streets](#add-your-own-streets) too, do that first and check the merged file.
+
+1. Run **GPS Tracks** > **Check Streets With GPS Tracks** with the OSM file and your GPX files. Every
+   point needs a time.
+   Tracks in a point layer work too, for example from your vehicles or your own street-level images: choose
+   the layer and its **Time Field**, and the fields that tell trips and vehicles apart if it has them.
+2. To add Mapillary, [register an application](https://www.mapillary.com/dashboard/developers) and give its
+   client token. Mapillary has few drives on local streets, so your own tracks help more.
+3. Look at **Output Driven Streets** (what the drives confirm) and **Output Proposed Repairs**.
+4. Turn on **Repair the Streets** to write a copy of the OSM file with the proposals that have `sure` = 1.
+   To choose them yourself, select proposals and run **Apply GPS Repairs**.
+5. Run the check again on the repaired copy: an added street can show the next gap.
+6. Create or update the network from the repaired copy.
+
+Repairs that rest on Mapillary only are not applied, because of its [terms](https://www.mapillary.com/terms).
+Open `edit_url` and correct the street in OpenStreetMap: everyone gets the repair, and you get it with your
+next extract. The rules are in the [data model](data-model.md#gps-tracks).
+
 ### Add your own streets
 
 Does your city have newer streets, or better names, than OpenStreetMap? Merge them into the OSM
@@ -504,8 +525,8 @@ copy), your ArcGIS Pro version and the extract you used.
 
 ## FAQ
 
-**Does it work offline?** Yes. Only **1. Download OSM Extract** uses the internet, and only to
-the URL you give it.
+**Does it work offline?** Yes. Only **1. Download OSM Extract** uses the internet, to the URL you
+give it, and **Check Streets With GPS Tracks**, to `tiles.mapillary.com` when you give a token.
 
 **Which ArcGIS Pro versions are supported?** 3.x. The network is created from a template that
 your own ArcGIS Pro exports at run time, so it follows the schema of the version you run.
