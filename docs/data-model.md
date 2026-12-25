@@ -603,10 +603,10 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
 
   | Fewest drives | Turned directions found | Wrong ones | Removed streets found | Lines more than 10 m off |
   |---|---|---|---|---|
-  | 2 | 90 | 2 | 117 | 25 of 205 |
-  | 3 | 44 | 1 | 62 | 16 of 111 |
-  | 4 | 29 | 0 | 34 | 8 of 58 |
-  | 5 | 20 | 0 | 20 | 5 of 35 |
+  | 2 | 90 | 2 | 115 | 25 of 196 |
+  | 3 | 44 | 1 | 62 | 16 of 108 |
+  | 4 | 29 | 0 | 34 | 8 of 55 |
+  | 5 | 20 | 0 | 20 | 5 of 32 |
 - **On a street.** A step is on a street within 18 m and 30 degrees, in a permitted direction. Only when
   there is none is it compared with the closed direction.
 - **Wrong direction.** At least half of a one-way street, and at least 60 m of it, has two drives or more against
@@ -622,14 +622,19 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   - The street of a wrong direction or missing link was edited in OpenStreetMap after the last drive.
   - The street with the missing link goes on as a way that is closed to cars, or fewer than two drives were on it
     where no other street explains their positions.
-  - The missing link saves less than 60 m.
-  - The new street follows one that is closed to cars or a ferry line, or lies in a car park.
-  - Fewer than two of the drives reached 25 km/h there, so they may have been walks.
+  - The missing link saves less than 60 m, crosses a railway, or lies along a ferry line.
+  - Some vehicles may go against the direction of the one-way street, for example buses, or cars at some hours.
+  - The new street follows one that is closed to cars, a ferry line, a railway or a busway, or lies in a car park.
+  - The new street crosses a primary or secondary road. The drives do not tell whether it runs over or under it.
+  - A street beside the new one was edited in OpenStreetMap after the last drive, so it may have been moved.
+  - Fewer than two of the drives reached 25 km/h there in a recording that has a twentieth of its steps at 40 km/h
+    or more. They may have been walks or bicycle rides.
   - The new street meets no street, or only one at one end, unless three drives or more used it in both directions.
   - Cars get from one end of the new street to the other along streets that are less than a tenth longer.
 - **Applying.** A street is turned so that it runs as its line is drawn, so a repair that is already in the file
   changes nothing. An end that you moved joins a street up to 10 m away, and a warning counts the ends that meet none. A new street gets
-  a junction with every street for cars that it crosses on the ground.
+  a junction with every street for cars that it crosses on the ground, also with other new ones. Change the line, or
+  leave the proposal out, where it runs over or under one.
 - **Direction of what is added.** A new street is open only in the directions that were driven.
 - **Mapillary.** The tool reads the image positions of the
   [`mly1_public` vector tiles](https://www.mapillary.com/developer/api-documentation), which are the original
@@ -640,11 +645,11 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
 
 **How good are the proposals?** The table above comes from the Mapillary drives of Riyadh (2014 to 2026). Streets
 with two drives were damaged in a copy of the OSM file and the proposals compared with the original. Of the
-missing streets, 13 were marked as sure, and all of them were right. The lines that are off lie mostly beside a
+missing streets, 7 were marked as sure, and all of them were right. The lines that are off lie mostly beside a
 parallel street, where a drive cannot tell them apart. The test covers mainly larger roads, because few local
 streets have drives. In a second test, 12,800 simulated drives on the streets of central Amsterdam, with drifting
-GPS errors of 3, 5 and 8 m, should lead to no sure repair. There was none with 3 and 5 m, and 2 missing links with
-8 m. Real errors between tall buildings can be larger, so look at the sure repairs too.
+GPS errors of 3, 5 and 8 m, led to no sure repair. Real errors between tall buildings can be larger, and old tracks
+can follow a road that was moved since, so look at the sure repairs too.
 
 ## Not included (yet)
 

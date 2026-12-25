@@ -317,6 +317,7 @@ to look for a free space is not included. The rules are in the [data model](data
 ### Confirm and repair streets with GPS tracks
 
 If you have recorded drives, compare the streets with them before you create or update the network.
+To [add your own streets](#add-your-own-streets) too, do that first and check the merged file.
 
 1. Run **GPS Tracks** > **Check Streets With GPS Tracks** with the OSM file and your GPX files. Every
    point needs a time.

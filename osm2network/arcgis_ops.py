@@ -1856,11 +1856,20 @@ def check_with_gps(osm_file, gpx=(), token=None, box=None, since=None, out_stree
     return rep
 
 
+def _in_wgs84(layer):
+    """Cursor options that read a layer in WGS 84, also from another datum."""
+    wgs84 = arcpy.SpatialReference(4326)
+    source = arcpy.Describe(layer).spatialReference
+    if source is None or source.name == "Unknown":
+        raise arcpy.ExecuteError("%s has no coordinate system. Run Define Projection first." % layer)
+    change = arcpy.ListTransformations(source, wgs84)
+    return {"spatial_reference": wgs84, "datum_transformation": change[0] if change else None}
+
+
 def _point_rows(layer, when, trip=None, vehicle=None):
     """(time, longitude, latitude, trip, vehicle) of the points of a layer."""
     extra = [f for f in (trip, vehicle) if f]
-    with arcpy.da.SearchCursor(layer, [when, "SHAPE@X", "SHAPE@Y"] + extra,
-                               spatial_reference=arcpy.SpatialReference(4326)) as cur:
+    with arcpy.da.SearchCursor(layer, [when, "SHAPE@X", "SHAPE@Y"] + extra, **_in_wgs84(layer)) as cur:
         for row in cur:
             more = dict(zip(extra, row[3:]))
             yield row[0], row[1], row[2], more.get(trip), more.get(vehicle)
@@ -1888,7 +1897,7 @@ def apply_gps_repairs(osm_file, proposals, out_osm, highway="residential"):
     if not has_fields(proposals, names):
         raise arcpy.ExecuteError("Use the Output Proposed Repairs of Check Streets With GPS Tracks.")
     found = []
-    with arcpy.da.SearchCursor(proposals, names + ["SHAPE@"], spatial_reference=arcpy.SpatialReference(4326)) as cur:
+    with arcpy.da.SearchCursor(proposals, names + ["SHAPE@"], **_in_wgs84(proposals)) as cur:
         for kind, source, drives, back, osm_id, name, shape in cur:
             if shape is None:
                 continue

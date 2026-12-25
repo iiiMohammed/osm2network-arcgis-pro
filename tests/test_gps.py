@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from osm2network import edges as E, gps, rules
+from osm2network import edges as E, gps, merge, rules
 
 K = 111320.0
 
@@ -109,7 +109,7 @@ def test_a_gap_at_the_end_of_a_street_is_a_missing_link(tmp_path):
     ways, nodes = {9: ([60, 61], {"highway": "residential"})}, {60: (500, 25), 61: (500, 200)}
     path, out = town(tmp_path / "a.osm", ways.items(), nodes.items()), str(tmp_path / "b.osm")
     route = [(500, 190), (500, 0), (1090, 0)]
-    _, repairs, _ = gps.check(path, [drive(route, d, ms=8.0) for d in (0, 1)], **quiet)
+    _, repairs, _ = gps.check(path, [drive(route, d, ms=11.5) for d in (0, 1)], **quiet)
     assert [(r.kind, r.osm_id, r.drives, r.back) for r in repairs] == [(gps.LINK, 9, 2, 0)]
     gps.apply_repairs(path, out, repairs, **quiet)
     new = next(w for w in E.read_osm(out, **quiet)[0] if w[0] < 0)
@@ -120,14 +120,14 @@ def test_a_link_beside_roadworks_is_not_sure(tmp_path):
     ways = {9: ([60, 61], {"highway": "residential"}), 8: ([62, 63], {"highway": "construction"})}
     nodes = {60: (500, 25), 61: (500, 200), 62: (520, 20), 63: (600, 40)}
     path = town(tmp_path / "a.osm", ways.items(), nodes.items())
-    _, repairs, _ = gps.check(path, [drive([(500, 190), (500, 0), (1090, 0)], d, ms=8.0) for d in (0, 1)], **quiet)
+    _, repairs, _ = gps.check(path, [drive([(500, 190), (500, 0), (1090, 0)], d, ms=11.5) for d in (0, 1)], **quiet)
     assert [(r.kind, r.note, r.sure) for r in repairs] == [(gps.LINK, gps.ROADWORKS, False)]
 
 
 def test_a_street_that_goes_on_closed_to_cars_is_no_sure_link(tmp_path):
     ways = {9: ([60, 61], {"highway": "residential"}), 8: ([60, 5], {"highway": "residential", "access": "no"})}
     path = town(tmp_path / "a.osm", ways.items(), {60: (500, 25), 61: (500, 200)}.items())
-    _, repairs, _ = gps.check(path, [drive([(500, 190), (500, 0), (1090, 0)], d, ms=8.0) for d in (0, 1)], **quiet)
+    _, repairs, _ = gps.check(path, [drive([(500, 190), (500, 0), (1090, 0)], d, ms=11.5) for d in (0, 1)], **quiet)
     assert [(r.kind, r.note, r.sure) for r in repairs] == [(gps.LINK, gps.CLOSED, False)]
 
 
@@ -140,7 +140,7 @@ def test_a_street_beside_one_that_is_as_short_is_not_sure(tmp_path, oneway, note
     # 60 m more than the new street of 300 m is a gain; a new street that starts nearer gives none
     assert [(r.kind, r.note) for r in repairs] == [(gps.STREET, None)]
     route = [(500, 0), (500, 60), (525, 90), (525, 210), (500, 240), (500, 300), (1090, 300)]
-    _, repairs, _ = gps.check(path, [drive(route, d, ms=8.0) for d in (0, 1)], **quiet)
+    _, repairs, _ = gps.check(path, [drive(route, d, ms=11.5) for d in (0, 1)], **quiet)
     assert [r.note for r in repairs if r.kind == gps.STREET] == [note]
 
 
@@ -154,7 +154,7 @@ def test_a_street_with_one_end_must_be_driven_both_ways(tmp_path, ways, sure):
 def test_a_bridge_over_the_end_of_a_street_is_no_link(tmp_path):
     ways = {9: ([60, 61], {"highway": "residential", "tunnel": "yes", "layer": "-1"})}
     path = town(tmp_path / "a.osm", ways.items(), {60: (500, 25), 61: (500, 200)}.items())
-    assert not gps.check(path, [drive([(500, 190), (500, 0), (1090, 0)], d, ms=8.0) for d in (0, 1)], **quiet)[1]
+    assert not gps.check(path, [drive([(500, 190), (500, 0), (1090, 0)], d, ms=11.5) for d in (0, 1)], **quiet)[1]
 
 
 def test_walks_and_other_areas_do_not_count(tmp_path):
@@ -193,7 +193,7 @@ def test_the_user_may_ask_for_more_drives(tmp_path, least):
     # the first route must not meet drives with the street, so each route is checked alone
     for route, kind in zip(routes, (gps.REVERSE, gps.STREET, gps.LINK)):
         for days, found in ((2, least == 2), (3, True)):
-            _, repairs, _ = gps.check(path, [drive(route, d, ms=8.0) for d in range(days)], least=least, **quiet)
+            _, repairs, _ = gps.check(path, [drive(route, d, ms=11.5) for d in range(days)], least=least, **quiet)
             assert [r.kind for r in repairs] == ([kind] if found else [])
 
 
@@ -625,6 +625,111 @@ def test_layer_zero_is_the_ground(tmp_path):
 def test_a_link_that_saves_next_to_nothing_is_not_sure(tmp_path):
     ways = {9: ([5, 60, 61, 62], {"highway": "residential"})}
     path = town(tmp_path / "a.osm", ways.items(), {60: (500, 30), 61: (540, 30), 62: (540, 18)}.items())
-    tracks = [drive([(500, 0), (500, 30), (540, 30), (540, 0), (1090, 0)], d, ms=8.0) for d in (0, 1)]
+    tracks = [drive([(500, 0), (500, 30), (540, 30), (540, 0), (1090, 0)], d, ms=11.5) for d in (0, 1)]
     _, repairs, _ = gps.check(path, tracks, **quiet)
     assert all(r.note for r in repairs)
+
+
+FACING = {9: ([5, 60], {"highway": "residential"}), 8: ([61, 25], {"highway": "residential"})}
+FACING_NODES = {60: (500, 135), 61: (500, 165)}
+ACROSS = [(110, 0), (500, 0), (500, 300), (1090, 300)]
+
+
+def test_one_gap_between_two_street_ends_is_one_link(tmp_path):
+    path = town(tmp_path / "a.osm", FACING.items(), FACING_NODES.items())
+    _, repairs, _ = gps.check(path, [drive(ACROSS, d) for d in (0, 1)], **quiet)
+    assert [(r.kind, r.sure, r.drives) for r in repairs] == [(gps.LINK, True, 2)]
+    assert applied(tmp_path, path, *repairs)[-1][2] == [60, 61]
+
+
+@pytest.mark.parametrize("tags, note", [({"route": "ferry"}, gps.FERRY), ({"railway": "rail"}, gps.RAIL)])
+def test_a_ferry_or_a_railway_in_the_gap_is_no_sure_link(tmp_path, tags, note):
+    refs, nodes = ([60, 61], {}) if "route" in tags else ([62, 63], {62: (400, 150), 63: (600, 150)})
+    path = town(tmp_path / "a.osm", {**FACING, 7: (refs, tags)}.items(), {**FACING_NODES, **nodes}.items())
+    assert notes(gps.check(path, [drive(ACROSS, d) for d in (0, 1)], **quiet)[1]) == [(gps.LINK, note)]
+
+
+def test_a_gap_that_was_walked_is_no_sure_link(tmp_path):
+    path = town(tmp_path / "a.osm", FACING.items(), FACING_NODES.items())
+    tracks = []
+    for d in (0, 1):
+        ride, walk = drive(ACROSS[:2] + [(500, 125)], d).points, drive([(500, 125), (500, 250)], d, ms=1.5).points
+        tracks.append(gps.Track(gps.OWN, None, ride + [(t - walk[0][0] + ride[-1][0] + 1, x, y) for t, x, y in walk]))
+    assert not [r for r in gps.check(path, tracks, **quiet)[1] if r.sure]
+
+
+def test_a_link_does_not_end_in_the_middle_of_a_bridge(tmp_path):
+    up = {"bridge": "yes", "layer": "1"}
+    ways = {9: ([50, 51], {"highway": "tertiary", **up}), 8: ([52, 53], {"highway": "tertiary", **up})}
+    nodes = {50: (300, 150), 51: (800, 150), 52: (550, 400), 53: (550, 175)}
+    route = [(550, 390), (550, 150), (790, 150)]
+    _, repairs, _ = gps.check(town(tmp_path / "a.osm", ways.items(), nodes.items()), [drive(route, d) for d in (0, 1)], **quiet)
+    assert not [r for r in repairs if r.kind == gps.LINK]
+
+
+@pytest.mark.parametrize("tag, value", [("oneway:bus", "no"), ("oneway:conditional", "-1 @ (Mo-Fr 06:00-10:00)"),
+                                        ("busway", "opposite_lane"), ("lanes:psv:backward", "1")])
+def test_a_street_that_some_may_use_against_its_direction_is_not_sure(tmp_path, tag, value):
+    path = town(tmp_path / "a.osm", {2: (NORTH, {"highway": "tertiary", "oneway": "yes", tag: value})}.items())
+    back = [(1090, 300), (110, 300)]
+    assert notes(gps.check(path, [drive(back, d) for d in (0, 1)], **quiet)[1]) == [(gps.REVERSE, gps.OTHERS)]
+
+
+def test_a_fast_bicycle_proves_nothing(tmp_path):
+    rides = [drive(route, d, ms=8.0) for route in ([(1090, 300), (110, 300)], ALONG) for d in (0, 1)]
+    path = town(tmp_path / "a.osm")
+    for tracks in (rides[:2], rides[2:]):
+        assert notes(gps.check(path, tracks, **quiet)[1])[0][1] == gps.SLOW
+
+
+@pytest.mark.parametrize("tags", [{"railway": "tram"}, {"highway": "bus_guideway"}])
+def test_rails_are_no_street(tmp_path, tags):
+    path = town(tmp_path / "a.osm", {9: ([50, 51], tags)}.items(), {50: (550, 0), 51: (550, 300)}.items())
+    assert notes(gps.check(path, BY_THE_NEW_STREET, **quiet)[1]) == [(gps.STREET, gps.RAIL)]
+
+
+@pytest.mark.parametrize("highway, note", [("primary", gps.CROSSES), ("residential", None)])
+def test_a_street_across_a_main_road_may_be_a_flyover(tmp_path, highway, note):
+    path = town(tmp_path / "a.osm", {9: ([50, 51], {"highway": highway})}.items(), {50: (300, 150), 51: (800, 150)}.items())
+    assert notes(gps.check(path, BY_THE_NEW_STREET, **quiet)[1]) == [(gps.STREET, note)]
+
+
+def test_the_old_line_of_a_street_that_was_moved_is_not_sure(tmp_path):
+    ways = {9: ([5, 50, 51, 25], {"highway": "tertiary", "oneway": "-1"})}
+    path = town(tmp_path / "a.osm", ways.items(), {50: (505, 30), 51: (505, 270)}.items())
+    text = open(path).read()
+    tracks = [drive([(110, 0), (550, 0), (550, 300), (1090, 300)], d) for d in (0, 1)]
+    assert notes(gps.check(path, tracks, **quiet)[1]) == [(gps.STREET, None)]
+    open(path, "w").write(text.replace("<way id='9'>", "<way id='9' timestamp='2030-01-01T00:00:00Z'>"))
+    assert notes(gps.check(path, tracks, **quiet)[1]) == [(gps.STREET, gps.EDITED_BESIDE)]
+
+
+def test_new_streets_join_each_other(tmp_path):
+    path = town(tmp_path / "a.osm")
+    one, other = street((400, 0), (400, 300)), street((300, 150), (600, 150))
+    said = []
+    got = applied(tmp_path, path, one, other, street((600, 153), (600, 300)), street((400, 300), (400, 0)), said=said)
+    assert len(got[-1][2]) == 3 and got[-1][2][1] == got[-2][2][1]           # a junction where they cross
+    assert got[-3][2][0] == got[-2][2][-1]                                  # and where one begins at the end of the other
+    assert said == ["1 missing streets and links are already in the file",
+                    "1 ends of new streets meet no street within 10 m on the ground. Cars reach a new street only through "
+                    "an end that meets one"]
+    ways, ids, lons, lats = E.read_osm(str(tmp_path / "out.osm"), **quiet)
+    assert {r for w in ways for r in w[2]} <= set(ids.tolist())
+
+
+def test_two_repairs_at_one_place_share_the_junction(tmp_path):
+    got = applied(tmp_path, town(tmp_path / "a.osm"), street((550, 0), (550, 100)), street((551, 0), (551, -100)))
+    assert got[-1][2][0] == got[-2][2][0] and len(got[1][2]) == len(MAIN) + 1
+
+
+def test_the_whole_world_is_refused_at_once():
+    with pytest.raises(ValueError, match="smaller extent"):
+        gps.read_mapillary((-179, -85, 179, 85), "x", fetch=None, log=quiet["log"])
+
+
+def test_a_repaired_file_is_not_merged_again(tmp_path):
+    applied(tmp_path, town(tmp_path / "a.osm"), street((550, 0), (550, 300)))
+    with pytest.raises(ValueError, match="Merge into the original"):
+        merge.merge_file(str(tmp_path / "out.osm"), str(tmp_path / "m.osm"),
+                         [([at(700, 0), at(700, 300)], {"highway": "residential"})], **quiet)

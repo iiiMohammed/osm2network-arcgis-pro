@@ -42,7 +42,7 @@ def write_town(path):
         f.write("</osm>\n")
 
 
-def write_gpx(path, corners, day, ms=10.0, place=at):
+def write_gpx(path, corners, day, ms=12.5, place=at):
     t, points = TODAY - dt.timedelta(days=day), []
     for a, b in zip(corners, corners[1:]):
         n = max(1, int(math.dist(a, b) / ms))
