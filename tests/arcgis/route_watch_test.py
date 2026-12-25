@@ -85,7 +85,7 @@ def refused(name, wanted, still, run):
     check(name, wanted in got and arcpy.Exists(still), got[-300:])
 
 
-def safety(gdb, nd, trips, saved):
+def safety(gdb, nd, osm, trips, saved):
     """Inputs and outputs that went wrong before. Some outputs go to the functions behind the tools, because ArcGIS Pro
     itself refuses them in a tool dialog."""
     tb = arcpy.osm2network
@@ -116,6 +116,27 @@ def safety(gdb, nd, trips, saved):
     ends = {r["trip"]: (r["from_lon"], r["from_lat"]) for r in rows(saved) if r["travel_mode"] == "Driving"}
     gaps = {r["trip"]: round(E.haversine(r["from_lon"], r["from_lat"], *ends[r["trip"]]), 2) for r in rows(out)}
     check("safety: trips in another datum", len(gaps) == len(ends) and max(gaps.values()) < 2, (change[0], gaps))
+
+    # a network in the local datum: trips drawn on its own roads start and end on them
+    other = new_gdb(os.path.dirname(gdb), "local.gdb")
+    tb.CreateOSMNetworkDataset(osm, other, "OSM", "OSM_ND", local, keep_connected=False)
+    network = os.path.join(other, "OSM")
+    arcpy.env.workspace = network
+    road = os.path.join(network, arcpy.ListFeatureClasses(feature_type="Polyline")[0])
+    arcpy.env.workspace = None
+    with arcpy.da.SearchCursor(road, ["SHAPE@"]) as cur:
+        ends = sorted((p.X, p.Y) for (s,) in cur for p in (s.firstPoint, s.lastPoint))
+    a, b = arcpy.Point(*ends[0]), arcpy.Point(*ends[-1])
+    onroad = os.path.join(other, "OnRoad")
+    arcpy.management.CreateFeatureclass(other, "OnRoad", "POLYLINE", spatial_reference=local)
+    with arcpy.da.InsertCursor(onroad, ["SHAPE@"]) as cur:
+        cur.insertRow([arcpy.Polyline(arcpy.Array([a, b]), local)])
+    out = os.path.join(other, "SavedOnRoad")
+    tb.SaveTestRoutes(os.path.join(network, "OSM_ND"), out, onroad)
+    route = rows(out)[0]["shape"]
+    gaps = [round(((p.X - q.X) ** 2 + (p.Y - q.Y) ** 2) ** 0.5, 2)
+            for p, q in ((route.firstPoint, a), (route.lastPoint, b))]
+    check("safety: a network in another datum", max(gaps) < 2, gaps)
 
     drawn = os.path.join(gdb, "Drawn")
     arcpy.management.CopyFeatures(saved, drawn)
@@ -173,7 +194,7 @@ def town(work):
     inner = [polyline([at(1000, 0), at(2000, 0)])]
     check("town: same network", compare(nd, saved, gdb, "same")[:3] == ((0, 0), [], []), "no change")
 
-    only = safety(gdb, nd, trips, saved)
+    only = safety(gdb, nd, files["whole"], trips, saved)
 
     tb.UpdateOSMNetworkDataset(nd, files["slow"], keep_connected=False)
     counts, lines, places, _ = compare(nd, saved, gdb, "slow")

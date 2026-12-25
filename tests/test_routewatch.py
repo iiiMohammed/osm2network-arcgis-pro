@@ -182,6 +182,15 @@ def test_broken_trips_that_were_not_searched_are_named():
     assert W.locate_broken(rows[:1], lambda pairs: [None] * len(pairs)) == rows[:1]
 
 
+def test_a_slower_part_does_not_explain_a_broken_trip():
+    # every part has a route, one of them a bit slower: the cause is something else
+    c = W.compare(STRAIGHT, None)
+
+    def solve(pairs):
+        return [9.0 if xy(a)[0] < 700 < xy(b)[0] else 0.0 for a, b in pairs]
+    assert W.locate_broken([c], solve) == [c] and len(c.spot) == len(STRAIGHT)
+
+
 def test_locate_does_not_guess_when_nothing_has_a_route():
     c = W.compare(STRAIGHT, None)
     W.locate_broken([c], lambda pairs: [None] * len(pairs))

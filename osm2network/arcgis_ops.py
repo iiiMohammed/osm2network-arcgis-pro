@@ -1343,16 +1343,19 @@ def _random_trips(nd, mode_name, count, seed):
     return [(points[a], points[b]) for a, b in W.pick_trips(points, count, seed)]
 
 
-def _own_trips(layer, name_field, modes):
+def _own_trips(nd, layer, name_field, modes):
     """[(name, travel mode, start, end)] from a line layer: each line runs from the start to the end of a trip.
 
     The result of Save Test Routes keeps its names, travel modes and exact ends. A line that was drawn into it later
-    is used as drawn.
+    is used as drawn. Trips in the datum of the network go back to longitude and latitude the way the roads came
+    (projectAs without a transformation); trips in another datum need the transformation of that datum.
     """
+    datums = [arcpy.Describe(item).spatialReference.GCS.name for item in (layer, nd)]
+    as_roads = datums[0] == datums[1]
     saved = has_fields(layer, [f[0] for f in TRIP_FIELDS])
     fields = ["OID@", "SHAPE@"] + ([f[0] for f in TRIP_FIELDS[:6]] if saved else [name_field] if name_field else [])
     out, used, empty = [], set(), 0
-    with arcpy.da.SearchCursor(layer, fields, **_in_wgs84(layer)) as cur:
+    with arcpy.da.SearchCursor(layer, fields, **({} if as_roads else _in_wgs84(layer))) as cur:
         for oid, shape, *more in cur:
             if saved and more[1] and None not in more[2:]:
                 out.append((more[0] or "Trip %d" % oid, more[1], tuple(more[2:4]), tuple(more[4:6])))
@@ -1364,6 +1367,7 @@ def _own_trips(layer, name_field, modes):
             if name in used:
                 name = "%s (%d)" % (name, oid)
             used.add(name)
+            shape = shape.projectAs(arcpy.SpatialReference(4326)) if as_roads else shape
             ends = [(p.X, p.Y) for p in (shape.firstPoint, shape.lastPoint)]
             out += [(name, mode, ends[0], ends[1]) for mode in ([more[1]] if saved and more[1] else modes)]
     if empty:
@@ -1455,7 +1459,7 @@ def save_test_routes(nd, out_routes, trips=None, name_field=None, travel_modes=(
         if trips:
             if _would_replace(out_routes, arcpy.Describe(trips).catalogPath):
                 raise arcpy.ExecuteError("Choose another output name. Your trips are not overwritten.")
-            wanted = _own_trips(trips, name_field, travel_modes)
+            wanted = _own_trips(nd, trips, name_field, travel_modes)
             modes = _travel_modes(nd, sorted({t[1] for t in wanted}))
         else:
             modes = _travel_modes(nd, travel_modes)

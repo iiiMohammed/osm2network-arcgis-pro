@@ -48,7 +48,12 @@ class Place(object):
 
     @property
     def least(self):
-        """Minutes that a part of the stretch must lose to count as the cause: a third of the smallest loss."""
+        """Minutes that a part of the stretch must lose to count as the cause: a third of the smallest loss.
+
+        Where every trip is broken, only a part without a route explains it.
+        """
+        if all(c.kind == BROKEN for c in self.members):
+            return math.inf
         lost = [c.minutes for c in self.members if c.minutes and c.minutes > 0]
         return max(0.1, min(lost) / 3.0) if lost else 0.1
 
@@ -350,7 +355,7 @@ def locate_broken(changes, solve, rounds=2, batch=10, most=200):
         now, left = left[:batch], left[batch:]
         asked += len(now)
         spots = []
-        for c, span in zip(now, _search([(c.before, 0.1) for c in now], solve, rounds)):
+        for c, span in zip(now, _search([(c.before, math.inf) for c in now], solve, rounds)):
             if span:
                 c.spot = c.before[math.floor(span[0]):math.ceil(span[1]) + 1]
                 spots.append(c.spot)

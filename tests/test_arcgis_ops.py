@@ -637,7 +637,25 @@ def test_the_error_of_a_failed_solve_is_shown(ops):
     assert "Walking" in text and "evaluator failed" in text
 
 
+def _datums(ops, **names):
+    """Give each path a coordinate system of the named datum."""
+    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(
+        extent=None, spatialReference=SimpleNamespace(name=names[path], GCS=SimpleNamespace(name=names[path])))
+
+
+def test_own_trips_in_the_datum_of_the_network_go_the_way_of_the_roads(ops):
+    ops.has_fields = lambda *_: False
+    _datums(ops, layer="Ain el Abd", nd="Ain el Abd")
+    shape = MagicMock(pointCount=2)
+    shape.projectAs.return_value = SimpleNamespace(firstPoint=SimpleNamespace(X=1.0, Y=2.0),
+                                                   lastPoint=SimpleNamespace(X=3.0, Y=4.0))
+    ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = [(1, shape)]
+    assert ops._own_trips("nd", "layer", None, ["Driving"]) == [("Trip 1", "Driving", (1.0, 2.0), (3.0, 4.0))]
+    assert ops.arcpy.da.SearchCursor.call_args.kwargs == {} and len(shape.projectAs.call_args.args) == 1
+
+
 def test_own_trips_get_names_for_every_travel_mode(ops):
+    _datums(ops, layer="Ain el Abd", nd="WGS 84")
     ops.has_fields = lambda *_: False
 
     def drawn(x):
@@ -645,7 +663,7 @@ def test_own_trips_get_names_for_every_travel_mode(ops):
                                lastPoint=SimpleNamespace(X=x + 1, Y=2.0))
     ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = [
         (1, drawn(5.0), "Ambulance"), (2, drawn(6.0), "Ambulance"), (3, None, "Lost"), (4, drawn(7.0), None)]
-    trips = ops._own_trips("layer", "label", ["Driving", "Walking"])
+    trips = ops._own_trips("nd", "layer", "label", ["Driving", "Walking"])
     assert [t[:2] for t in trips] == [(n, m) for n in ("Ambulance", "Ambulance (2)", "Trip 4")
                                       for m in ("Driving", "Walking")]
     assert trips[0][2:] == ((5.0, 1.0), (6.0, 2.0))
@@ -654,11 +672,12 @@ def test_own_trips_get_names_for_every_travel_mode(ops):
 
 
 def test_a_line_drawn_into_the_saved_routes_is_a_new_trip(ops):
+    _datums(ops, layer="Ain el Abd", nd="WGS 84")
     ops.has_fields = lambda *_: True
     line = SimpleNamespace(pointCount=2, firstPoint=SimpleNamespace(X=7.0, Y=1.0), lastPoint=SimpleNamespace(X=8.0, Y=2.0))
     ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = [
         (1, line, "A", "Cycling", 5.0, 1.0, 6.0, 2.0), (2, line) + (None,) * 6, (3, line, "B", "Walking") + (None,) * 4]
-    assert ops._own_trips("layer", None, ["Driving"]) == [
+    assert ops._own_trips("nd", "layer", None, ["Driving"]) == [
         ("A", "Cycling", (5.0, 1.0), (6.0, 2.0)), ("Trip 2", "Driving", (7.0, 1.0), (8.0, 2.0)),
         ("B", "Walking", (7.0, 1.0), (8.0, 2.0))]
 
@@ -675,10 +694,11 @@ def test_compare_leaves_out_lines_that_were_never_solved(ops):
 
 
 def test_saved_trips_keep_their_travel_mode_and_ends(ops):
+    _datums(ops, layer="Ain el Abd", nd="WGS 84")
     ops.has_fields = lambda *_: True
     ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = [
         (1, None, "A", "Cycling", 5.0, 1.0, 6.0, 2.0)]
-    assert ops._own_trips("layer", None, ["Driving"]) == [("A", "Cycling", (5.0, 1.0), (6.0, 2.0))]
+    assert ops._own_trips("nd", "layer", None, ["Driving"]) == [("A", "Cycling", (5.0, 1.0), (6.0, 2.0))]
 
 
 def test_test_routes_never_replace_their_input(ops):
