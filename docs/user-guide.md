@@ -344,7 +344,8 @@ How it decides:
   could reach it otherwise or when it is one-way: a one-way street cannot end nowhere. Any other loose
   end may be a real dead end, with a wall or a gate, so the link is only suggested. **Output Links of
   Loose Ends** draws every link with its `status`, `gap_m` and `reason`. If you know that your layer stops
-  short of its junctions, choose `Join all`. A link never crosses a street or a median, and never meets
+  short of its junctions, choose `Join all`. A link never crosses a street or a median, also when your
+  street already stops in the middle of a divided road, and never meets
   a bridge, a tunnel, a motorway or a trunk road. A wall, building, railway or water that
   OpenStreetMap has in between stops the join, and `reason` names it. Many walls are not in OpenStreetMap,
   so look at the joins before you rely on them.

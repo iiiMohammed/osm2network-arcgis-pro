@@ -1782,6 +1782,30 @@ def _join_gaps(ways, closed_off, ids, node_xy, new_nodes, opt, rep, blocks):
     found = gaps.find(ways, at, ends, opt.report_m, is_car, is_closed)
     groups = _Groups(ways)
     line_of = dict(zip((w[0] for w in ways if w[0] < 0), rep["new_ways"]))
+    sides = defaultdict(list)       # node -> the one-way streets there, as (way, direction)
+    for w, (_, tags, refs) in enumerate(ways):
+        flow = {"FT": 1, "TF": -1}.get(rules.oneway(tags), 0) if is_car(tags) else 0
+        for a, b in zip(refs, refs[1:]) if flow else ():
+            p, q = at(a), at(b)
+            if p is not None and q is not None:
+                d = (np.array(q) - p) * flow
+                d = d / max(float(np.hypot(*d)), 1e-9)
+                sides[a].append((w, d))
+                sides[b].append((w, d))
+
+    def in_median(g):
+        """Does the street cross one side of a divided road just before it stops, and point at the other side?"""
+        w, seg, _ = g.target
+        far = [d for v, d in sides.get(ways[w][2][seg], ()) if v == w]
+        refs, back = ways[g.way][2] if g.end == 0 else ways[g.way][2][::-1], 0.0
+        for a, b in zip(refs, refs[1:]) if far else ():
+            back += float(np.hypot(*(np.array(at(b)) - at(a))))
+            if back + g.gap > opt.divided_major_m:
+                break
+            if any(v not in (w, g.way) and d @ e < -0.8 for v, d in sides.get(b, ()) for e in far):
+                return True
+        return False
+
     between = blocks([g.point for g in found if g.why is None and g.gap <= opt.join_m] if opt.join != "none" else [])
     puts, extend, done = defaultdict(list), {}, set()
     for g in sorted((g for g in found if g.why is None), key=lambda g: (g.gap, g.node)):
@@ -1792,7 +1816,7 @@ def _join_gaps(ways, closed_off, ids, node_xy, new_nodes, opt, rep, blocks):
         apart = groups.top(g.node) != groups.top(refs[seg])
         reason = ("not connected otherwise" if apart else
                   "one-way street" if rules.oneway(ways[g.way][1]) != "B" else None)
-        wall = between(g.point, g.place) if g.gap <= opt.join_m else None
+        wall = "median in between" if in_median(g) else between(g.point, g.place) if g.gap <= opt.join_m else None
         reason = wall or reason
         joined = not wall and g.gap <= opt.join_m and (opt.join == "all" or opt.join == "needed" and bool(reason))
         n = line_of.get(ways[g.way][0])

@@ -792,3 +792,16 @@ def test_the_part_of_a_way_in_a_parcel_does_not_count_its_holes():
                                        ("سكني تجاري", "Building plot"), ("شارع سكني", "Unknown"), ("X7", "Unknown")])
 def test_the_use_of_a_parcel_is_proposed_from_its_words(value, use):
     assert parcels.guess(value) == use
+
+
+@pytest.mark.parametrize("tags", [STREET, {"highway": "residential", "oneway": "yes"}])
+@pytest.mark.parametrize("join", ["needed", "all"])
+def test_a_street_that_stops_in_the_median_is_not_joined_to_the_far_side(tags, join):
+    side = {"highway": "primary", "oneway": "yes"}
+    streets = [(1, side, [(0, -10), (600, -10)]), (2, side, [(600, 10), (0, 10)])]
+    _, (ways, _, _, _, rep) = run(streets, [([(100, 150), (100, 0)], tags)], join=join)
+    assert joined(ways, rep) == {2} and [link[2:4] for link in rep["links"]] == [(False, "median in between")]
+    # two sides of a road in the same direction, or an ordinary street further back, are no median
+    streets[0] = (1, side, [(600, -10), (0, -10)])
+    _, (ways, _, _, _, rep) = run(streets, [([(100, 150), (100, 0)], tags)], join="all")
+    assert joined(ways, rep) == {1, 2}
