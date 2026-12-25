@@ -20,6 +20,7 @@ All notable changes are listed here. The format follows
   or a point layer), or with the image positions of Mapillary and your own access token. It shows which
   streets drives confirm and proposes repairs: wrong one-way directions, missing links and missing streets.
   You choose how many drives a repair needs. Turn on **Repair the Streets** to write a repaired copy, or choose the proposals yourself with **Apply GPS Repairs**.
+- **Merge Streets With OSM** keeps the time of the last edit of the ways that it changes.
 - **Solve OD Cost Matrix in Parallel** finds the exact time and distance between all origins and
   destinations. It shares the origins between processes and gives the results of one solve.
 - Driving directions show exit numbers, route numbers and destinations from the OSM `destination`,

@@ -16,6 +16,7 @@ numpy only, no ArcGIS dependency.
 """
 from collections import defaultdict
 from datetime import datetime, timezone
+import heapq
 import math
 import os
 import re
@@ -48,10 +49,13 @@ SIDE_M = 8.0            # a wrong direction: the drives must lie on the street, 
 SAME_M = 12.0           # drives this close and parallel are on the same missing street
 STREET_M = 60.0         # shortest missing street
 JOIN_M = 30.0           # the end of a missing street joins a street up to this far
+GAIN = 1.1              # a missing street is of use when the way along the streets is longer by this
 LINK_M = 40.0           # longest missing link
 WELD_M = 3.0            # an existing point this close is the junction
 AREA_M = 40.0           # roadworks this close are named in the note
 ROADWORKS = "roadworks in OSM"
+CLOSED = "the street goes on, closed to cars"
+NO_GAIN = "existing streets are as short"
 ONE_PERSON = "all drives are of one Mapillary user"
 NO_NEW_JUNCTION = {"motorway", "motorway_link", "trunk"}
 
@@ -346,11 +350,51 @@ class _Streets(object):
         for e in self.edges:
             for n in e.ends:
                 roads[n] += 1
+        self.after = None   # for way_along()
         self.dead = {}      # node at which a street just ends -> (edge, its place)
         for k, e in enumerate(self.edges):
             for n, p in zip(e.ends, (lines[k][0], lines[k][-1])):
                 if roads[n] == 1:
                     self.dead[n] = (k, p)
+
+    def way_along(self, start, end, limit):
+        """Whether cars get from one place on the streets to another within limit metres. A place: (segment, part)."""
+        if self.after is None:
+            self.after = defaultdict(list)
+            first = np.flatnonzero(np.r_[True, np.diff(self.edge) > 0])
+            self.along = np.concatenate([np.r_[0.0, np.cumsum(np.hypot(*np.diff(c, axis=0).T))[:-1]] for c in self.lines])
+            for e, k in enumerate(first):
+                (a, b), m = self.edges[e].ends, float(self.length[e])
+                if self.ft[k]:
+                    self.after[a].append((b, m))
+                if self.tf[k]:
+                    self.after[b].append((a, m))
+        (s, p), (t, q) = start, end
+        e, g = self.edge[s], self.edge[t]
+        size = np.hypot(*(self.segs[[s, t], 2:] - self.segs[[s, t], :2]).T)
+        x, y = float(self.along[s] + p * size[0]), float(self.along[t] + q * size[1])
+        if e == g and abs(y - x) <= limit and (self.ft[s] if y >= x else self.tf[s]):
+            return True
+        (a, b), (c, d) = self.edges[e].ends, self.edges[g].ends
+        todo = ([(float(self.length[e]) - x, b)] if self.ft[s] else []) + ([(x, a)] if self.tf[s] else [])
+        goal = {}
+        for n, m, may in ((c, y, self.ft[t]), (d, float(self.length[g]) - y, self.tf[t])):
+            if may:
+                goal[n] = min(m, goal.get(n, math.inf))
+        heapq.heapify(todo)
+        done = set()
+        while todo:
+            m, n = heapq.heappop(todo)
+            if m > limit:
+                return False
+            if n in done:
+                continue
+            done.add(n)
+            if m + goal.get(n, math.inf) <= limit:
+                return True
+            for other, more in self.after[n]:
+                heapq.heappush(todo, (m + more, other))
+        return False
 
     def on(self, points, dirs):
         """Per point the segment of a street that may be driven in this direction, or -1, and its distance."""
@@ -366,28 +410,34 @@ class _Streets(object):
         return seg, dist
 
 
-def _areas(path, plane):
-    """Segments of roads that are being built and rings of car parks: a drive there is no missing street."""
+def _areas(path, net):
+    """What explains a drive without a street: segments of roads that are being built, rings of car parks, and
+    the ends of streets where a way that is closed to cars goes on."""
     rd = E._reader(path)
-    works, parks = [], []
+    works, parks, closed, open_to = [], [], set(), set(net.way.tolist())
 
     def keep(t):
         return t.get("highway") in ("construction", "proposed") or t.get("construction") not in (None, "no", "minor") or (
             t.get("amenity") == "parking")
-    ways = list(rd.read_ways(path, keep))
+    ways = []
+    for w in rd.read_ways(path, lambda t: "highway" in t or keep(t)):
+        if w[0] not in open_to and "highway" in w[1]:
+            closed.update(n for n in w[2] if n in net.dead)
+        if keep(w[1]):
+            ways.append(w)
     at = {}
     for ids, lons, lats in rd.read_nodes(path, {r for w in ways for r in w[2]}) if ways else ():
         at.update(zip(ids, zip(lons, lats)))
     for _, tags, refs in ways:
         c = [at[r] for r in refs if r in at]
         if len(c) > 1:
-            c = plane.xy(c)
+            c = net.plane.xy(c)
             if tags.get("amenity") == "parking":
                 if len(c) > 3:
                     parks.append(c)
             else:
                 works.append(np.hstack([c[:-1], c[1:]]))
-    return _Index(np.concatenate(works)) if works else None, parks
+    return _Index(np.concatenate(works)) if works else None, parks, closed
 
 
 def _edited(path, wanted):
@@ -512,13 +562,13 @@ def check(path, tracks, log=print, least=DRIVES):
     streets = _evidence(net, st, *ways)
     report["street_km"] = float(net.length.sum() / 1000)
     report["driven_km"] = float(sum(net.length[r["edge"]] for r in streets) / 1000)
-    works, parks = _areas(path, net.plane)
+    works, parks, closed = _areas(path, net)
     repairs = []
     # your own drives first: a proposal needs enough drives of one source, because the sources have different terms
     for source, mine in ((OWN, st.own), (MAPILLARY, ~st.own)):
         if mine.any():
             repairs += _directions(net, st, ways, against, dist, mine, source, repairs, least)
-            repairs += _links(net, st, seg, mine, source, repairs, works, least)
+            repairs += _links(net, st, seg, mine, source, repairs, works, closed, least)
             repairs += _missing(net, st, (seg < 0) & (against < 0), far, mine, source, repairs, works, parks, least)
     edited = _edited(path, {r.osm_id for r in repairs if r.osm_id is not None})
     for r in repairs:
@@ -585,12 +635,12 @@ def _directions(net, st, ways, against, dist, mine, source, known, least):
     return out
 
 
-def _links(net, st, seg, mine, source, known, works, least):
+def _links(net, st, seg, mine, source, known, works, closed, least):
     """Places where drives go on from a street that just ends onto another street."""
     if not net.dead:
         return []
     ends = np.array([p for _, p in net.dead.values()])
-    owner = [k for k, _ in net.dead.values()]
+    nodes, owner = list(net.dead), [k for k, _ in net.dead.values()]
     near = _Index(np.hstack([ends - (0.05, 0), ends + (0.05, 0)]))
     found = defaultdict(lambda: ({}, {}))
     k = np.flatnonzero((seg >= 0) & mine[st.drive])
@@ -626,6 +676,8 @@ def _links(net, st, seg, mine, source, known, works, least):
         note = ONE_PERSON if st.one_person(set(a) | set(b)) else None
         if works is not None and works.nearest(np.array([ends[n], spot]), AREA_M)[0].max() >= 0:
             note = ROADWORKS
+        elif nodes[n] in closed:
+            note = CLOSED
         out.append(Repair(LINK, source, line, osm_id=int(net.way[owner[n]]), name=net.names[owner[n]], drives=len(a),
                           back=len(b), against=0, last=_date(max(st.day[d] for d in set(a) | set(b))), joins=2, note=note))
     return out
@@ -692,9 +744,9 @@ def _missing(net, st, loose, far, mine, source, known, works, parks, least):
         bw = [d for d in set().union(*(back[i] for i in q)) if sum(d in back[i] for i in q) >= len(q) / 2]
         if len(set(fw) | set(bw)) < least:
             continue
-        line, joins = _join(net, line)
+        line, joins, spots = _join(net, line)
         line = _simplify(line, 2.0)
-        if np.hypot(*np.diff(line, axis=0).T).sum() < STREET_M:
+        if _length(line) < STREET_M:
             continue
         note = None
         if works is not None and (works.nearest(points[q], AREA_M)[0] >= 0).mean() > 0.3:
@@ -706,6 +758,8 @@ def _missing(net, st, loose, far, mine, source, known, works, parks, least):
         elif joins == 1 and not (fw and bw and len(set(fw) | set(bw)) >= 3):
             # driven one way only, it would lead no trip anywhere
             note = "only one end meets a street"
+        elif joins == 2 and net.way_along(*(spots if fw else spots[::-1]), GAIN * _length(line)):
+            note = NO_GAIN
         elif st.one_person(set(fw) | set(bw)):
             note = ONE_PERSON
         done.append(line)
@@ -714,6 +768,10 @@ def _missing(net, st, loose, far, mine, source, known, works, parks, least):
         out.append(Repair(STREET, source, net.plane.lonlat(line), drives=len(fw), back=len(bw), against=0,
                           last=_date(max(st.day[d] for d in set(fw) | set(bw))), joins=joins, note=note))
     return out
+
+
+def _length(line):
+    return float(np.hypot(*np.diff(line, axis=0).T).sum())
 
 
 def _longest(ok, length):
@@ -734,7 +792,7 @@ def _longest(ok, length):
 
 
 def _join(net, line):
-    """Lead both ends to the street there. Returns the line and the number of joined ends."""
+    """Lead both ends to the street there. Returns the line, the number of joined ends and (segment, part of it) of both."""
     open_to = np.array([net.highway[e] not in NO_NEW_JUNCTION for e in net.edge])
     seg, dist, pos = net.index.nearest(line[[0, -1]], JOIN_M, ok=open_to)
     joins, spots = 0, []
@@ -746,7 +804,7 @@ def _join(net, line):
         line, joins = np.vstack([spots[0], line]), joins + 1
     if spots[1] is not None:
         line, joins = np.vstack([line, spots[1]]), joins + 1
-    return line, joins
+    return line, joins, list(zip(seg.tolist(), pos.tolist()))
 
 
 def _simplify(line, tolerance):

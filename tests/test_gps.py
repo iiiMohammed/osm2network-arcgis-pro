@@ -124,6 +124,26 @@ def test_a_link_beside_roadworks_is_not_sure(tmp_path):
     assert [(r.kind, r.note, r.sure) for r in repairs] == [(gps.LINK, gps.ROADWORKS, False)]
 
 
+def test_a_street_that_goes_on_closed_to_cars_is_no_sure_link(tmp_path):
+    ways = {9: ([60, 61], {"highway": "residential"}), 8: ([60, 5], {"highway": "residential", "access": "no"})}
+    path = town(tmp_path / "a.osm", ways.items(), {60: (500, 25), 61: (500, 200)}.items())
+    _, repairs, _ = gps.check(path, [drive([(500, 190), (500, 0), (1090, 0)], d, ms=8.0) for d in (0, 1)], **quiet)
+    assert [(r.kind, r.note, r.sure) for r in repairs] == [(gps.LINK, gps.CLOSED, False)]
+
+
+@pytest.mark.parametrize("oneway, note", [(None, gps.NO_GAIN), ("yes", gps.NO_GAIN), ("-1", None)])
+def test_a_street_beside_one_that_is_as_short_is_not_sure(tmp_path, oneway, note):
+    tags = {"highway": "residential", **({"oneway": oneway} if oneway else {})}
+    path = town(tmp_path / "a.osm", {9: ([5, 25], tags)}.items())
+    route = [(110, 0), (530, 0), (530, 300), (1090, 300)]
+    _, repairs, _ = gps.check(path, [drive(route, d) for d in (0, 1)], **quiet)
+    # 60 m more than the new street of 300 m is a gain; a new street that starts nearer gives none
+    assert [(r.kind, r.note) for r in repairs] == [(gps.STREET, None)]
+    route = [(500, 0), (500, 60), (525, 90), (525, 210), (500, 240), (500, 300), (1090, 300)]
+    _, repairs, _ = gps.check(path, [drive(route, d, ms=8.0) for d in (0, 1)], **quiet)
+    assert [r.note for r in repairs if r.kind == gps.STREET] == [note]
+
+
 @pytest.mark.parametrize("ways, sure", [([1, 1, 1], False), ([1, -1], False), ([1, 1, -1], True)])
 def test_a_street_with_one_end_must_be_driven_both_ways(tmp_path, ways, sure):
     route = [(110, 0), (550, 0), (550, 170)]
@@ -209,6 +229,11 @@ def test_a_street_that_was_edited_since_is_not_sure(tmp_path, year, sure, kind):
     assert gps._edited(path, {2}) == {2: when.timestamp()}
     _, repairs, _ = gps.check(path, [drive([(1090, 300), (110, 300)], d) for d in (0, 1)], **quiet)
     assert [r.sure for r in repairs] == [sure]
+    # a changed way keeps the time of its last edit in OSM
+    out = str(tmp_path / ("b." + kind))
+    gps.apply_repairs(path, out, repairs, **quiet)
+    assert rules.oneway({w[0]: w[1] for w in E.read_osm(out, **quiet)[0]}[2]) == "TF"
+    assert gps._edited(out, {2}) == {2: when.timestamp()}
 
 
 def _pbf(source, target, seconds):

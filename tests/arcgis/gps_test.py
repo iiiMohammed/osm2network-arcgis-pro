@@ -8,7 +8,7 @@
 
 Writes <work_folder>/gps_result.json. Exit code 0 means pass. Needs Network Analyst.
 """
-from datetime import datetime, timedelta, timezone
+import datetime as dt
 import json
 import math
 import os
@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from stations_test import REPO, WGS84, at, new_gdb  # noqa: E402
 from osm2network import gps  # noqa: E402
 
-TODAY = datetime.now(timezone.utc).replace(hour=8, minute=0, second=0, microsecond=0)
+TODAY = dt.datetime.now(dt.timezone.utc).replace(hour=8, minute=0, second=0, microsecond=0)
 
 
 def write_town(path):
@@ -43,11 +43,11 @@ def write_town(path):
 
 
 def write_gpx(path, corners, day, ms=10.0, place=at):
-    t, points = TODAY - timedelta(days=day), []
+    t, points = TODAY - dt.timedelta(days=day), []
     for a, b in zip(corners, corners[1:]):
         n = max(1, int(math.dist(a, b) / ms))
         for i in range(n):
-            t += timedelta(seconds=1)
+            t += dt.timedelta(seconds=1)
             points.append((t,) + tuple(place(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n)))
     with open(path, "w", encoding="utf-8") as f:
         f.write("<gpx version='1.1' xmlns='http://www.topografix.com/GPX/1/1'><trk><trkseg>%s</trkseg></trk></gpx>" % "".join(
@@ -112,7 +112,7 @@ def town(work):
         for path in gpx:
             day, trip = int(path[-5]), os.path.basename(path)
             for p in gps.read_gpx([path])[0].points:
-                when = datetime.fromtimestamp(p[0], timezone.utc).replace(tzinfo=None) + timedelta(days=day)
+                when = dt.datetime.fromtimestamp(p[0], dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(days=day)
                 cur.insertRow([arcpy.PointGeometry(arcpy.Point(*p[1:]), WGS84).projectAs(arcpy.SpatialReference(3857)),
                                when, trip, day])
     for least in (2, 3):
