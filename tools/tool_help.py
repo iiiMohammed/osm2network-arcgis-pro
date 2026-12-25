@@ -326,8 +326,7 @@ TOOLS = {
             "suggested. A passage without a path is in the review points.",
             "The tool works out how likely each match with an OpenStreetMap street is, from the distance, the angle, the "
             "length, the name, the class and your other lines. A match below 50% gives OpenStreetMap neither a name "
-            "nor a speed, and "
-            "is in the review points.",
+            "nor a speed. A line with such a match on more than half of its known part is in the review points.",
             "When you choose your layer, the tool proposes which field holds the name, class, direction and speed "
             "limit, and what your values mean in OpenStreetMap. Check both tables before you run it. Values without "
             "an OSM value are listed as warnings.",

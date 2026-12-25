@@ -1327,6 +1327,31 @@ def test_a_street_over_a_service_road_reaches_the_side_of_the_divided_road(stop,
     assert "ends in the median, joined to one side" in kinds(rep)
 
 
+@pytest.mark.parametrize("off", [0, 1.5])
+@pytest.mark.parametrize("beside,stop", [(14, 26), (14, 14), (18, 28), (24, 36), (14, None), (24, None)])
+@pytest.mark.parametrize("way", [1, -1])
+def test_a_one_way_service_road_is_not_the_side_of_the_divided_road(way, beside, stop, off):
+    one, top = {"highway": "primary", "oneway": "yes"}, 150 if stop else beside + 20
+    streets = [(1, one, [(-900, -7), (900, -7)]), (2, one, [(900, 7), (-900, 7)]),
+               (4, {"highway": "service", "oneway": "yes"}, [(-900, beside), (900, beside)][::way]),
+               (6, ROAD, [(-900, top), (0, top), (900, top)])]
+    streets += [(5, ROAD, [(0, top), (0, stop)])] if stop else []
+    ways, ids, lons, lats, rep = run(streets, [([(-900, off), (0, off), (900, off)], {"highway": "primary"}),
+                                               ([(-900, top), (0, top), (900, top)], ROAD),
+                                               ([(0, top), (0, off)], ROAD)])[1]
+    assert joined(ways, rep) - {5, 6} == ({2} if stop == beside else {2, 4})      # or it starts on the service road
+
+
+@pytest.mark.parametrize("off", [-9, -7.5])
+def test_a_line_beyond_the_far_side_of_a_divided_road_opens_no_median(off):
+    one = {"highway": "primary", "oneway": "yes"}
+    streets = [(1, one, [(-900, -7), (900, -7)]), (2, one, [(900, 7), (-900, 7)]),
+               (6, ROAD, [(-900, 60), (0, 60), (900, 60)])]
+    ways, ids, lons, lats, rep = run(streets, [([(-900, off), (0, off), (900, off)], {"highway": "primary"}),
+                                               ([(-900, 60), (0, 60), (900, 60)], ROAD), ([(0, 60), (0, off)], ROAD)])[1]
+    assert joined(ways, rep) == {2, 6}
+
+
 def test_a_result_without_streets_for_cars_still_counts_the_unconnected_ones():
     streets = [(1, {"highway": "residential", "motor_vehicle": "no"}, [(-300, 0), (300, 0)])]
     assert run(streets, [([(0, 0), (0, 200)], {"highway": "footway"})])[1][4]["not_connected"] == 0

@@ -368,7 +368,7 @@ How it decides:
   right place on OpenStreetMap: the tool does not move them.
 - Every match with an OpenStreetMap street gets a probability from the distance, the angle, the length, the
   name, the class and your other lines. The tool learns from your layer what each sign is worth. Below 50% your name
-  and speed are not used, and the place is in the review points.
+  and speed are not used. A line with such a match on more than half of its known part is in the review points.
 - One line in the middle of a divided road stands for both sides. The U-turns of OpenStreetMap stay. A new
   street that ends on that line is joined to the side it comes from, so that it opens no median, and the
   place is listed for review. At junctions of several one-way roads, check the new streets yourself.

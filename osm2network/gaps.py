@@ -165,11 +165,12 @@ def find(ways, at, ends, reach, is_car, is_closed, is_open=None):
         hit = (den != 0) & (t > 0.01) & (t <= reach) & (s >= 0) & (s <= 1)
         ahead = np.flatnonzero(hit & car[c])
         k = int(ahead[t[ahead].argmin()]) if len(ahead) else None
-        if best and k is not None and best[0] > t[k] and own[c[k], 0] != own[best[1], 0]:
-            # an end just behind a street: the link would cross that street
-            way, off = best[3] - p, a[k] - p
-            side = way[0] * np.array([off[1], off[1] + d[k][1]]) - way[1] * np.array([off[0], off[0] + d[k][0]])
-            if side[0] * side[1] < 0:
+        if best:        # an end just behind a street: the link would cross that street
+            way, a1, a2 = best[3] - p, a - p, a + d - p
+            s1, s2 = (way[0] * v[:, 1] - way[1] * v[:, 0] for v in (a1, a2))
+            e1, e2 = (d[:, 0] * v[:, 1] - d[:, 1] * v[:, 0] for v in (a1, a1 - way))
+            other = (own[c, 0] != own[best[1], 0]) & (own[c, 0] != w)
+            if (car[c] & other & (s1 * s2 < 0) & (e1 * e2 < 0)).any():
                 best = None
         if best and (k is None or best[0] <= t[k] + 1.0):
             gap.gap, g, r, gap.place, gap.angle = best

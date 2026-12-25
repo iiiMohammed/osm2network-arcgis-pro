@@ -1033,6 +1033,25 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                     return True
         return False
 
+    def near_side(found):
+        """The side that a street comes to first, of crossed one-way streets ordered from the user's one line outwards.
+
+        That is the innermost one: the others are service roads and ramps beside the road. If the line lies beyond the
+        far side, that side was crossed too, and the near side is the one that runs against it.
+        """
+        def road(g):
+            return ways[own[g]][1]["highway"], norm_name(ways[own[g]][1].get("name"))
+
+        g = found[0]
+        return next((h for h in found[1:] if road(h) == road(g) and
+                     (index.dir[g] * flow[g]) @ (index.dir[h] * flow[h]) < -0.8), g)
+
+    def crossed_sides(a, p, v):
+        """The one-way streets between a and p, a place v on the user's one line, from p outwards."""
+        c = np.unique(np.concatenate([index.around(*np.floor(q / CELL).astype(int).tolist()) for q in (a, p)])).astype(int)
+        t, _, ok = _cross(a, p, segs[c])
+        return [g for _, g in sorted(zip(t[ok].tolist(), c[ok].tolist()), reverse=True) if land[g] and half(g, v)]
+
     def reaches(seg, g, p):
         """Do cars get from OSM segment seg near p to the road of segment g within the width of a divided road?"""
         near = index.around(*np.floor(p / CELL).astype(int).tolist(), 2)
@@ -1041,7 +1060,8 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
             for a, b in (sp[h], sp[h][::-1]):
                 links[int(a)].append((int(b), float(index.len[h])))
         goal = set(sp[own == own[g]].ravel().tolist())
-        seen, heap = set(), [(0.0, int(k)) for k in sp[seg]]
+        off = np.hypot(*(segs[seg].reshape(2, 2) - p).T) - SIDE_M      # its other end may be far from here
+        seen, heap = set(), [(max(d, 0.0), int(k)) for d, k in zip(off.tolist(), sp[seg]) if d <= opt.divided_m]
         while heap:
             d, k = heapq.heappop(heap)
             if k in goal:
@@ -1121,6 +1141,10 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                 inner = [q[k] for k in mid if used[vs[k]] > 1] + [r[1] for r in meet[piece]]
                 if any(0 < (p - stop) @ along < (side - stop) @ along for p in inner):
                     g = -1
+                found = crossed_sides(stop, end, v) if g >= 0 and v in matched_at else []
+                ahead = near_side(found) if found else g
+                if own[ahead] != own[g] and near_side(found + [g]) != g and not reaches(known_at(n, pos), ahead, stop):
+                    g = -1      # a service road: the road is still ahead
             if v in matched_at and g >= 0 and half(g, v):
                 link = last_metres(n, pos, stop, g)
                 rep["issues"].append(("end not connected" if link == () else "ends in the median, joined to one side",
@@ -1196,9 +1220,12 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                     if near and g >= 0 and join[n] is car and own[g] != own[c[1]] and not reaches(g, c[1], item[1]):
                         near = []       # it has not: that street is crossed on the way from the end of the known part
                 # a service road before the divided road is crossed on the way to its side
-                near = [c for c in near if c[1] in halves] or near
+                facing = sorted((c for c in near if c[1] in halves), reverse=side == 1)
                 if near:
                     c = max(near) if side == 0 else min(near)
+                    if facing:
+                        g = near_side([c[1] for c in facing])
+                        c = next(c for c in facing if c[1] == g)
                     # a short line may be the link between the two sides itself: then it crosses nothing before its end.
                     # The end of a known street is no such link
                     if (hi - lo) > 30.0 or c[1] in halves and path[side - 1][2] is None or (
