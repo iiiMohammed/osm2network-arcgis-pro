@@ -25,7 +25,8 @@ REASONS = {1: "building plot in between", 2: "park in between", 3: "passage for 
 
 
 def lonlat(x, y):
-    p = arcpy.PointGeometry(arcpy.Point(X + x, Y + y), UTM).projectAs(WGS84).firstPoint
+    change = arcpy.ListTransformations(UTM, WGS84)      # projectAs changes the datum only when it is named
+    p = arcpy.PointGeometry(arcpy.Point(X + x, Y + y), UTM).projectAs(WGS84, *change[:1]).firstPoint
     return p.X, p.Y
 
 

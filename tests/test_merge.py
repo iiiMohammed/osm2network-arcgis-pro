@@ -1221,6 +1221,46 @@ def test_the_last_metres_go_to_the_road_and_not_along_it(off, y):
             assert abs(x2 - x1) <= 1.8 * abs(y2 - y1)       # at least 30 degrees off the road
 
 
+@pytest.mark.parametrize("degrees", [35, 40, 45, 55, 70])
+@pytest.mark.parametrize("w,y", [(10, 1), (8, 0), (12, -9)])
+@pytest.mark.parametrize("short", [0.3, 1, 3, 12])
+def test_a_slanting_street_to_one_line_opens_no_median_and_has_no_link_along_the_road(degrees, w, y, short):
+    one, slope = {"highway": "primary", "oneway": "yes"}, 1 / math.tan(math.radians(degrees))
+    streets = [(1, one, [(-300, -w), (300, -w)]), (2, one, [(300, w), (-300, w)]),
+               (5, ROAD, [((150 - y) * slope, 150), ((w + short - y) * slope, w + short)])]
+    user = [([(-300, y), (300, y)], {"highway": "primary"}), ([((150 - y) * slope, 150), (0, y)], ROAD)]
+    ways, _, _, _, rep = run(streets, user)[1]
+    sides = [{r for w_ in ways if w_[0] == k for r in w_[2]} for k in (1, 2)]
+    for w_ in ways:
+        if w_[0] < 0:
+            assert not set(w_[2]) & sides[0] and len(set(w_[2]) & sides[1]) == 1
+    # a rest of the user's street that is too short to be told from the known part adds nothing
+    assert joined(ways, rep) == {2, 5} or not rep["new"] and (short <= 3 or y == 0)
+
+
+def test_a_crossing_where_two_lines_of_the_road_meet_leaves_no_loop():
+    one = {"highway": "primary", "oneway": "yes"}
+    streets = [(1, one, [(-300, -8), (300, -8)]), (2, one, [(300, 8), (-300, 8)])]
+    user = [([(-300, -6), (0, -6)], {"highway": "primary"}), ([(0, -6), (300, -6)], {"highway": "primary"}),
+            ([(0, 260), (0, -260)], ROAD)]
+    ways = run(streets, user)[1][0]
+    assert all(len(set(w[2])) == len(w[2]) for w in ways if w[0] < 0)
+
+
+@pytest.mark.parametrize("off", [0, 1, 3])
+def test_a_street_across_known_streets_has_one_node_at_each_place(off):
+    # the layer draws the streets of OpenStreetMap a little off, and a new street with vertices on them
+    streets = [(k, ROAD, [(0, 100 * k), (200, 100 * k), (400, 100 * k)]) for k in (1, 2, 3)]
+    user = [([(0, 100 * k + off), (200, 100 * k + off)], ROAD) for k in (1, 2, 3)]
+    user += [([(200, 100 * k + off), (400, 100 * k + off)], ROAD) for k in (1, 2, 3)]
+    user.append(([(200, 20)] + [(200, 100 * k + off) for k in (1, 2, 3)] + [(200, 380)], ROAD))
+    ways, ids, lons, lats, rep = run(streets, user)[1]
+    at = {int(i): ((x - LON) * KX, (y - LAT) * KY) for i, x, y in zip(ids, lons, lats)}
+    new = [w[2] for w in ways if w[0] < 0]
+    assert len(new) == 1 and joined(ways, rep) == {1, 2, 3} and len(set(new[0])) == len(new[0])
+    assert min(math.dist(at[a], at[b]) for a, b in zip(new[0], new[0][1:])) > 50
+
+
 def test_a_layer_without_a_line_of_even_number_does_not_stop_the_merge():
     # only the second line lies near a street, 2 m off, and is long enough to ask for a local shift
     rep = M.merge(*osm([(10, ROAD, [(0, 0), (3000, 0)])]),

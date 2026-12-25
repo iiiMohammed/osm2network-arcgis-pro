@@ -1108,11 +1108,11 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
         path += [(cum[k], q[k], vs[k]) for k in mid]
         path += [(hi, _at(q, cum, hi), vs[-1] if hi == cum[-1] else None)]
         over = _bridge(tags)
-        if not over and not kind[n] and hi - lo <= opt.divided_major_m and (path[0][2] is None) != (path[-1][2] is None):
+        if not over and not kind[n] and hi - lo <= 2 * opt.divided_major_m and (path[0][2] is None) != (path[-1][2] is None):
             # the end of a known street: is it only the way from the side of a divided road to the user's one line?
             (pos, stop, _), (_, end, v) = path[::1 if path[0][2] is None else -1][::len(path) - 1]
             along = (end - stop) / max(float(np.hypot(*(end - stop))), 1e-9)
-            g = int(index.nearest(stop[None], SIDE_M, np.array([[-along[1], along[0]]]), 45.0, car & (flow != 0))[0][0])
+            g = int(index.nearest(stop[None], SIDE_M, np.array([[-along[1], along[0]]]), 70.0, car & (flow != 0))[0][0])
             if g >= 0:      # another new street that joins before the road is reached needs this piece
                 side = segs[g, :2] + np.clip((stop - segs[g, :2]) @ index.dir[g], 0, index.len[g]) * index.dir[g]
                 inner = [q[k] for k in mid if used[vs[k]] > 1] + [r[1] for r in meet[piece]]
@@ -1185,7 +1185,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                 near = [] if over else [
                     c for c in cuts if join[n][c[1]] and joinable[c[1]]
                     and (c[0] - lo if side == 0 else hi - c[0]) <=
-                    (opt.divided_major_m if c[1] in halves else 15.0)]
+                    (2 * opt.divided_major_m if c[1] in halves else 15.0)]      # twice the width: it may come at a slant
                 if v is None and near:      # it goes on from its known part, which may have reached a street just before
                     c = min(near) if side == 0 else max(near)
                     near = [c] if abs(c[0] - item[0]) < index.nearest(item[1][None], SIDE_M, ok=join[n] & joinable)[1][0] else []
@@ -1207,7 +1207,8 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                         continue
                 reach = opt.divided_major_m if v in median else opt.divided_m
                 ends[side] = (item[0], junction(item[1], reach, join[n]))
-                if v is None and not over and ends[side][1] is not None:
+                # not towards the user's one line for a divided road: that would open its median
+                if v is None and not over and ends[side][1] is not None and path[side - 1][2] not in matched_at:
                     missed[side] = skipped(ends[side][1], item[1], n)
             elif degree[v] < 2:
                 g, d, t = index.nearest(item[1][None], opt.report_m, ok=join[n])
@@ -1261,16 +1262,16 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                 rep["issues"].append(("end not connected", n, None, path[0 if side == 0 else -1][1]))
         # (position, point of the user, node or None for a point that only gives the street its shape, user vertex)
         row = [(lo2, path[0][1], first if first is not None else user_node(path[0][1], path[0][2]), None)]
+        row += [(lo2, path[0][1], node, None) for node in missed[0]]
         for pos, p, v, node in stops:
             if node is None and v in matched_at:
                 reach = opt.divided_major_m if v in median else opt.divided_m
                 node = junction(p, reach, join[n])      # a side street of a known street
-                if node in [r[2] for r in row] or node == last:
-                    node = None                         # it is on that street already: do not go back to it
+                if node is not None and (node == last or node in [r[2] for r in row]):
+                    continue                            # the street goes through there already: not back to it
             if node is None and (used[v] != 1 or v in weld_node):
                 node = user_node(p, v)
             row.append((pos, _at(q, cum, pos) if p is None else p, node, v))
-        row[1:1] = [(lo2, path[0][1], node, None) for node in missed[0]]
         row += [(hi2, path[-1][1], node, None) for node in missed[1][::-1]]
         row.append((hi2, path[-1][1], last if last is not None else user_node(path[-1][1], path[-1][2]), None))
         if first is not None and first == last and math.dist(row[0][1], row[-1][1]) > opt.weld_m and (
