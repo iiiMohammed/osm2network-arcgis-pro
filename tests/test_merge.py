@@ -1389,14 +1389,15 @@ def test_a_side_of_the_next_road_is_not_the_side_of_this_one(off, known, beside,
 @pytest.mark.parametrize("directed", [True, False])
 @pytest.mark.parametrize("top", [34, 150])
 @pytest.mark.parametrize("beside", [15, 28])
-def test_a_one_way_street_beside_a_divided_road_is_no_half_of_it(beside, top, directed):
+@pytest.mark.parametrize("piece", [900, 225, 60])
+def test_a_one_way_street_beside_a_divided_road_is_no_half_of_it(piece, beside, top, directed):
     streets = [(1, DIVIDED, [(900, 0), (-900, 0)]), (2, DIVIDED, [(-900, beside), (900, beside)]),
                (3, DIVIDED, [(900, beside + 12), (-900, beside + 12)]), (6, ROAD, [(-900, 150), (0, 150), (900, 150)])]
     way = [(0, 0), (0, beside + 6)] + ([(0, 150)] if top == 150 else [])
     ways, ids, lons, lats, rep = run(streets, [
         ([(900, 0), (0, 0), (-900, 0)], DIVIDED if directed else {"highway": "primary"}),
-        ([(-900, beside + 6), (0, beside + 6), (900, beside + 6)], {"highway": "primary"}),
-        ([(-900, 150), (0, 150), (900, 150)], ROAD), (way, ROAD)])[1]
+        ([(-900, 150), (0, 150), (900, 150)], ROAD), (way, ROAD)] + [
+        ([(x, beside + 6), (x + piece, beside + 6)], {"highway": "primary"}) for x in range(-900, 900, piece)])[1]
     assert joined(ways, rep) == ({1, 2, 3, 6} if top == 150 else {1, 2})
 
 

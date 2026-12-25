@@ -1028,6 +1028,10 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     def place(node):
         return new_nodes[-node - 1] if node < 0 else node_xy[np.searchsorted(ids, node)]
 
+    def same_road(m, n):
+        a, b = user[m][1], user[n][1]
+        return a.get("highway") == b.get("highway") and norm_name(a.get("name")) == norm_name(b.get("name"))
+
     def followed_at(v):
         """The OSM segments that the user's known streets follow at user vertex v."""
         return {h for hs in meets.get(v, {}).values() for h in hs}
@@ -1046,10 +1050,15 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
             near = near[car[near] & (flow[near] != 0)] if len(near) else near
             t = np.clip(((p - segs[near, :2]) * index.dir[near]).sum(1), 0, index.len[near])
             to = segs[near, :2] + index.dir[near] * t[:, None] - p
-            lines_here = [n for n, hs in meets.get(v, {}).items() if hs]        # and the lines that go on from them
-            here_too = {m for n in lines_here for w in (vid[n][0], vid[n][-1]) for m in (n, *meets.get(w, {}))}
-            free = np.array([not any(n not in here_too and c * opt.step_m > 0.5 * index.len[g]
-                                     for n, c in votes.get(g, {}).items()) for g in near.tolist()], bool)
+            this = [n for n, hs in meets.get(v, {}).items() if hs]
+            road = set(this)        # the user may cut a road at each junction: all its pieces
+            while this:
+                n = this.pop()
+                more = {m for w in (vid[n][0], vid[n][-1]) for m in meets.get(w, {}) if m not in road and same_road(m, n)}
+                road |= more
+                this += more
+            free = np.array([sum(c for n, c in votes.get(g, {}).items() if n not in road) * opt.step_m <= 0.5 * index.len[g]
+                             for g in near.tolist()], bool)
             for h in (h for h in followed_at(v) if flow[h]):
                 a, (here,) = ways[own[h]][1], to[near == h] if (near == h).any() else np.zeros((1, 2))
                 against = free & ((index.dir[near] * flow[near][:, None]) @ (index.dir[h] * flow[h]) < -0.8)
@@ -1072,7 +1081,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
             return False
         if v in median:
             return True
-        if any(n not in centre and c * opt.step_m > 0.5 * index.len[g] for n, c in votes.get(g, {}).items()):
+        if sum(c for n, c in votes.get(g, {}).items() if n not in centre) * opt.step_m > 0.5 * index.len[g]:
             return False        # the user has this side as well
         return own[g] in other_half(v)
 
@@ -1185,10 +1194,12 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                     g = -1      # a service road: the road is still ahead
             if v in matched_at and g >= 0 and half(g, v):
                 link = last_metres(n, pos, stop, g)
+                if link and math.dist(place(link[0]), place(link[1])) <= 0.05:
+                    link = ()           # two nodes of OSM at one place: a street between them would have no length
                 rep["issues"].append(("end not connected" if link == () else "ends in the median, joined to one side",
                                       n, None, stop))
                 # OSM draws that street, but not its last metres to the road
-                if link and math.dist(place(link[0]), place(link[1])) > 0.05:
+                if link:
                     piece_of[-(len(added) + 1)] = piece
                     added.append((-(len(added) + 1), tags, list(link if path[0][2] is None else link[::-1])))
                     rep["new_ways"].append(n)
