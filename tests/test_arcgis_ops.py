@@ -505,7 +505,7 @@ def _compare(ops, now, saved=None, **kw):
     def solve(nd, mode, trips):
         calls.append(trips)
         # later solves look for the cause: the road is lost between 0.01 and 0.02
-        return solved.pop() if solved else {k: (0.0, 0.0, None) for k, ((a, _), (b, _)) in trips.items()
+        return solved.pop() if solved else {k: (0.0, 0.0, _shape(OLD)) for k, ((a, _), (b, _)) in trips.items()
                                             if b < 0.01001 or a > 0.01999}
     ops._solve_trips = lambda nd, mode, trips, errors=None: solve(nd, mode, trips)
     written = {}
@@ -541,6 +541,20 @@ def test_compare_scales_the_measures_of_a_distance_mode(ops):
     assert result == (0, 0)
 
 
+def test_a_trip_with_both_ends_at_one_place_is_not_broken(ops):
+    assert ops._timed_line(None, 0.0) == ops._timed_line(SimpleNamespace(pointCount=0), 0.0) == []
+    result, written, _ = _compare(ops, {0: (0.0, [])})
+    assert result == (1, 0) and written["gdb/changes"][0]["change"] == "End moved"
+
+
+def test_saved_routes_without_measures_are_left_out(ops):
+    flat = [p[:2] for p in OLD]
+    for bad in (flat, OLD[:1] + [(0.01, 0.0, None)] + OLD[2:], OLD[:1] + [(0.01, 0.0, "NaN")] + OLD[2:]):
+        assert ops._timed_line(_shape(bad), 6.0) == []
+        assert _compare(ops, {0: (6.0, OLD)}, [OLD, bad])[0] == (0, 0)
+        assert "1 lines are not complete" in ops.arcpy.AddWarning.call_args.args[0]
+
+
 def test_compare_warns_when_the_network_has_no_route_at_all(ops):
     result, _, _ = _compare(ops, {})
     assert result == (1, 1) and any("is built" in c.args[0] for c in ops.arcpy.AddWarning.call_args_list)
@@ -555,9 +569,10 @@ def test_test_routes_are_not_saved_inside_the_network(ops):
     with pytest.raises(RuntimeError, match="outside the feature dataset"):
         ops.compare_test_routes("gdb/OSM/nd", "gdb/saved", "gdb/changes", "gdb/OSM/places")
     # names are unique in a geodatabase: this one is the road class inside the feature dataset
-    ops.arcpy.Exists.side_effect = lambda path: path.replace("\\", "/") == "gdb/OSM/Roads"
+    ops.arcpy.Exists.side_effect = lambda path: path.replace("\\", "/") == "x.gdb/OSM/Roads"
     with pytest.raises(RuntimeError, match="outside the feature dataset"):
-        ops.save_test_routes("gdb/OSM/nd", "gdb/Roads")
+        ops.save_test_routes("x.gdb/OSM/nd", "x.gdb/Roads")
+    ops._check_output("x.gdb/OSM/nd", "y.gdb/Roads")        # another geodatabase
 
 
 def test_test_routes_are_not_saved_as_a_shapefile(ops, tmp_path):

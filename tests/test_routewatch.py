@@ -168,6 +168,20 @@ def test_a_route_that_shrinks_to_one_place_has_a_moved_end():
     assert W.group([c])[0].members == [c]
 
 
+def test_a_loop_that_shrinks_to_one_place_is_faster():
+    loop = line((0, 0), (0, 500, 5), (40, 0, 5))
+    c = W.compare(loop, line((0, 0), (0, 0)))
+    assert c.kind == W.FASTER and c.minutes == pytest.approx(-10) and W.group([c])[0].members == [c]
+
+
+def test_locate_does_not_guess_when_nothing_has_a_route():
+    c = W.compare(STRAIGHT, None)
+    W.locate_broken([c], lambda pairs: [None] * len(pairs))
+    place, = W.group([c])
+    W.locate([place], lambda pairs: [None] * len(pairs))
+    assert round(place.meters) == 3000
+
+
 def test_a_place_does_not_jump_between_two_shared_roads():
     # both trips share the first and the last kilometer and take different roads between them
     a = line((0, 0), (1000, 0, 1), (2000, 2000, 3), (5000, 2000, 3), (6000, 0, 3), (7000, 0, 1))

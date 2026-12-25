@@ -203,9 +203,11 @@ def compare(before, after, min_percent=10.0, min_minutes=1.0):
     after = tidy(after)
     minutes = after[-1][2] - before[-1][2]
     shift = [haversine(*before[k][:2], *after[k][:2]) for k in (0, -1)]
+    enough = abs(minutes) >= min_minutes and abs(minutes) >= min_percent / 100.0 * before[-1][2]
     if min(len(before), len(after)) < 2:        # a route that starts and ends at one place
-        end = 0 if shift[0] >= shift[1] else -1
-        return Change(MOVED, before, after, minutes, [before[end]]) if max(shift) > END_SHIFT_M else None
+        if max(shift) > END_SHIFT_M:
+            return Change(MOVED, before, after, minutes, [before[0 if shift[0] >= shift[1] else -1]])
+        return Change(SLOWER if minutes > 0 else FASTER, before, after, minutes) if enough else None
     if abs(minutes) < 1e-3 and len(before) == len(after) and max(shift) < 0.5 and np.allclose(
             np.asarray(before)[:, :2], np.asarray(after)[:, :2], rtol=0, atol=5e-6):
         return None
@@ -227,7 +229,7 @@ def compare(before, after, min_percent=10.0, min_minutes=1.0):
     if max(shift) > END_SHIFT_M:
         spot = [tuple(before[0 if shift[0] >= shift[1] else -1])]
         kind, (a, b) = MOVED, ((0, 0) if shift[0] >= shift[1] else (len(gained) - 1,) * 2)
-    elif abs(minutes) >= min_minutes and abs(minutes) >= min_percent / 100.0 * before[-1][2]:
+    elif enough:
         kind = SLOWER if minutes > 0 else FASTER
         sign = 1 if minutes > 0 else -1
         a, b = _shortest(sign * gained, np.maximum(long_old, long_new), MAIN_SHARE * abs(minutes))
@@ -305,7 +307,8 @@ def _search(stretches, solve, rounds):
     """[(first, last) position or None] of the part of each stretch that the new network lost.
 
     Short trips along a stretch, each over two steps so that a cause at the end of one lies inside the next, are
-    solved on the new network. The one that loses the most time against the old route holds the cause.
+    solved on the new network. The one that loses the most time against the old route holds the cause. When none of
+    them has a route, they tell nothing about the place, so the stretch stays as it is.
     stretches: [(old route, minutes that a part must lose at least)].
     """
     spans = [(0, len(line) - 1) for line, _ in stretches]
@@ -321,8 +324,11 @@ def _search(stretches, solve, rounds):
                     trips.append((n, span, part))
         if not trips:
             break
-        worst = {}
-        for (n, span, part), minutes in zip(trips, solve([(part[0][:2], part[-1][:2]) for _, _, part in trips])):
+        worst, answers = {}, solve([(part[0][:2], part[-1][:2]) for _, _, part in trips])
+        useful = {n for (n, _, _), minutes in zip(trips, answers) if minutes is not None}
+        for (n, span, part), minutes in zip(trips, answers):
+            if n not in useful:
+                continue
             lost = float("inf") if minutes is None else minutes - (part[-1][2] - part[0][2])
             if lost >= stretches[n][1] and lost > worst.get(n, 0.0):
                 worst[n], spans[n], found[n] = lost, span, span

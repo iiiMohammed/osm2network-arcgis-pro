@@ -1288,16 +1288,22 @@ def _timed_line(shape, minutes):
 
     "The measurements increase from the first stop and record the cumulative impedance to reach a given position"
     (Make Route Analysis Layer), so they are scaled to the travel time for modes with another impedance.
+    Empty when the route has no line or a point without a measure.
     """
-    paths = json.loads(shape.projectAs(arcpy.SpatialReference(4326)).JSON)["paths"]
-    points = [p for path in paths for p in path]
-    end = points[-1][2]
+    if not shape or not shape.pointCount:
+        return []
+    paths = json.loads(shape.projectAs(arcpy.SpatialReference(4326)).JSON).get("paths", ())
+    points = [(p[0], p[1], p[-1] if len(p) > 2 else None) for path in paths for p in path]     # M is the last value
+    if not all(isinstance(m, (int, float)) and m == m for _, _, m in points):
+        return []
+    end = points[-1][2] if points else 0.0
     return [(x, y, m * minutes / end if end else 0.0) for x, y, m in points]
 
 
 def _solve_trips(nd, mode, trips, errors=None):
     """{id: (minutes, meters, shape)} of the trips {id: ((lon, lat), (lon, lat))} that have a route.
 
+    A route between two ends at one place has no line, see _has_line.
     errors: a list that gets the solver's errors when the whole solve fails.
     """
     route = arcpy.nax.Route(nd)
@@ -1310,7 +1316,11 @@ def _solve_trips(nd, mode, trips, errors=None):
     rows = _solve(route, [(arcpy.nax.RouteInputDataType.Stops, ["RouteName", "Sequence", "SHAPE@"], stops)],
                   arcpy.nax.RouteOutputDataType.Routes, ["Name", "Total_Minutes", "Total_Kilometers", "SHAPE@"],
                   quiet=_NO_ROUTE, errors=errors)
-    return {int(k): (minutes, km * 1000.0, shape) for k, minutes, km, shape in rows if shape and shape.pointCount > 1}
+    return {int(k): (minutes, km * 1000.0, shape) for k, minutes, km, shape in rows if minutes is not None}
+
+
+def _has_line(route):
+    return bool(route[2]) and route[2].pointCount > 1
 
 
 def _random_trips(nd, mode_name, count, seed):
@@ -1394,7 +1404,8 @@ def _check_output(nd, path):
     if os.path.isdir(folder) and not folder.lower().endswith(".gdb"):
         raise arcpy.ExecuteError("Save the result in a geodatabase. A shapefile cannot hold its field names: %s" % path)
     network = os.path.dirname(arcpy.Describe(nd).catalogPath)
-    if _same_path(folder, network) or arcpy.Exists(os.path.join(network, name)):
+    inside = os.path.join(network, name)
+    if _same_path(folder, network) or _same_path(path, inside) and arcpy.Exists(inside):
         raise arcpy.ExecuteError("Save the result outside the feature dataset of the network, which is replaced when "
                                  "the network is created again")
 
@@ -1442,7 +1453,7 @@ def save_test_routes(nd, out_routes, trips=None, name_field=None, travel_modes=(
                       for k, (a, b) in enumerate(_random_trips(nd, name, count, seed), 1)]
         if not wanted:
             raise arcpy.ExecuteError("There are no trips to save")
-        solved = _solve_by_mode(nd, modes, wanted)
+        solved = {k: route for k, route in _solve_by_mode(nd, modes, wanted).items() if _has_line(route)}
         if not solved:
             raise arcpy.ExecuteError("None of the %d trips has a route" % len(wanted))
         _write_features(out_routes, "POLYLINE", TRIP_FIELDS, arcpy.Describe(nd).spatialReference, (
@@ -1472,7 +1483,7 @@ def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.
             raise arcpy.ExecuteError("Choose another output. The saved test routes are not overwritten.")
         with arcpy.da.SearchCursor(saved, names + ["SHAPE@"]) as cur:
             found = list(cur)
-        rows = [row for row in found if None not in row and row[-1].pointCount > 1]
+        rows = [row for row in found if None not in row and len(_timed_line(row[-1], row[6])) > 1]
         if not rows:
             raise arcpy.ExecuteError("Input Test Routes has no routes")
         if len(rows) < len(found):
@@ -1487,7 +1498,9 @@ def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.
         changes = {}
         for k, row in enumerate(rows):
             now = solved.get(k)
-            change = W.compare(_timed_line(row[-1], row[6]), _timed_line(now[2], now[0]) if now else None,
+            if now:     # both ends at one place: when the solver does not say where, the start is taken
+                now = _timed_line(now[2], now[0]) or [row[2:4] + (now[0],)]
+            change = W.compare(_timed_line(row[-1], row[6]), now,
                                min_percent, min_minutes)
             if change:
                 changes[k] = change
@@ -1499,7 +1512,8 @@ def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.
 
             def minutes(pairs, mode=mode):
                 got = _solve_trips(nd, mode, dict(enumerate(pairs)))
-                return [got[k][0] if k in got else None for k in range(len(pairs))]
+                # a short trip whose ends moved to one place has lost its road too
+                return [got[k][0] if k in got and _has_line(got[k]) else None for k in range(len(pairs))]
 
             _progress("Looking for the cause of the changes (%s)" % name)
             if any(trips[k][1] == name for k in solved):    # else nothing tells one part from another
