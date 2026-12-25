@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metadata xml:lang="en">
+  <Esri>
+    <CreaDate>20261219</CreaDate>
+    <CreaTime>00000000</CreaTime>
+    <ArcGISFormat>1.0</ArcGISFormat>
+    <SyncOnce>FALSE</SyncOnce>
+    <ModDate>20261219</ModDate>
+    <ModTime>00000000</ModTime>
+    <ArcGISProfile>ItemDescription</ArcGISProfile>
+  </Esri>
+  <tool name="ApplyGPSRepairs" displayname="Apply GPS Repairs" toolboxalias="osm2network" xmlns="">
+    <arcToolboxHelpPath>c:\program files\arcgis\pro\Resources\Help\gp</arcToolboxHelpPath>
+    <parameters>
+      <param name="in_osm_file" displayname="Input OSM File" type="Required" direction="Input" datatype="File" expression="in_osm_file">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The OpenStreetMap file to read: an .osm.pbf extract (for example from Geofabrik) or an .osm XML file. Start with a city or a small region; a large country takes longer and needs several GB of memory.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The OpenStreetMap file to read: an .osm.pbf extract (for example from Geofabrik) or an .osm XML file. Start with a city or a small region; a large country takes longer and needs several GB of memory.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="in_repairs" displayname="Proposed Repairs" type="Required" direction="Input" datatype="Feature Layer" expression="in_repairs">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The proposed repairs. Selected features or a layer filter limit the proposals used.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The proposed repairs. Selected features or a layer filter limit the proposals used.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="out_osm_file" displayname="Output Repaired OSM File" type="Required" direction="Output" datatype="File" expression="out_osm_file">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The repaired copy, of the same type as the input file. Use it to create or update the network dataset.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The repaired copy, of the same type as the input file. Use it to create or update the network dataset.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="street_class" displayname="Class of Missing Streets" type="Optional" direction="Input" datatype="String" expression="{street_class}">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The road class of missing streets and links. It sets their default speed.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The road class of missing streets and links. It sets their default speed.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+    </parameters>
+    <summary>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Writes a copy of an OpenStreetMap file with the proposed repairs that you accept.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</summary>
+    <usage>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;UL&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;The input is the Output Proposed Repairs of Check Streets With GPS Tracks. Select the proposals to apply, or set a definition query. Without either, all of them are applied, also those that are not sure.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;You may edit the lines and the fields drives and back before. A line with back = 0 becomes one-way in the direction in which it is drawn, and one with drives = 0 in the other direction.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Proposals that rest on Mapillary only are left out, because its terms do not allow use in connection with route guidance. Correct them in OpenStreetMap with edit_url instead.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Use the same OSM file that was checked. It is never changed.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;/UL&gt;&lt;/DIV&gt;&lt;/DIV&gt;</usage>
+    <scriptExamples>
+      <scriptExample>
+        <title>ApplyGPSRepairs example (stand-alone script)</title>
+        <para>Applies only the wrong directions.</para>
+        <code>import arcpy
+arcpy.ImportToolbox(r"C:\GIS\osm2network-arcgis-pro\OSM2Network.pyt")
+layer = arcpy.management.MakeFeatureLayer(
+    r"C:\GIS\City\City.gdb\Repairs", "accepted", "kind = 'wrong direction'")
+arcpy.osm2network.ApplyGPSRepairs(
+    r"C:\GIS\City\city.osm.pbf", layer, r"C:\GIS\City\city-repaired.osm.pbf")
+</code>
+      </scriptExample>
+    </scriptExamples>
+  </tool>
+  <dataIdInfo>
+    <idCitation>
+      <resTitle>Apply GPS Repairs</resTitle>
+    </idCitation>
+    <idPurp>Writes a copy of an OpenStreetMap file with the proposed repairs that you accept.</idPurp>
+    <idCredit>OSM2Network contributors. Data (c) OpenStreetMap contributors, ODbL.</idCredit>
+    <searchKeys>
+      <keyword>GPS</keyword>
+      <keyword>tracks</keyword>
+      <keyword>repair</keyword>
+      <keyword>OpenStreetMap</keyword>
+    </searchKeys>
+  </dataIdInfo>
+  <distInfo>
+    <distributor>
+      <distorFormat>
+        <formatName>ArcToolbox Tool</formatName>
+      </distorFormat>
+    </distributor>
+  </distInfo>
+  <mdHrLv>
+    <ScopeCd value="005" />
+  </mdHrLv>
+  <mdDateSt Sync="TRUE">20261219</mdDateSt>
+</metadata>

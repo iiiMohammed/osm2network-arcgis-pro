@@ -1686,6 +1686,9 @@ def merge_file(source, target, user, options=None, log=print):
     ways, ids, lons, lats = E.read_osm(source, log=log, extra_tags=WAY_TAGS)
     if not ways or not len(ids):
         raise ValueError("no routable roads found in " + source)
+    if ids.min() < 0 or min(w[0] for w in ways) < 0:
+        raise ValueError("%s already holds streets that were added to it. Merge into the original OSM file first, and "
+                         "repair the merged file with GPS tracks after that." % source)
     # squares of 1 km with an OSM street within NEAR_KM
     dy = 1 / 110.574
     dx = 1 / (111.32 * math.cos(math.radians(float(np.median(lats)))))
