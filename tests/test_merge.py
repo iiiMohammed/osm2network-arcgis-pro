@@ -871,3 +871,18 @@ def test_a_shape_point_that_the_junction_passed_is_left_out():
 def test_a_hairpin_of_the_user_stays():
     row = points((0, (0, 0), 1, None), (50, (50, 0), None, 7), (100, (0, 8), 2, None))
     assert len(M._untangle(row, {1: (0.0, 1.0), 2: (0.0, 8.0)}.get)) == 3
+
+
+def test_a_street_without_a_direction_after_a_one_way_street_is_listed():
+    kind = "goes on from a one-way street, no direction given"
+    first = (1, ONE_WAY, [(0, 0), (200, 0)])
+    line = [(200, 0), (300, 0), (400, 10)]
+    for tags, expected in (({}, 1), ({"oneway": "no"}, 0), ({"oneway": "yes"}, 0)):
+        ways, _, _, _, rep = run([first], [([(0, 0), (200, 0)], ONE_WAY), (line, tags)])[1]
+        assert kinds(rep).count(kind) == expected and rep["new"] == 1
+        assert ways[-1][1].get("oneway", "no") == tags.get("oneway", "no")      # the direction is not guessed
+    # a side street, a street after a two-way one, and one beside an OSM street that goes on
+    for streets, user in (([first], [(200, 0), (200, 150)]),
+                          ([(1, {"highway": "primary"}, [(0, 0), (200, 0)])], line),
+                          ([first, (2, ONE_WAY, [(200, 0), (400, 0)])], [(200, 0), (380, 90)])):
+        assert kind not in kinds(run(streets, [(user, {})])[1][4])

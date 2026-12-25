@@ -1109,6 +1109,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     pairs = _confidence(followed, first_match, all_s, all_u, line_of, user, ways, own, index, car, max(spread, 3.0) / 3)
     weak = _weak(pairs, parts, opt, rep)
     silent = centre | {n for n, u in enumerate(unknown) if u}       # their direction is not the user's word
+    _one_way_ahead(added, ways, own, sp, ids, index, car, flow, node_xy, new_nodes, unknown, rep)
     out = _apply_names(ways, own, a_pos, index.len, votes, user, ins, silent, opt.names, weak, rep)
     _side_links(ways, own, sp, taken, flow, index, votes, ids, node_xy, rep)
     out += added
@@ -1333,6 +1334,33 @@ def _missing_links(ways, doubt, lines, user, ids, node_xy, new_nodes, weld_node,
             if pair[0] != pair[1]:
                 add(n, pair[0], pair[1], size)
     return out
+
+
+def _one_way_ahead(added, ways, own, sp, ids, index, car, flow, node_xy, new_nodes, unknown, rep):
+    """List the new two-way streets that go straight on from the end of a one-way OSM street.
+
+    The user's layer does not say their direction, and the one-way street hints at one. It is only a hint, so
+    the street stays two-way. Where an OSM street goes straight on too, the new one is a side street.
+    """
+    at_node = defaultdict(list)
+    for g in np.flatnonzero(car).tolist():
+        for k in (0, 1):
+            at_node[int(sp[g, k])].append((g, index.dir[g] * (1 - 2 * k)))      # direction away from the node
+    straight = math.cos(math.radians(30.0))
+    for (_, tags, refs), n in zip(added, rep["new_ways"]):
+        if not unknown[n] or tags["highway"] not in CAR or rules.oneway(tags) != "B":
+            continue
+        for node, following in ((refs[0], refs[1]), (refs[-1], refs[-2])):
+            if node < 0:
+                continue        # in the middle of an OSM street
+            k = int(np.searchsorted(ids, node))
+            to = new_nodes[-following - 1] if following < 0 else node_xy[np.searchsorted(ids, following)]
+            u = (to - node_xy[k]) / max(float(np.hypot(*(to - node_xy[k]))), 1e-9)
+            behind = [g for g, away in at_node[k] if flow[g] and -(away @ u) > straight]
+            if behind and not any(away @ u > straight for _, away in at_node[k]):
+                rep["issues"].append(("goes on from a one-way street, no direction given", n,
+                                      int(ways[own[behind[0]]][0]), node_xy[k]))
+                break
 
 
 def _untangle(row, place):
@@ -2055,6 +2083,8 @@ ADVICE = {
     "closed to cars in OSM": "OSM has only a way for walking or cycling here, so your street was not added. "
                              "If cars may drive there, correct OSM and run the tool again.",
     "direction taken from the other side of the road": "Your line has no direction. It runs against the side OSM has.",
+    "goes on from a one-way street, no direction given": "Your line has no direction, so the new street is two-way. The detail "
+                                                         "is the OSM street before it. Is this one one-way too?",
     "far from the OSM street, taken as the same": "No other line of yours is closer to that OSM street. Is it another street?",
     "unsure match with an OSM street": "Is this the same street? Its name and speed were not used. The detail "
                                        "is how likely it is.",
