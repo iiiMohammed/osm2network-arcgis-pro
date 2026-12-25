@@ -80,8 +80,8 @@ def refused(name, wanted, still, run):
     try:
         run()
         got = "not refused"
-    except arcpy.ExecuteError:
-        got = arcpy.GetMessages(2)
+    except arcpy.ExecuteError as e:
+        got = "%s %s" % (e, arcpy.GetMessages(2))
     check(name, wanted in got and arcpy.Exists(still), got[-300:])
 
 
@@ -99,6 +99,10 @@ def safety(gdb, nd, trips, saved):
     tb.SaveTestRoutes(nd, inside, trips, "label")
     refused("safety: the saved routes by their short path", "not overwritten", inside,
             lambda: tb.CompareTestRoutes(nd, inside, os.path.join(gdb, "Kept")))
+    refused("safety: a feature dataset is not replaced", "not a feature class", inside,
+            lambda: arcgis_ops.save_test_routes(nd, os.path.join(gdb, "Tests"), trips, "label"))
+    refused("safety: the network is not replaced", "not a feature class", nd,
+            lambda: arcgis_ops.save_test_routes(nd, network, trips, "label"))
     refused("safety: shapefile", "in a geodatabase", saved,
             lambda: tb.SaveTestRoutes(nd, os.path.join(os.path.dirname(gdb), "routes.shp"), trips, "label"))
 

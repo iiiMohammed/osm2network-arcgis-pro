@@ -1408,6 +1408,8 @@ def _check_output(nd, path):
     if _same_path(folder, network) or _same_path(path, inside) and arcpy.Exists(inside):
         raise arcpy.ExecuteError("Save the result outside the feature dataset of the network, which is replaced when "
                                  "the network is created again")
+    if arcpy.Exists(path) and arcpy.Describe(path).dataType != "FeatureClass":
+        raise arcpy.ExecuteError("%s exists and is not a feature class, so it is not replaced. Choose another name" % path)
 
 
 def _write_features(path, shape_type, fields, spatial_ref, rows, has_m="DISABLED"):

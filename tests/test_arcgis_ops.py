@@ -575,6 +575,18 @@ def test_test_routes_are_not_saved_inside_the_network(ops):
     ops._check_output("x.gdb/OSM/nd", "y.gdb/Roads")        # another geodatabase
 
 
+def test_only_a_feature_class_is_replaced(ops):
+    kinds = {"x.gdb/OSM": "FeatureDataset", "x.gdb/Tests": "FeatureDataset", "x.gdb/Old": "FeatureClass"}
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops.arcpy.Exists.side_effect = lambda path: path in kinds
+    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path, dataType=kinds.get(path))
+    for name in ("x.gdb/OSM", "x.gdb/Tests"):
+        with pytest.raises(RuntimeError, match="not a feature class"):
+            ops.save_test_routes("x.gdb/OSM/nd", name)
+    ops._check_output("x.gdb/OSM/nd", "x.gdb/Old")
+    assert not ops.arcpy.management.Delete.called
+
+
 def test_test_routes_are_not_saved_as_a_shapefile(ops, tmp_path):
     ops.arcpy.CheckExtension.return_value = "Available"
     ops.arcpy.Exists.return_value = False
