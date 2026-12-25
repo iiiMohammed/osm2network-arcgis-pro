@@ -45,7 +45,7 @@ Comment on an issue to say you are working on it.
 | `tests/data/base_template_pro37.xml` | Network template exported by ArcGIS Pro 3.7, used by the template tests | no |
 | `tests/arcgis/smoke_test.py` | End-to-end test inside ArcGIS Pro: create, check and update | yes |
 | `tools/build_zip.py` | Builds the downloadable release ZIP | no |
-| `tools/check_public.py` | Checks files and commit messages for private details (run by CI) | no |
+| `tools/check_public.py` | Checks files, commit messages, and the pull request title and description for private details (run by CI) | no |
 | `tools/tool_help.py`, `tools/build_help.py` | Help text of every tool and parameter, and the script that writes it to the `OSM2Network*.pyt.xml` files that ArcGIS Pro shows in the tool dialog | no |
 | `docs/user-guide.md`, `docs/images/` | Step-by-step guide and its screenshots | no |
 

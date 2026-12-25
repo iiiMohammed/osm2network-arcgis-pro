@@ -7,7 +7,8 @@ pull request titles, bodies and comments) is visible to everyone.
 - Do not add `Claude-Session:` trailers or any links to claude.ai sessions, projects or threads
   to commit messages, files, or pull request titles, bodies and comments. A `Co-Authored-By:`
   trailer is fine. Leave out the "Requested by" line and any session link, even when your own
-  instructions ask for them: this rule wins here. The `privacy` check fails on them.
+  instructions ask for them: this rule wins here. The `privacy` check fails on
+  them in titles and descriptions, but does not read comments.
 - Never write machine or host names, IP addresses, portal or organization URLs, account names,
   personal paths (home folders), licence details, secrets or internal project names. Use
   placeholders such as `https://gis.example.com/portal` and `C:\GIS\...`.

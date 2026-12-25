@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -35,3 +36,28 @@ def test_clean_descriptions_pass(body):
 
 def test_events_without_a_pull_request_pass():
     assert check_public.scan_pull_request({"ref": "refs/heads/main"}) == []
+
+
+@pytest.mark.parametrize("body", [
+    "_Requested by **Someone**_",
+    "Claude-" + "Session: 1",
+    SITE.upper() + "CODE/session_1",
+    SITE + "share/1",
+    SITE.replace(".ai", ".com") + "code/session_1",
+])
+def test_other_forms_are_found(body):
+    assert found(body="Text\n" + body)
+
+
+def test_quoted_release_notes_of_dependabot_pass():
+    pr = {"title": "Bump a", "body": "Fixes 10.0." + "0.1", "user": {"login": "dependabot[bot]"}}
+    assert check_public.scan_pull_request({"pull_request": pr}) == []
+
+
+@pytest.mark.parametrize("body, code", [("Fine", 0), (SITE + "chat/1", 1)])
+def test_edit_after_the_merge_does_not_need_the_commits(tmp_path, monkeypatch, body, code):
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"pull_request": {"title": "t", "body": body, "state": "closed"}}))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setattr(check_public, "git", lambda *args: "" if args[0] == "ls-files" else 1 / 0)
+    assert check_public.main(["gone1", "gone2"]) == code
