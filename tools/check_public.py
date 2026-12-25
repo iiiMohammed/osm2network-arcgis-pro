@@ -1,7 +1,7 @@
 """Fail when the repository, new commit messages or a pull request text contain private details.
 
     python tools/check_public.py                 # scan tracked files
-    python tools/check_public.py BASE_SHA HEAD   # also scan commit messages in BASE..HEAD
+    python tools/check_public.py origin/main HEAD   # also scan commit messages; use it before a push
 
 In a pull request workflow it also scans the title and description, read from the file that
 GITHUB_EVENT_PATH names. A finding there is already visible: edit the text at once, delete the
@@ -67,8 +67,8 @@ def main(argv):
         problems += scan_pull_request(event)
         if (event.get("pull_request") or {}).get("state") == "closed":
             argv = []  # an edit after the merge: the commits may be gone and were checked before
-    for path in git("ls-files").splitlines():
-        if path == SELF or path.lower().endswith(SKIP_EXT):
+    for path in git("ls-files", "-z").split("\0"):
+        if not path or path == SELF or path.lower().endswith(SKIP_EXT):
             continue
         try:
             with open(path, encoding="utf-8") as f:

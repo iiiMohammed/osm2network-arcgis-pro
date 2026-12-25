@@ -14,7 +14,9 @@ pull request titles, bodies and comments) is visible to everyone.
   placeholders such as `https://gis.example.com/portal` and `C:\GIS\...`.
 - Do not add data whose licence does not allow redistribution under Apache-2.0 (code) or ODbL
   (OpenStreetMap-derived data), for example figures copied from commercial traffic services.
-- Before you push, run `ruff check .`, `pytest` and `python tools/check_public.py`.
+- Before you push, run `ruff check .` and `pytest`, commit, then run
+  `python tools/check_public.py origin/main HEAD`. It reads the files and the new commit messages,
+  but does not know emails, machine names or organization URLs: look for those yourself.
 - Before you commit a change to what the product does, follow "Try your change"
   in `CONTRIBUTING.md`.
 - After changing a tool or parameter, update `tools/tool_help.py` and run

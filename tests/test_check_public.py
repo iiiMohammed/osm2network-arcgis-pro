@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -61,3 +62,12 @@ def test_edit_after_the_merge_does_not_need_the_commits(tmp_path, monkeypatch, b
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
     monkeypatch.setattr(check_public, "git", lambda *args: "" if args[0] == "ls-files" else 1 / 0)
     assert check_public.main(["gone1", "gone2"]) == code
+
+
+def test_files_with_other_letters_in_the_name_are_read(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    (tmp_path / "\u0645.md").write_text(SITE + "chat/1")
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(["git", "add", "-A"], check=True)
+    assert check_public.main([]) == 1
