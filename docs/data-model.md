@@ -594,19 +594,20 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   150 m are missing.
 - **What one drive is.** One Mapillary user on one day is one drive, and so is one day of your own tracks, or of
   one vehicle when your point layer has a field for it. A day ends with a pause of three hours, not at midnight.
+  A pause of half an hour ends a trip, and each trip is checked alone for whether it was by car.
   On a day with tracks that name no vehicle, such as GPX files, all your own tracks are one drive, because they
   may be the same drive twice.
 - **How many drives.** A repair needs 2 drives, or up to 5 if you choose so with **Fewest Drives for a Repair**.
   The table shows what that changes, with 360 directions turned around and 360 streets removed in Riyadh.
   All of them had two Mapillary drives or more. More drives find less, and the share of wrong lines does not
-  fall. So the default is 2, and the notes below matter more than the count.
+  fall. All wrong directions had a note, so none was sure. So the default is 2, and the notes below matter more than the count.
 
   | Fewest drives | Turned directions found | Wrong ones | Removed streets found | Lines more than 10 m off |
   |---|---|---|---|---|
-  | 2 | 90 | 2 | 115 | 25 of 197 |
-  | 3 | 44 | 1 | 62 | 16 of 107 |
-  | 4 | 29 | 0 | 34 | 8 of 55 |
-  | 5 | 20 | 0 | 20 | 5 of 32 |
+  | 2 | 111 | 8 | 109 | 18 of 193 |
+  | 3 | 53 | 4 | 55 | 11 of 102 |
+  | 4 | 31 | 1 | 34 | 8 of 64 |
+  | 5 | 23 | 1 | 22 | 7 of 45 |
 - **On a street.** A step is on a street within 18 m and 30 degrees, in a permitted direction. Only when
   there is none is it compared with the closed direction.
 - **Wrong direction.** At least half of a one-way street, and at least 60 m of it, has two drives or more against
@@ -635,12 +636,19 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   - Fewer than two of the drives reached 25 km/h there in a recording that has a twentieth of its steps at 40 km/h
     or more. They may have been walks or bicycle rides.
   - The new street meets no street, or only one at one end, unless three drives or more used it in both directions.
+  - The new street goes more than 100 m away from every street, and the streets within 1 km lie on one side only. It
+    may be past the edge of the extract, where every street seems to be missing.
+  - Two drives followed the new street or link, but not two in the same direction, or its parts were driven in
+    different directions.
   - Cars get from one end of the new street to the other along streets that are less than a tenth longer.
 - **Applying.** A street is turned so that it runs as its line is drawn, so a repair that is already in the file
   changes nothing. An end that you moved joins a street up to 10 m away, and a warning counts the ends that meet none. A new street gets
   a junction with every street for cars that it crosses on the ground, also with other new ones. Change the line, or
   leave the proposal out, where it runs over or under one.
-- **Direction of what is added.** A new street is open only in the directions that were driven all along it.
+- **Direction of what is added.** A new street or link is open only in the directions that have enough drives, two
+  or the number you chose, and that were driven all along it. A new
+  street with one end is open in both, because who drives in must come out. A one-way
+  part of up to about 45 m at its end can go unnoticed.
 - **Mapillary.** The tool reads the image positions of the
   [`mly1_public` vector tiles](https://www.mapillary.com/developer/api-documentation), which are the original
   GPS positions. The computed positions are map-matched, so they would not be independent of a map. No image is
@@ -650,7 +658,7 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
 
 **How good are the proposals?** The table above comes from the Mapillary drives of Riyadh (2014 to 2026). Streets
 with two drives were damaged in a copy of the OSM file and the proposals compared with the original. Of the
-missing streets, 7 were marked as sure, and all of them were right. The lines that are off lie mostly beside a
+missing streets, 3 were marked as sure, and all of them were right. The lines that are off lie mostly beside a
 parallel street, where a drive cannot tell them apart. The test covers mainly larger roads, because few local
 streets have drives. In a second test, 12,800 simulated drives on the streets of central Amsterdam, with drifting
 GPS errors of 3, 5 and 8 m, led to no sure repair. Real errors between tall buildings can be larger, and old tracks

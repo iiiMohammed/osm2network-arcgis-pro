@@ -858,3 +858,43 @@ def test_mapillary_beside_the_street_does_not_hide_own_drives(tmp_path):
 def test_a_line_with_points_close_together_still_turns_its_street(tmp_path):
     r = gps.Repair(gps.REVERSE, gps.OWN, [at(500, 300), at(500, 300), at(499.95, 300), at(300, 300)], osm_id=2)
     assert rules.oneway(applied(tmp_path, town(tmp_path / "a.osm"), r)[2][1]) == "TF"
+
+
+def test_a_direction_needs_as_many_drives_as_the_repair(tmp_path):
+    path = town(tmp_path / "a.osm")
+    north, south = [drive(ALONG, d) for d in range(3)], [drive(ALONG[::-1], d) for d in (3, 4, 5)]
+
+    def new(tracks):
+        return [(r.drives, r.back, r.sure) for r in gps.check(path, tracks, **quiet)[1] if r.kind == gps.STREET]
+    assert new(north + south[:1]) == [(3, 0, True)]
+    assert new(north + south[:2]) == [(3, 2, True)]
+    assert new(north[:1] + south[:1]) == [(1, 1, False)]
+
+
+def test_the_one_way_end_of_a_long_street_is_not_opened(tmp_path):
+    path = town(tmp_path / "a.osm", {9: ([50, 51], {"highway": "residential"})}.items(), {50: (550, 260), 51: (900, 260)}.items())
+    north = [drive(ALONG, d) for d in (0, 1)]
+    south = [drive([(890, 260), (550, 260), (550, 0), (110, 0)], d) for d in (2, 3)]
+    _, repairs, _ = gps.check(path, north + south, **quiet)
+    assert all(not r.back for r in repairs if r.kind == gps.STREET)
+
+
+def test_a_drive_past_the_edge_of_the_extract_is_not_sure(tmp_path):
+    out = [(110, 300), (1000, 300), (2500, 300)]
+    tracks = [drive(way, d) for d in range(3) for way in (out, out[::-1])]
+    _, repairs, _ = gps.check(town(tmp_path / "a.osm"), tracks, **quiet)
+    assert not [r for r in repairs if r.kind == gps.STREET and r.sure]
+
+
+def test_a_bicycle_ride_in_a_recording_with_car_trips_is_not_a_drive(tmp_path):
+    back = [(1090, 300), (110, 300)]
+    mixed = [gps.Track(gps.OWN, None, drive(ALONG[:1] + [(1090, 0)], d).points + [
+        (t + 7200, x, y) for t, x, y in drive(back, d, ms=5.0).points]) for d in (0, 1)]
+    _, repairs, _ = gps.check(town(tmp_path / "a.osm"), mixed, **quiet)
+    assert not [r for r in repairs if r.kind == gps.REVERSE]
+
+
+def test_the_time_parked_is_not_time_on_foot():
+    t = [2.0 * k + (1500 if k > 4 else 0) for k in range(10)]
+    pieces = [(k, k + 1, 1 if k < 5 else 2) for k in range(9) if k != 4]
+    assert gps._without_walks(pieces, [5.0] * 8, t)[0] == pieces

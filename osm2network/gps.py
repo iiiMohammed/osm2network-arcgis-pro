@@ -47,6 +47,7 @@ CAR_MS = 7.0            # 25 km/h in a tenth of the steps: a car, not a walk or 
 MOTOR_MS = 11.0         # 40 km/h in a twentieth of the steps: more than most bicycles reach
 MIN_STEPS = 10
 SLOW_S = 120.0          # slower than that for this long: it may be a walk, so it says nothing
+TRIP_S = 1800.0         # a pause this long ends a trip: the next one may be by bicycle
 REST_S = 3 * 3600.0     # a pause this long ends a day
 STRAIGHT_M = 60.0       # between points farther apart the car may have turned: no evidence off the streets
 STEP_M, PIECE_M = 8.0, 20.0
@@ -56,6 +57,7 @@ SIDE_M = 8.0            # a wrong direction: the drives must lie on the street, 
 ASIDE_M = 3.0           # drives farther to one side may be on a carriageway that is not in the file
 SAME_M = 12.0           # drives this close and parallel are on the same missing street
 STREET_M = 60.0         # shortest missing street
+BESIDE_M, AROUND_M = 100.0, 1000.0      # the edge: no street within the first, and those within the second on one side
 JOIN_M = 30.0           # the end of a missing street joins a street up to this far
 GAIN = 1.1              # a missing street is of use when the way along the streets is longer by this
 LINK_M = 40.0           # longest missing link
@@ -78,6 +80,8 @@ SHUT = "a street that is closed to cars"
 BESIDE = "beside the street that it would join"
 CLOSED = "the street goes on, closed to cars"
 NO_GAIN = "existing streets are as short"
+BEYOND = "beyond the streets of the file, maybe outside its area"
+FEW = "too few drives in each direction"
 ONE_PERSON = "all drives are of one Mapillary user"
 STREETS = set(rules.OSRM_SPEEDS) | {"road", "track", "busway", "pedestrian"}
 RAILS = {"tram", "light_rail", "rail", "subway", "narrow_gauge", "monorail"}
@@ -606,13 +610,16 @@ class _Steps(object):
                     pieces.append((last, k, runs))
                     speeds.append(math.dist(xy[k], xy[last]) / max(t[k] - t[last], 0.1))
                     last = k
-            if len(speeds) < MIN_STEPS or np.percentile(speeds, 90) < CAR_MS:
-                continue
-            self.kept += 1
-            motor = np.percentile(speeds, 95) >= MOTOR_MS
-            for (i, j, _), new in zip(*_without_walks(pieces, speeds, t)):
-                runs += new
-                kept.append((track, xy[i], xy[j], runs, t[i], t[j], motor))
+            car = False
+            for trip, speed in _trips(pieces, speeds, t):
+                if len(speed) < MIN_STEPS or np.percentile(speed, 90) < CAR_MS:
+                    continue
+                car = True
+                motor = np.percentile(speed, 95) >= MOTOR_MS
+                for (i, j, _), new in zip(*_without_walks(trip, speed, t)):
+                    runs += new
+                    kept.append((track, xy[i], xy[j], runs, t[i], t[j], motor))
+            self.kept += car
         for (_, p, q, r, t0, t1, motor), key in zip(kept, _days(kept)):
             d = self.drives.setdefault(key, len(self.drives))
             m = int(math.ceil(math.dist(p, q) / PIECE_M))
@@ -637,6 +644,20 @@ class _Steps(object):
         return len({self.driver[d] for d in drives}) == 1 and not self.own[list(drives)].any()
 
 
+def _trips(pieces, speeds, t):
+    """The pieces and speeds of each trip of a recording, which may be by car or not."""
+    trips, last = [], None
+    for piece, speed in zip(pieces, speeds):
+        i, j, _ = piece
+        if last is None or t[i] - last > TRIP_S or t[j] - t[i] > TRIP_S:
+            trips.append(([], []))
+        last = t[j]
+        if t[j] - t[i] <= TRIP_S:
+            trips[-1][0].append(piece)
+            trips[-1][1].append(speed)
+    return trips
+
+
 def _without_walks(pieces, speeds, t):
     """(pieces, whether each starts a new run) without the long slow stretches, for example on foot after parking."""
     out, new, run, k = [], [], None, 0
@@ -644,7 +665,7 @@ def _without_walks(pieces, speeds, t):
         end = k
         while end < len(pieces) and speeds[end] < CAR_MS:
             end += 1
-        if end > k and t[pieces[end - 1][1]] - t[pieces[k][0]] > SLOW_S:
+        if end > k and sum(t[j] - t[i] for i, j, _ in pieces[k:end]) > SLOW_S:
             k, run = end, None
             continue
         for piece in pieces[k:max(end, k + 1)]:
@@ -832,6 +853,12 @@ def _others_against(tags):
     return False
 
 
+def _opened(fw, bw, least):
+    """The drives of the directions with enough of them, or of both when neither has."""
+    a, b = len(set(fw)) >= least, len(set(bw)) >= least
+    return (fw if a or not b else type(fw)()), (bw if b or not a else type(bw)())
+
+
 def _links(net, st, seg, dist, mine, source, known, works, ferries, rails, closed, least):
     """Places where drives go on from a street that just ends onto another street."""
     if not net.dead:
@@ -863,6 +890,7 @@ def _links(net, st, seg, dist, mine, source, known, works, ferries, rails, close
                 best[n] = score, other, go, come
     taken = [r.coords for r in known if r.kind == LINK]
     for n, (_, other, go, come) in sorted(best.items()):
+        go, come = _opened(go, come, least)
         spot, gap = _to_line(ends[n], net.lines[other])
         if gap > LINK_M or gap < 0.1 or net.highway[other] in NO_NEW_JUNCTION:
             continue
@@ -889,6 +917,8 @@ def _links(net, st, seg, dist, mine, source, known, works, ferries, rails, close
             note = RAIL
         elif nodes[n] in closed:
             note = CLOSED
+        elif max(len(go), len(come)) < least:
+            note = FEW
         elif len(gains) < least:
             note = NO_GAIN
         elif _plainly_on(net, st, seg, owner[n], ends[n], drives) < enough or (
@@ -1026,7 +1056,7 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
         fw = [d for d in set().union(*(ahead[i] for i in q)) if sum(d in ahead[i] for i in q) >= len(q) / 2]
         bw = [d for d in set().union(*(back[i] for i in q)) if sum(d in back[i] for i in q) >= len(q) / 2]
         # a direction counts when it was driven all along: a part of the street may be one-way
-        whole = [np.mean([bool(set(who) & way[i]) for i in q]) >= 0.9 for who, way in ((fw, ahead), (bw, back))]
+        whole = [_all_along([bool(set(who) & way[i]) for i in q], st.len[part[q]]) for who, way in ((fw, ahead), (bw, back))]
         mixed = not any(whole)
         fw, bw = (fw if whole[0] or mixed else []), (bw if whole[1] or mixed else [])
         if len(set(fw) | set(bw)) < least:
@@ -1038,6 +1068,8 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
         line = _simplify(line, 2.0)
         if _length(line) < STREET_M:
             continue
+        if joins != 1:      # who drives into a dead end must come out
+            fw, bw = _opened(fw, bw, least)
         note = None
         if works is not None and (works.nearest(points[q], AREA_M)[0] >= 0).mean() > 0.3:
             note = ROADWORKS
@@ -1051,6 +1083,10 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
             note = "inside a car park"
         elif mixed:
             note = "its parts were driven in different directions"
+        elif joins != 1 and max(len(fw), len(bw)) < least:
+            note = FEW
+        elif _beyond(net, points[q]):
+            note = BEYOND
         elif not joins:
             note = "not beside a street at either end"
         elif joins == 1 and not (fw and bw and len(set(fw) | set(bw)) >= 3):
@@ -1074,6 +1110,28 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
                           last=_date(max(st.day[d] for d in set(fw) | set(bw))), joins=joins, note=note,
                           beside=set(ids[many >= len(q) / 3].tolist())))
     return out
+
+
+def _all_along(driven, length):
+    """Whether no stretch of more than PIECE_M was left out."""
+    hole = 0.0
+    for d, m in zip(driven, length):
+        hole = 0.0 if d else hole + m
+        if hole > PIECE_M:
+            return False
+    return any(driven)
+
+
+def _beyond(net, points):
+    """Whether a point has all streets around it on one side: past the edge of the extract every street seems to be missing."""
+    points = points[net.index.nearest(points, BESIDE_M)[0] < 0]
+    ends = np.vstack([net.segs[:, :2], (net.segs[:, :2] + net.segs[:, 2:]) / 2, net.segs[:, 2:]])
+    for p in points:
+        v = ends[np.hypot(*(ends - p).T) <= AROUND_M] - p
+        angles = np.sort(np.arctan2(v[:, 1], v[:, 0]))
+        if len(angles) < 3 or np.diff(np.r_[angles, angles[0] + 2 * np.pi]).max() >= np.pi:
+            return True
+    return False
 
 
 def _length(line):
