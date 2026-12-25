@@ -814,3 +814,60 @@ def test_a_street_drawn_to_the_centreline_of_a_divided_road_stops_at_its_first_s
     user = [([(100, 10 + outside), (100, 0)], STREET), ([(0, 0), (100, 0), (600, 0)], {"highway": "primary"})]
     _, (ways, _, _, _, rep) = run(streets, user)
     assert joined(ways, rep) == {2}
+
+
+CROSS = [(10, {"highway": "residential", "name": "A"}, [(-200, 0), (0, 0), (200, 0)]),
+         (11, {"highway": "residential", "name": "B"}, [(0, -200), (0, 0), (0, 200)])]
+
+
+def corner_link(d, middle):
+    """Two crossing streets and a short link between them, d metres from the junction."""
+    return run(CROSS, [([(-200, 0), (0, 0), (d, 0), (200, 0)], {"name": "A"}),
+                       ([(0, -200), (0, 0), (0, d), (0, 200)], {"name": "B"}),
+                       ([(d, 0)] + [middle] * (middle is not None) + [(0, d)], {})])[1]
+
+
+@pytest.mark.parametrize("d", [4, 6])
+@pytest.mark.parametrize("middle", [None, "round"])
+def test_a_corner_link_that_falls_into_the_junction_is_not_a_loop(d, middle):
+    ways = corner_link(d, middle and (0.7 * d, 0.7 * d))[0]
+    assert [w[0] for w in ways if w[0] < 0] == []
+
+
+def test_a_corner_link_away_from_the_junction_stays():
+    ways, *_ = corner_link(12, (9, 9))
+    link, = [w[2] for w in ways if w[0] < 0]
+    assert len(link) == 3 and link[0] != link[-1]
+
+
+def test_a_corner_link_longer_than_its_move_joins_both_streets_where_it_ends():
+    ways, *_ = corner_link(5, (8, 8))
+    link, = [w[2] for w in ways if w[0] < 0]
+    assert len(link) == 3 and link[0] != link[-1]
+    assert all(any(end in w[2] for w in ways if w[0] == way) for end, way in ((link[0], 10), (link[-1], 11)))
+
+
+def test_a_long_way_round_from_one_junction_joins_both_streets_where_it_ends():
+    ways, ids, lon, lat, _ = run(CROSS, [
+        ([(-200, 0), (0, 0), (5, 0), (200, 0)], {"name": "A"}), ([(0, -200), (0, 0), (0, 5), (0, 200)], {"name": "B"}),
+        ([(5, 0), (60, 20), (60, 60), (20, 60), (0, 5)], {})])[1]
+    ring, = [w[2] for w in ways if w[0] < 0]
+    assert ring[0] != ring[-1] and len(ring) == 5
+    assert ring[0] in ways[0][2] and ring[-1] in [w for w in ways if w[0] == 11][0][2]
+
+
+def points(*rows):
+    return [(pos, np.array(p, float), node, v) for pos, p, node, v in rows]
+
+
+def test_a_shape_point_that_the_junction_passed_is_left_out():
+    row = points((0, (6, 0), 1, None), (3, (6, 3), None, 7), (100, (6, 100), 2, None))
+    places = {1: (6.0, 9.0), 2: (6.0, 100.0)}       # the end moved 9 m along the street, past the next point
+    assert [r[2] for r in M._untangle(row, places.get)] == [1, 2]
+    row[1] = (*row[1][:2], 5, 7)                    # another street needs that point
+    assert len(M._untangle(row, {**places, 5: (6.0, 3.0)}.get)) == 3
+
+
+def test_a_hairpin_of_the_user_stays():
+    row = points((0, (0, 0), 1, None), (50, (50, 0), None, 7), (100, (0, 8), 2, None))
+    assert len(M._untangle(row, {1: (0.0, 1.0), 2: (0.0, 8.0)}.get)) == 3

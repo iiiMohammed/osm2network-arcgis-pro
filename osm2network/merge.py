@@ -22,6 +22,7 @@ from . import confidence, edges as E, gaps, obstacles as _obstacles, osmwrite, p
 
 CAR = set(rules.OSRM_SPEEDS)
 MAJOR = {"motorway", "trunk", "primary"}
+SHARP = 30.0        # degrees: a turn this sharp that the user did not draw is a fault of the merge
 NO_NEW_JUNCTION = {"motorway", "motorway_link", "trunk"}   # never open a new junction on these
 TAKEN = ("name", "name:ar", "name:en", "maxspeed", rules.SPEED_TAG)   # user values that replace OSM's on a known street
 CELL = 30.0
@@ -948,6 +949,11 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     walk_ends = [lines[n][k] for n, lo, hi, cum in pieces for k, at in ((0, lo == 0), (-1, hi == cum[-1]))
                  if kind[n] and at and degree[vid[n][k]] < 2 and vid[n][k] not in matched_at]
     across = blocks(walk_ends)
+    used = Counter(v for vs in vid for v in vs)
+
+    def place(node):
+        return new_nodes[-node - 1] if node < 0 else node_xy[np.searchsorted(ids, node)]
+
     for piece, (n, lo, hi, cum) in enumerate(pieces):
         q, vs = lines[n], vid[n]
         tags = dict(user[n][1])
@@ -1071,13 +1077,27 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
         for side, node in ((0, first), (1, last)):
             if side in ends and node is None:
                 rep["issues"].append(("end not connected", n, None, path[0 if side == 0 else -1][1]))
-        refs = [first if first is not None else user_node(path[0][1], path[0][2])]
-        for _, p, v, node in stops:
+        # (position, point of the user, node or None for a point that only gives the street its shape, user vertex)
+        row = [(lo2, path[0][1], first if first is not None else user_node(path[0][1], path[0][2]), None)]
+        for pos, p, v, node in stops:
             if node is None and v in matched_at:
                 reach = opt.divided_major_m if v in median else opt.divided_m
                 node = junction(p, reach, join[n])      # a side street of a known street
-            refs.append(node if node is not None else user_node(p, v))
-        refs.append(last if last is not None else user_node(path[-1][1], path[-1][2]))
+            if node is None and (used[v] != 1 or v in weld_node):
+                node = user_node(p, v)
+            row.append((pos, _at(q, cum, pos) if p is None else p, node, v))
+        row.append((hi2, path[-1][1], last if last is not None else user_node(path[-1][1], path[-1][2]), None))
+        if first is not None and first == last and math.dist(row[0][1], row[-1][1]) > opt.weld_m and (
+                hi2 - lo2 > sum(math.dist(r[1], place(first)) for r in (row[0], row[-1]))
+                or any(r[2] is not None for r in row[1:-1])):
+            # an open line, longer than the move of its ends or joined by other streets: each end joins the street there
+            g, _, t = index.nearest(np.array([row[0][1], row[-1][1]]), opt.divided_m, ok=join[n] & joinable)
+            if (g >= 0).all():
+                a, b = attach(int(g[0]), float(t[0])), attach(int(g[1]), float(t[1]))
+                if a != b:
+                    row = [(*row[0][:2], a, None), *row[1:-1], (*row[-1][:2], b, None)]
+        row = _untangle(row, place)
+        refs = [user_node(p, v) if node is None else node for _, p, node, v in row]
         refs = [r for k, r in enumerate(refs) if k == 0 or r != refs[k - 1]]
         if len(refs) >= 2:
             piece_of[-(len(added) + 1)] = piece
@@ -1313,6 +1333,43 @@ def _missing_links(ways, doubt, lines, user, ids, node_xy, new_nodes, weld_node,
             if pair[0] != pair[1]:
                 add(n, pair[0], pair[1], size)
     return out
+
+
+def _untangle(row, place):
+    """A new street without the loops and sharp turns that come from moving it to a junction.
+
+    row: [(position on the user's line, point there, node or None, ...)]. A point without a node only gives
+    the street its shape, so it may go. place(node): where the node is.
+    """
+    row = list(row)
+    at = [np.asarray(r[1] if r[2] is None else place(r[2]), float) for r in row]
+
+    def turn(a, b, c):
+        u, w = a - b, c - b
+        size = np.hypot(*u) * np.hypot(*w)
+        return math.degrees(math.acos(max(-1.0, min(1.0, float(u @ w) / size)))) if size > 1e-6 else 0.0
+
+    def excess():
+        """The points to take out next, as a range, or None."""
+        for i in range(len(row) - 1):       # back at the same junction after no more than the move itself
+            j = next(k for k in range(i + 1, len(row)) if row[k][2] is not None or k == len(row) - 1)
+            if row[i][2] is not None and row[i][2] == row[j][2]:
+                moved = sum(float(np.hypot(*(row[k][1] - at[k]))) for k in (i, j))
+                if row[j][0] - row[i][0] <= moved:
+                    return i + 1, j + 1
+        for k in range(1, len(row) - 1):    # a point that the moved junction has passed
+            if row[k][2] is None:
+                now = turn(*at[k - 1:k + 2])
+                if now < SHARP and turn(*(r[1] for r in row[k - 1:k + 2])) > now + 10.0:
+                    return k, k + 1
+        return None
+
+    while len(row) > 2:
+        cut = excess()
+        if cut is None:
+            break
+        del row[cut[0]:cut[1]], at[cut[0]:cut[1]]
+    return row
 
 
 def _project(p, path):
