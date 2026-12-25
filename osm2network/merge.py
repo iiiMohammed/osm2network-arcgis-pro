@@ -37,6 +37,7 @@ BIG = {"motorway", "trunk", "primary", "secondary"}
 LOCAL = {"residential", "living_street", "service", "unclassified"}
 WAY_TAGS = ("bridge", "tunnel", "layer", "footway", "path")    # what merge() reads besides rules.TAGS
 WALKED = {"footway", "cycleway", "path", "steps", "bridleway"}
+PASSAGE_EDGE_M = 50.0       # parcels for walking are looked for up to this far around the streets
 OVERHANG = 3.0   # metres a point may lie past the end of a segment and still be beside it
 
 
@@ -1081,13 +1082,16 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
         path += [(cum[k], q[k], vs[k]) for k in mid]
         path += [(hi, _at(q, cum, hi), vs[-1] if hi == cum[-1] else None)]
         over = _bridge(tags)
-        lone = not meet[piece] and all(used[vs[k]] < 2 for k in mid)        # no other new street joins in between
-        if not over and not kind[n] and lone and hi - lo <= opt.divided_major_m and (
-                (path[0][2] is None) != (path[-1][2] is None)):
+        if not over and not kind[n] and hi - lo <= opt.divided_major_m and (path[0][2] is None) != (path[-1][2] is None):
             # the end of a known street: is it only the way from the side of a divided road to the user's one line?
             (pos, stop, _), (_, end, v) = path[::1 if path[0][2] is None else -1][::len(path) - 1]
             along = (end - stop) / max(float(np.hypot(*(end - stop))), 1e-9)
             g = int(index.nearest(stop[None], SIDE_M, np.array([[-along[1], along[0]]]), 45.0, car & (flow != 0))[0][0])
+            if g >= 0:      # another new street that joins before the road is reached needs this piece
+                side = segs[g, :2] + np.clip((stop - segs[g, :2]) @ index.dir[g], 0, index.len[g]) * index.dir[g]
+                inner = [q[k] for k in mid if used[vs[k]] > 1] + [r[1] for r in meet[piece]]
+                if any(0 < (p - stop) @ along < (side - stop) @ along for p in inner):
+                    g = -1
             if v in matched_at and g >= 0 and half(g, v):
                 link = last_metres(n, pos, stop, g)
                 rep["issues"].append(("end not connected" if link == () else "ends in the median, joined to one side",
@@ -1265,7 +1269,9 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                ids, node_xy, new_nodes, opt, rep, blocks)
     _check_intact(ways, out)
     if parcels is not None:
-        _passages(out, parcels, (float(lons.min()), float(lats.min()), float(lons.max()), float(lats.max())), metres,
+        every = np.vstack([node_xy] + [np.reshape(p, (1, 2)) for p in new_nodes])
+        low, high = every.min(0) - PASSAGE_EDGE_M, every.max(0) + PASSAGE_EDGE_M
+        _passages(out, parcels, tuple(float(v) for x, y in (low, high) for v in (x / kx + lon0, y / ky + lat0)), metres,
                   ids, node_xy, new_nodes, rep)
     _islands(out, rep, new_nodes)
     if new_nodes:

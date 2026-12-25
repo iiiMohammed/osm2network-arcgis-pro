@@ -229,9 +229,10 @@ def test_parcels_are_read_with_their_use_and_holes(ops):
     api.AddFieldDelimiters.side_effect = lambda _, name: name
     asked = []
 
-    def search(_, names, where=None, **kwargs):
-        asked.append(where)
-        return Cursor([(shape, 1), (None, 1), (shape, 2), (shape, None)] if "SHAPE@" in names else [(1,), (2,), (None,)])
+    def search(_, names, where_clause=None, **kwargs):
+        asked.append(where_clause)
+        return Cursor([(7, shape, 1), (8, None, 1), (9, shape, 2), (10, shape, None)] if "SHAPE@" in names
+                      else [(1,), (2,), (None,)])
 
     api.da.SearchCursor.side_effect = search
     assert ops.suggest_parcel_uses("parcels", "LANDUSE") == [["سكني", "Building plot"], ["ممر مشاة", "Passage for walking"]]
@@ -273,8 +274,64 @@ def test_links_of_loose_ends_are_written(ops, monkeypatch):
                                                             (None, "suggested", 12.0, "may be a dead end")]
 
 
+@pytest.mark.parametrize("old_release", [False, True])
+def test_only_parcels_near_the_loose_ends_are_read_and_each_once(ops, old_release):
+    api, boxes = ops.arcpy, []
+    api.Point.side_effect = lambda x, y: (x, y)
+    api.Array.side_effect = list
+
+    def polygon(points, _):
+        x, y = zip(*points)
+        return SimpleNamespace(projectAs=lambda _: (min(x), min(y), max(x), max(y)))
+
+    def parcel(x, y):
+        ring = [(x, y), (x, y + 1e-4), (x + 1e-4, y + 1e-4), (x, y)]
+        return type("Shape", (list,), {"hasCurves": False})([[SimpleNamespace(X=a, Y=b) for a, b in ring]])
+
+    # about 11 m from the first place, 200 m from every place, near the last two places and on the border of their squares
+    rows = [(1, parcel(50.0, 26.0001)), (2, parcel(50.002, 26.0)), (3, parcel(50.1, 26.1)), (4, None)]
+
+    def search(_, names, spatial_filter=None, **kwargs):
+        if spatial_filter is None:
+            return Cursor(rows)
+        if old_release:
+            raise TypeError("spatial_filter")
+        w, s, e, n = spatial_filter
+        boxes.append(spatial_filter)
+        return Cursor([r for r in rows if r[1] is None or any(w <= p.X <= e and s <= p.Y <= n for p in r[1][0])])
+
+    api.Polygon.side_effect, api.da.SearchCursor.side_effect = polygon, search
+    land = ops._LayerParcels("parcels")
+    dy = 1 / 110.574
+    edge = 26.1 - 26.1 % dy
+    rows[2] = (3, parcel(50.1, edge))
+    got = land.near([(50.0, 26.0), (50.1, edge - 1e-5), (50.1, edge + 1e-5)])
+    assert [rings[0][0] for rings, use in got] == [(50.0, 26.0001), (50.1, edge)] and got[0][1] is None
+    assert (land.asked, land.found) == (3, 2) and (old_release or len(boxes) == 3)
+    assert land.near([]) == []
+    assert not api.management.method_calls          # the user's layer keeps its selection: nothing is run on it
+
+
+@pytest.mark.parametrize("found,warned", [(0, True), (2, False)])
+def test_parcels_that_lie_nowhere_near_are_named(ops, monkeypatch, found, warned):
+    rep = {"links": [], "driving_speeds": 0, "speeds": 0, "outside": 0, "not_connected": 0}
+
+    def merge_file(osm, out, read, options, log, parcels):
+        read((0, 0, 1, 1))
+        parcels.asked, parcels.found = 5, found
+        return rep, [], []
+
+    monkeypatch.setattr(ops.M, "merge_file", merge_file)
+    monkeypatch.setattr(ops, "_read_streets", lambda *a: a[-1].append(1))
+    api = ops.arcpy
+    api.ListFields.return_value = [SimpleNamespace(name="N", type="String", domain="")]
+    api.da.ListSubtypes.return_value = {}
+    ops.merge_streets("a.osm", "layer", "b.osm", [["name", "N"]], parcels="parcels")
+    assert any("None of your parcels" in str(c.args[0]) for c in api.AddWarning.call_args_list) is warned
+
+
 @pytest.mark.parametrize("moved,warned", [({}, False), ({"shift_m": (3.0, 0.1)}, True), ({"bent": True}, True)])
-def test_parcels_that_stay_behind_are_named_and_their_layer_is_deleted(ops, monkeypatch, moved, warned):
+def test_parcels_that_stay_behind_are_named(ops, monkeypatch, moved, warned):
     rep = {"links": [], "driving_speeds": 0, "speeds": 0, "outside": 0, "not_connected": 0, "shift_m": (0.1, 0.1), **moved}
 
     def merge_file(osm, out, read, options, log, parcels):
@@ -286,11 +343,8 @@ def test_parcels_that_stay_behind_are_named_and_their_layer_is_deleted(ops, monk
     api = ops.arcpy
     api.ListFields.return_value = [SimpleNamespace(name="N", type="String", domain="")]
     api.da.ListSubtypes.return_value = {}
-    for _ in range(2):
-        ops.merge_streets("a.osm", "layer", "b.osm", [["name", "N"]], parcels="parcels")
+    ops.merge_streets("a.osm", "layer", "b.osm", [["name", "N"]], parcels="parcels")
     assert any("your parcels were not" in str(c.args[0]) for c in api.AddWarning.call_args_list) is warned
-    names = [c.args[1] for c in api.management.MakeFeatureLayer.call_args_list]
-    assert len(set(names)) == len(names) == 2 and api.management.Delete.call_count >= 2
 
 
 def test_wrong_tables_are_refused():

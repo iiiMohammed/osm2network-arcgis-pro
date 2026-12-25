@@ -1161,6 +1161,20 @@ def test_one_line_across_a_divided_road_crosses_it_also_where_osm_knows_one_side
     assert joined(ways, rep) >= {1, 2}
 
 
+@pytest.mark.parametrize("y,found", [(-20, 1), (100, 1), (-400, 0)])
+def test_passages_at_the_edge_of_the_map_and_among_new_streets_are_looked_at(y, found):
+    # the map is one straight street, so its extent has no height; the new street goes 150 m north
+    class Near(parcels.Parcels):
+        def passages(self, box):
+            w, s, e, n = box
+            return [r for r in super().passages(box) if any(w <= a <= e and s <= b <= n for a, b in r[0])]
+
+    strip = [[ll(600, y), ll(600, y - 60), ll(604, y - 60), ll(604, y)]]
+    rep = M.merge(*osm([(1, ROAD, [(0, 0), (1200, 0)])]), [([ll(300, 0), ll(300, 150)], ROAD)], M.Options(align=False),
+                  quiet, parcels=Near([(strip, "passage")]))[4]
+    assert kinds(rep).count("passage without a path") == found
+
+
 def test_a_layer_without_a_line_of_even_number_does_not_stop_the_merge():
     # only the second line lies near a street, 2 m off, and is long enough to ask for a local shift
     rep = M.merge(*osm([(10, ROAD, [(0, 0), (3000, 0)])]),

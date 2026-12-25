@@ -5,13 +5,13 @@ from a Python window or a standalone script run with ArcGIS Pro's Python.
 """
 from contextlib import contextmanager, nullcontext
 import json
+import math
 import os
 import random
 import shutil
 import tempfile
 import time
 import urllib.request
-import uuid
 
 import arcpy
 import numpy as np
@@ -1323,22 +1323,26 @@ class _LayerParcels(PC.Parcels):
         if wrong:
             raise arcpy.ExecuteError("%s is not a use. Choose from: %s" % (wrong[0], ", ".join(PC.USES)))
         self.use = {c: PC.USES[chosen.get(str(c), chosen.get(text, PC.guess(text)))] for c, text in codes.items()}
-        # a name of its own: a second run in the same session may still hold the first layer
-        self.layer = arcpy.management.MakeFeatureLayer(layer, "osm2network_parcels_" + uuid.uuid4().hex).getOutput(0)
-
-    def close(self):
-        arcpy.management.Delete(self.layer)
+        self.layer = layer
+        self.asked = self.found = 0       # places asked for, and parcels found near them
 
     def near(self, places):
-        wgs84 = arcpy.SpatialReference(4326)
-        points = arcpy.Multipoint(arcpy.Array([arcpy.Point(*p) for p in places]), wgs84)
-        spots = arcpy.management.CopyFeatures([points], r"memory\osm2network_spots").getOutput(0)
-        try:
-            arcpy.management.SelectLayerByLocation(self.layer, "WITHIN_A_DISTANCE_GEODESIC", spots, "50 Meters", "NEW_SELECTION")
-            return list(self._read())
-        finally:
-            arcpy.management.SelectLayerByAttribute(self.layer, "CLEAR_SELECTION")
-            arcpy.management.Delete(spots)
+        """The parcels within some 50 m of the places, read square by square; the layer itself is not touched."""
+        at = np.asarray(places, float).reshape(-1, 2)
+        dy = 1 / 110.574                                        # degrees of 1 km
+        dx = dy / max(math.cos(math.radians(float(np.abs(at[:, 1]).max()))), 0.01) if len(at) else dy
+        pad = 0.06 * np.array([dx, dy])
+        square = np.floor(at / (dx, dy)).astype(int)
+        out = {}
+        for key in np.unique(square, axis=0):
+            spots = at[(square == key).all(1)]
+            for oid, part, rings, use in self._read((*(spots.min(0) - pad), *(spots.max(0) + pad))):
+                low, high = np.min(rings[0], axis=0) - pad, np.max(rings[0], axis=0) + pad
+                if ((spots >= low) & (spots <= high)).all(1).any():
+                    out[oid, part] = (rings, use)
+        self.asked += len(at)
+        self.found += len(out)
+        return list(out.values())
 
     def passages(self, box):
         codes = [c for c, use in self.use.items() if use == "passage"]
@@ -1347,19 +1351,20 @@ class _LayerParcels(PC.Parcels):
         name = arcpy.AddFieldDelimiters(self.layer, self.field)
         where = "%s IN (%s)" % (name, ", ".join("'%s'" % c.replace("'", "''") if isinstance(c, str) else str(c) for c in codes))
         w, s, e, n = box
-        return [rings for rings, _ in self._read(where)
-                if any(w <= x <= e and s <= y <= n for x, y in rings[0])]
+        return [rings for _, _, rings, _ in self._read(box, where) if any(w <= x <= e and s <= y <= n for x, y in rings[0])]
 
-    def _read(self, where=None):
+    def _read(self, box, where=None):
+        """(object id, part, rings, use) of the parcels in a box (west, south, east, north), and perhaps of others."""
         wgs84 = arcpy.SpatialReference(4326)
         change = arcpy.ListTransformations(self.source, wgs84)
-        with arcpy.da.SearchCursor(self.layer, ["SHAPE@"] + ([self.field] if self.field else []), where,
-                                   spatial_reference=wgs84, datum_transformation=change[0] if change else None) as cur:
+        names = ["OID@", "SHAPE@"] + ([self.field] if self.field else [])
+        with _rows_in(self.layer, names, _box_polygon(box, self.source), where_clause=where, spatial_reference=wgs84,
+                      datum_transformation=change[0] if change else None) as cur:
             for row in cur:
-                if row[0] is None:
+                if row[1] is None:
                     continue
-                shape = row[0].densify("ANGLE", 1.0, 0.1) if getattr(row[0], "hasCurves", False) else row[0]
-                for part in shape:
+                shape = row[1].densify("ANGLE", 1.0, 0.1) if getattr(row[1], "hasCurves", False) else row[1]
+                for k, part in enumerate(shape):
                     rings = [[]]
                     for p in part:          # a hole follows an empty point
                         if p:
@@ -1368,25 +1373,33 @@ class _LayerParcels(PC.Parcels):
                             rings.append([])
                     rings = [r for r in rings if len(r) > 2]
                     if rings:
-                        yield rings, self.use.get(row[1]) if self.field else None
+                        yield row[0], k, rings, self.use.get(row[2]) if self.field else None
+
+
+def _box_polygon(box, source):
+    """The box (west, south, east, north) in degrees as a polygon in the coordinate system of a layer."""
+    w, s, e, n = box
+    step = [k / 10.0 for k in range(11)]
+    ring = ([(w + (e - w) * k, s) for k in step] + [(e, s + (n - s) * k) for k in step]
+            + [(e - (e - w) * k, n) for k in step] + [(w, n - (n - s) * k) for k in step])
+    return arcpy.Polygon(arcpy.Array([arcpy.Point(*p) for p in ring]), arcpy.SpatialReference(4326)).projectAs(source)
+
+
+def _rows_in(layer, names, area, **options):
+    """A cursor over the rows of a layer that meet an area; older releases have no spatial filter and give all rows."""
+    try:
+        return arcpy.da.SearchCursor(layer, names, spatial_filter=area, **options)
+    except TypeError:
+        return arcpy.da.SearchCursor(layer, names, **options)
 
 
 def _read_streets(streets, source, used, mapping, default_class, box, user, oids):
     """Fill user with (coords, tags) and oids with the object id of each line part in the box, and list lost values."""
     wgs84 = arcpy.SpatialReference(4326)
     change = arcpy.ListTransformations(source, wgs84)
-    w, s, e, n = box
-    step = [k / 10.0 for k in range(11)]
-    ring = ([(w + (e - w) * k, s) for k in step] + [(e, s + (n - s) * k) for k in step]
-            + [(e - (e - w) * k, n) for k in step] + [(w, n - (n - s) * k) for k in step])
-    area = arcpy.Polygon(arcpy.Array([arcpy.Point(*p) for p in ring]), wgs84).projectAs(source)
     names, rows = ["OID@", "SHAPE@"] + used, []
     options = {"spatial_reference": wgs84, "datum_transformation": change[0] if change else None}
-    try:
-        cursor = arcpy.da.SearchCursor(streets, names, spatial_filter=area, **options)
-    except TypeError:       # older releases have no spatial filter
-        cursor = arcpy.da.SearchCursor(streets, names, **options)
-    with cursor as cur:
+    with _rows_in(streets, names, _box_polygon(box, source), **options) as cur:
         for row in cur:
             if row[1] is None:
                 continue
@@ -1437,9 +1450,6 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
                                          parcels=land)
     except ValueError as e:
         raise arcpy.ExecuteError(str(e)) from None
-    finally:
-        if land:
-            land.close()
     given = {k for k, _ in mapping["fields"].items()}
     if "average_speed" in given:
         _msg("Your driving speeds were set on %d streets of OSM and on your new streets. Every speed profile uses them "
@@ -1463,6 +1473,9 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
     if "passages" in rep:
         _msg("Your parcels have %d passages for walking, %d of them without a path. See the review points."
              % (rep["passages"], rep["passages_without_path"]))
+    if land and land.asked and not land.found:
+        arcpy.AddWarning("None of your parcels lies near a loose end of your new streets, so they stopped no join. Check that "
+                         "the parcels cover the same area.")
     if land and (rep.get("bent") or max(map(abs, rep.get("shift_m") or (0, 0))) > 2):
         arcpy.AddWarning("Your streets were moved to fit OpenStreetMap, but your parcels were not. If both come from the "
                          "same source, check the links of the loose ends.")
