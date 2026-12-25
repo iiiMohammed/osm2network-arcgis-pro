@@ -5,7 +5,8 @@
 Draws one OSM street and, in a projected coordinate system, new streets and footpaths that stop 6 m short of it.
 Each has a parcel with another use in the way. Runs the tool with its own proposal for the land use, then without a
 land use field, and compares the joins with the rules. The definition query and the selection of the layer must be
-left as they are: the same rows can be read from it afterwards. Writes <work_folder>/merge_parcels_result.json. Exit code 0 means pass.
+left as they are: the same rows can be read from it afterwards. Writes <work_folder>/merge_parcels_result.json. Exit
+code 0 means pass.
 """
 import json
 import os
