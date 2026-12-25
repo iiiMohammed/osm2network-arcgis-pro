@@ -1423,6 +1423,19 @@ def test_a_diagonal_between_two_divided_roads_does_not_take_their_sides():
     assert {w[0] for w in ways if w[0] > 0 and new & set(w[2])} == {2, 3}
 
 
+def test_a_short_diagonal_does_not_give_a_junction_the_sides_of_the_next_road():
+    main = {"highway": "primary"}
+    one = dict(main, oneway="yes")
+    streets = [(1, one, [(-600, -6), (600, -6)]), (2, one, [(600, 6), (12.9, 6), (-600, 6)]),
+               (3, one, [(-600, 24), (51.5, 24), (600, 24)]), (4, one, [(600, 36), (-600, 36)]),
+               (7, one, [(12.9, 6), (51.5, 24)])]
+    lines = [([(-600, 0), (0, 0), (600, 0)], main), ([(-600, 30), (0, 30), (64.3, 30), (600, 30)], main),
+             ([(0, 0), (64.3, 30)], main), ([(0, 0), (0, 30)], ROAD)]
+    ways = run(streets, lines)[1][0]
+    new = {r for w in ways if w[0] < 0 for r in w[2]}
+    assert {w[0] for w in ways if w[0] > 0 and new & set(w[2])} == {2, 3}
+
+
 @pytest.mark.parametrize("name", ["Main", None, "Other"])
 def test_a_divided_road_in_pieces_with_other_names_keeps_its_median_closed(name):
     main, one = {"highway": "primary"}, {"highway": "primary", "oneway": "yes"}

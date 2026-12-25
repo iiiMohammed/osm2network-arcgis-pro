@@ -905,8 +905,8 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     for v, i, around in in_median:
         if all_two[i]:
             median.add(v)
-            # the road ends where the line goes on between two roads
-            cut = np.flatnonzero(between[around]) + around.start
+            # only as far as the line stays in this road: a short diagonal comes to the median of the next one
+            cut = np.flatnonzero(~all_two[around]) + around.start
             around = slice(max(cut[cut < i], default=around.start), min(cut[cut > i], default=around.stop))
             sides_at[v].update(own[np.r_[all_left[around][all_two[around]], all_right[around][all_two[around]]]].tolist())
     # a street that ends just beside a known street of the user belongs to it, as it does where they share a vertex
