@@ -336,14 +336,16 @@ def _search(stretches, solve, rounds):
     return found
 
 
-def locate_broken(changes, solve, rounds=2, batch=10, most=100):
+def locate_broken(changes, solve, rounds=2, batch=10, most=200):
     """Set the spot of each broken trip to the part of its old route that is lost. Do this before group().
 
     Trips that are broken for different reasons can cross each other where nothing is wrong. The spot keeps the
     points of the old route on both sides of the lost part, so trips over one closed road still share them. Other
     trips over a part that was found are not searched again. solve: see locate().
+    Returns the broken trips without a spot: at most `most` are searched, and a search can find nothing. Leave them out
+    of group(), which would put them on a busy road where nothing is wrong.
     """
-    left, asked = [c for c in changes if c.kind == BROKEN], 0
+    left, asked, unknown = [c for c in changes if c.kind == BROKEN], 0, []
     while left and asked < most:
         now, left = left[:batch], left[batch:]
         asked += len(now)
@@ -352,6 +354,8 @@ def locate_broken(changes, solve, rounds=2, batch=10, most=100):
             if span:
                 c.spot = c.before[math.floor(span[0]):math.ceil(span[1]) + 1]
                 spots.append(c.spot)
+            else:
+                unknown.append(c)
         rest = []
         for c in left:
             spot = next((s for s in spots if _passes(c.before, s)), None)
@@ -360,6 +364,7 @@ def locate_broken(changes, solve, rounds=2, batch=10, most=100):
             else:
                 rest.append(c)
         left = rest
+    return unknown + left
 
 
 def _passes(line, part):

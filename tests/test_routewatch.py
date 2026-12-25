@@ -174,6 +174,14 @@ def test_a_loop_that_shrinks_to_one_place_is_faster():
     assert c.kind == W.FASTER and c.minutes == pytest.approx(-10) and W.group([c])[0].members == [c]
 
 
+def test_broken_trips_that_were_not_searched_are_named():
+    rows = [W.compare([(x, y + k * 3000 * DEG_Y, t) for x, y, t in STRAIGHT], None) for k in range(3)]
+    found = [0.0, None] * 10
+    left = W.locate_broken(rows, lambda pairs: (found * len(pairs))[:len(pairs)], batch=1, most=2)
+    assert left == rows[2:]
+    assert W.locate_broken(rows[:1], lambda pairs: [None] * len(pairs)) == rows[:1]
+
+
 def test_locate_does_not_guess_when_nothing_has_a_route():
     c = W.compare(STRAIGHT, None)
     W.locate_broken([c], lambda pairs: [None] * len(pairs))

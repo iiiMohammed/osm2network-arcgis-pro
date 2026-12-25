@@ -86,19 +86,20 @@ def refused(name, wanted, still, run):
 
 
 def safety(gdb, nd, trips, saved):
-    """Inputs and outputs that went wrong before."""
+    """Inputs and outputs that went wrong before. Some outputs go to the functions behind the tools, because ArcGIS Pro
+    itself refuses them in a tool dialog."""
     tb = arcpy.osm2network
     network = os.path.dirname(nd)
     arcpy.env.workspace = network
     road = arcpy.ListFeatureClasses(feature_type="Polyline")[0]
     arcpy.env.workspace = None
     refused("safety: the roads by their short path", "outside the feature dataset", os.path.join(network, road),
-            lambda: tb.SaveTestRoutes(nd, os.path.join(gdb, road), trips, "label"))
+            lambda: arcgis_ops.save_test_routes(nd, os.path.join(gdb, road), trips, "label"))
     arcpy.management.CreateFeatureDataset(gdb, "Tests", arcpy.Describe(nd).spatialReference)
     inside = os.path.join(gdb, "Tests", "Kept")
     tb.SaveTestRoutes(nd, inside, trips, "label")
     refused("safety: the saved routes by their short path", "not overwritten", inside,
-            lambda: tb.CompareTestRoutes(nd, inside, os.path.join(gdb, "Kept")))
+            lambda: arcgis_ops.compare_test_routes(nd, inside, os.path.join(gdb, "Kept")))
     refused("safety: a feature dataset is not replaced", "not a feature class", inside,
             lambda: arcgis_ops.save_test_routes(nd, os.path.join(gdb, "Tests"), trips, "label"))
     refused("safety: the network is not replaced", "not a feature class", nd,

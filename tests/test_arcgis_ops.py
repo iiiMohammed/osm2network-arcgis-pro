@@ -560,6 +560,12 @@ def test_compare_warns_when_the_network_has_no_route_at_all(ops):
     assert result == (1, 1) and any("is built" in c.args[0] for c in ops.arcpy.AddWarning.call_args_list)
 
 
+def test_no_place_is_named_when_no_trip_has_a_route(ops):
+    _, written, _ = _compare(ops, {}, [OLD, OLD])
+    assert written["gdb/places"] == [] and [r["place"] for r in written["gdb/changes"]] == [None, None]
+    assert any("cause of 2 broken trips was not found" in c.args[0] for c in ops.arcpy.AddWarning.call_args_list)
+
+
 def test_test_routes_are_not_saved_inside_the_network(ops):
     ops.arcpy.CheckExtension.return_value = "Available"
     ops.arcpy.Exists.return_value = False
@@ -572,7 +578,18 @@ def test_test_routes_are_not_saved_inside_the_network(ops):
     ops.arcpy.Exists.side_effect = lambda path: path.replace("\\", "/") == "x.gdb/OSM/Roads"
     with pytest.raises(RuntimeError, match="outside the feature dataset"):
         ops.save_test_routes("x.gdb/OSM/nd", "x.gdb/Roads")
-    ops._check_output("x.gdb/OSM/nd", "y.gdb/Roads")        # another geodatabase
+    ops._check_output("x.gdb/OSM/nd", "y.gdb/Roads")        # a new class in another geodatabase
+
+
+def test_an_input_reached_through_another_connection_is_not_replaced(ops):
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops.arcpy.Exists.side_effect = lambda path: path.endswith("Saved") and "OSM" not in path
+    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path, dataType="FeatureClass")
+    ops.has_fields = lambda *_: True
+    with pytest.raises(RuntimeError, match="not overwritten"):
+        ops.compare_test_routes("n.gdb/OSM/nd", "a.sde/db.gis.Saved", "b.sde/gis.Saved")
+    with pytest.raises(RuntimeError, match="not overwritten"):
+        ops.save_test_routes("n.gdb/OSM/nd", "b.sde/gis.Saved", "a.sde/db.gis.Saved")
 
 
 def test_only_a_feature_class_is_replaced(ops):

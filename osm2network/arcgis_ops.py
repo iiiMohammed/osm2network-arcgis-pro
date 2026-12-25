@@ -1393,6 +1393,14 @@ def _same_path(a, b):
     return key(a) == key(b)
 
 
+def _would_replace(path, source):
+    """Whether writing to path can replace source. One geodatabase can be reached through two connection files or
+    drives, so an existing feature class with the same name is taken for the same one."""
+    def name(p):
+        return re.split(r"[\\/.]", p)[-1].lower()
+    return _same_path(path, source) or name(path) == name(source) and arcpy.Exists(path)
+
+
 def _check_output(nd, path):
     """Stop before a long solve when the result cannot be written, or would be lost with the network.
 
@@ -1405,7 +1413,7 @@ def _check_output(nd, path):
         raise arcpy.ExecuteError("Save the result in a geodatabase. A shapefile cannot hold its field names: %s" % path)
     network = os.path.dirname(arcpy.Describe(nd).catalogPath)
     inside = os.path.join(network, name)
-    if _same_path(folder, network) or _same_path(path, inside) and arcpy.Exists(inside):
+    if _same_path(folder, network) or _would_replace(path, inside) and arcpy.Exists(inside):
         raise arcpy.ExecuteError("Save the result outside the feature dataset of the network, which is replaced when "
                                  "the network is created again")
     if arcpy.Exists(path) and arcpy.Describe(path).dataType != "FeatureClass":
@@ -1445,8 +1453,8 @@ def save_test_routes(nd, out_routes, trips=None, name_field=None, travel_modes=(
     try:
         _check_output(nd, out_routes)
         if trips:
-            if _same_path(arcpy.Describe(trips).catalogPath, out_routes):
-                raise arcpy.ExecuteError("Choose another output. Your trips are not overwritten.")
+            if _would_replace(out_routes, arcpy.Describe(trips).catalogPath):
+                raise arcpy.ExecuteError("Choose another output name. Your trips are not overwritten.")
             wanted = _own_trips(trips, name_field, travel_modes)
             modes = _travel_modes(nd, sorted({t[1] for t in wanted}))
         else:
@@ -1481,8 +1489,8 @@ def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.
             raise arcpy.ExecuteError("Input Test Routes must be made by Save Test Routes")
         if out_places and _same_path(out_changes, out_places):
             raise arcpy.ExecuteError("Output Changes and Output Places must be two feature classes")
-        if any(path and _same_path(arcpy.Describe(saved).catalogPath, path) for path in (out_changes, out_places)):
-            raise arcpy.ExecuteError("Choose another output. The saved test routes are not overwritten.")
+        if any(path and _would_replace(path, arcpy.Describe(saved).catalogPath) for path in (out_changes, out_places)):
+            raise arcpy.ExecuteError("Choose another output name. The saved test routes are not overwritten.")
         with arcpy.da.SearchCursor(saved, names + ["SHAPE@"]) as cur:
             found = list(cur)
         rows = [row for row in found if None not in row and len(_timed_line(row[-1], row[6])) > 1]
@@ -1506,7 +1514,7 @@ def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.
                                min_percent, min_minutes)
             if change:
                 changes[k] = change
-        places = []
+        places, unknown = [], 0
         for name, mode in modes.items():        # a road can be closed to one travel mode only
             mine = [c for k, c in changes.items() if trips[k][1] == name]
             if not mine:
@@ -1518,15 +1526,21 @@ def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.
                 return [got[k][0] if k in got and _has_line(got[k]) else None for k in range(len(pairs))]
 
             _progress("Looking for the cause of the changes (%s)" % name)
-            if any(trips[k][1] == name for k in solved):    # else nothing tells one part from another
-                W.locate_broken(mine, minutes)
-            found = W.group(mine)
+            if any(trips[k][1] == name for k in solved):
+                lost = {id(c) for c in W.locate_broken(mine, minutes)}
+            else:       # nothing tells one part from another
+                lost = {id(c) for c in mine}
+            unknown += len(lost)
+            found = W.group([c for c in mine if id(c) not in lost])
             W.locate(found, minutes)
             places += found
         places.sort(key=lambda p: -len(p.members))
         for number, place in enumerate(places, 1):
             for c in place.members:
                 c.place = number
+        if unknown:
+            arcpy.AddWarning("The cause of %d broken trips was not found. They have no place number. Repair the places "
+                             "that were found first and compare again." % unknown)
         _write_changes(nd, rows, solved, changes, places, out_changes, out_places)
         return _report_changes(rows, solved, changes, places)
     finally:
