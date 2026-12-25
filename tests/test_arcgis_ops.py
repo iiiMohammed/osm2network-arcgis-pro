@@ -764,6 +764,19 @@ def test_saved_trips_keep_their_travel_mode_and_ends(ops):
     assert ops._own_trips("nd", "layer", None, ["Driving"]) == [("A", "Cycling", (5.0, 1.0), (6.0, 2.0))]
 
 
+def test_names_that_are_too_long_for_the_result_are_cut(ops):
+    _datums(ops, layer="WGS 84", nd="WGS 84")
+    ops.has_fields = lambda *_: True
+    ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = [
+        (1, None, "A" * 201, "Driving", 5.0, 1.0, 6.0, 2.0)]
+    assert ops._own_trips("nd", "layer", None, ["Driving"])[0][0] == "A" * 128
+    ops._write_features = lambda path, kind, fields, sr, rows, **_: written.extend(rows)
+    written = []
+    change = ops.W.Change(ops.W.BROKEN, OLD, [])
+    ops._write_changes("nd", [("A" * 201, "Driving", 0, 0, 0, 0, 6.0, 3300.0)], {}, {0: change}, [], "changes", None)
+    assert [row[0] for row in written] == ["A" * 128]
+
+
 def test_repairs_from_mapillary_only_are_not_applied(ops, monkeypatch):
     api, g = ops.arcpy, ops.gps
     line = [(46.7, 24.7), (46.71, 24.7)]

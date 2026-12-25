@@ -1242,8 +1242,9 @@ def check_network(nd, pairs=50, seed=42, out_routes=None, modes=TRAVEL_MODES):
 # Test routes: the same trips before and after an update
 # ---------------------------------------------------------------------------
 
+TRIP_NAME = 128      # characters; a copy of saved routes in a wider field can hold longer names, which are cut
 TRIP_FIELDS = [
-    ("trip", "TEXT", 128, "Trip"),
+    ("trip", "TEXT", TRIP_NAME, "Trip"),
     ("travel_mode", "TEXT", 64, "Travel mode"),
     ("from_lon", "DOUBLE", None, "Longitude of the start"),
     ("from_lat", "DOUBLE", None, "Latitude of the start"),
@@ -1253,7 +1254,7 @@ TRIP_FIELDS = [
     ("meters", "DOUBLE", None, "Distance (m)"),
 ]
 CHANGE_FIELDS = [
-    ("trip", "TEXT", 128, "Trip"),
+    ("trip", "TEXT", TRIP_NAME, "Trip"),
     ("travel_mode", "TEXT", 64, "Travel mode"),
     ("change", "TEXT", 16, "What changed"),
     ("part", "TEXT", 8, "Before or After"),
@@ -1358,7 +1359,7 @@ def _own_trips(nd, layer, name_field, modes):
     with arcpy.da.SearchCursor(layer, fields, **({} if as_roads else _in_wgs84(layer))) as cur:
         for oid, shape, *more in cur:
             if saved and more[1] and None not in more[2:]:
-                out.append((more[0] or "Trip %d" % oid, more[1], tuple(more[2:4]), tuple(more[4:6])))
+                out.append(((more[0] or "Trip %d" % oid)[:TRIP_NAME], more[1], tuple(more[2:4]), tuple(more[4:6])))
                 continue
             if shape is None or shape.pointCount < 2:
                 empty += 1
@@ -1570,7 +1571,7 @@ def _write_changes(nd, rows, solved, changes, places, out_changes, out_places):
 
     def lines():
         for k, c in changes.items():
-            name, mode, before, meters = rows[k][0], rows[k][1], rows[k][6], rows[k][7]
+            name, mode, before, meters = rows[k][0][:TRIP_NAME], rows[k][1], rows[k][6], rows[k][7]
             after, new_meters = solved[k][:2] if k in solved else (None, None)
             pct = 100.0 * c.minutes / before if c.minutes is not None and before else None
             for part, points in (("Before", c.before), ("After", c.after)):
