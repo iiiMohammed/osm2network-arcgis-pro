@@ -678,6 +678,18 @@ def test_nothing_is_left_of_an_output_that_fails(ops):
     ops.arcpy.management.Delete.assert_called_once_with("x.gdb/out")
 
 
+def test_changes_are_not_left_behind_when_the_places_fail(ops):
+    ops._write_features = MagicMock(side_effect=[None, RuntimeError("exists")])
+    with pytest.raises(RuntimeError, match="exists"):
+        ops._write_changes("nd", [], {}, {}, [], "x.gdb/changes", "x.gdb/places")
+    ops.arcpy.management.Delete.assert_called_once_with("x.gdb/changes")
+    ops._write_features = MagicMock(side_effect=RuntimeError("exists"))
+    ops.arcpy.management.Delete.reset_mock()
+    with pytest.raises(RuntimeError, match="exists"):
+        ops._write_changes("nd", [], {}, {}, [], "x.gdb/changes", "x.gdb/places")
+    assert not ops.arcpy.management.Delete.called       # it is not ours
+
+
 def test_the_error_of_a_failed_solve_is_shown(ops):
     result = ops.arcpy.nax.Route.return_value.solve.return_value
     result.solveSucceeded = False

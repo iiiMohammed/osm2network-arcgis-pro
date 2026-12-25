@@ -494,6 +494,8 @@ that has the most trips. A trip that lost two roads is shown at the first one, s
 always a mistake, so look at the place before you repair anything. If the changes are right, run **Save
 Test Routes** again with the saved routes as **Your Trips** and a new output name. That is the new starting
 point. Both tools never replace data, also when overwriting is allowed, so each run needs new output names.
+Do not let another program make a layer with the same name at the moment a tool starts: with overwriting allowed,
+ArcGIS Pro can delete it before the tool can refuse.
 
 Only roads that a trip uses are watched. How the comparison works and how well it finds a cause is in
 [Data quality](quality-and-benchmark.md#test-routes-on-your-own-network).

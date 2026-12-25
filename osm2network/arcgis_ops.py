@@ -1579,12 +1579,17 @@ def _write_changes(nd, rows, solved, changes, places, out_changes, out_places):
                            line(points))
 
     _write_features(out_changes, "POLYLINE", CHANGE_FIELDS, sr, lines())
-    if out_places:
-        kinds = (W.BROKEN, W.MOVED, W.SLOWER, W.FASTER, W.OTHER)
+    if not out_places:
+        return
+    kinds = (W.BROKEN, W.MOVED, W.SLOWER, W.FASTER, W.OTHER)
+    try:
         _write_features(out_places, "POINT", PLACE_FIELDS, sr, (
             (number, len(p.members)) + tuple(sum(c.kind == kind for c in p.members) for kind in kinds)
             + (max((c.minutes for c in p.members if c.minutes is not None), key=abs, default=None), p.meters,
                _wgs(*p.point).projectAs(sr)) for number, p in enumerate(places, 1)))
+    except Exception:
+        arcpy.management.Delete(out_changes)    # made above; left behind, it would refuse the same run again
+        raise
 
 
 def _report_changes(rows, solved, changes, places):
