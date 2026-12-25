@@ -601,7 +601,7 @@ TOOLS = {
             "with real-time navigation or route guidance, but they allow editing OpenStreetMap. The field edit_url opens "
             "the place in the OpenStreetMap editor.",
             "More drives per repair give fewer proposals, but not better ones: in a test on Riyadh with streets damaged on "
-            "purpose, 11% of the proposed missing streets were wrong with 2 drives and 14% with 3 to 5, while 5 drives found "
+            "purpose, 12% of the proposed missing streets were wrong with 2 drives and 14% with 3 to 5, while 5 drives found "
             "only a sixth of the streets that 2 drives found. Look at the proposals in any case.",
             "Old tracks can follow roads that were rebuilt since. Keep Oldest Track Date recent.",
             "No network dataset or extension is needed. Name Mapillary (CC BY-SA 4.0) as the source when you share results "

@@ -603,29 +603,33 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
 
   | Fewest drives | Turned directions found | Wrong ones | Removed streets found | Lines more than 10 m off |
   |---|---|---|---|---|
-  | 2 | 128 | 6 | 118 | 22 of 203 |
-  | 3 | 63 | 3 | 62 | 16 of 111 |
-  | 4 | 45 | 1 | 35 | 8 of 59 |
-  | 5 | 30 | 1 | 20 | 5 of 35 |
+  | 2 | 90 | 2 | 117 | 25 of 205 |
+  | 3 | 44 | 1 | 62 | 16 of 111 |
+  | 4 | 29 | 0 | 34 | 8 of 58 |
+  | 5 | 20 | 0 | 20 | 5 of 35 |
 - **On a street.** A step is on a street within 18 m and 30 degrees, in a permitted direction. Only when
   there is none is it compared with the closed direction.
-- **Wrong direction.** At least half of a one-way street has two drives or more against it, 8 m or less beside
-  it, and there is no drive in its direction since the first of them. Roundabouts are left out.
+- **Wrong direction.** At least half of a one-way street, and at least 60 m of it, has two drives or more against
+  it on the same stretch, 8 m or less beside it, and there is no drive in its direction since the first of them. Roundabouts are left out.
 - **Missing link.** Two drives or more go on from the end of a street to another street of the same level,
   up to 40 m away. Motorways and trunk roads get no new junction.
 - **Missing street.** Two drives or more follow the same line for 60 m, mostly more than 20 m from every
-  street. The line lies in the middle of the drives and joins the streets at its ends, but no motorway, trunk
-  road, bridge or tunnel. Points more than 60 m apart do not count here or for links: the car may have turned
+  street. The line lies in the middle of the drives. An end joins the street there only when two drives go on
+  along that street, because the new street may pass over it. It joins no motorway, trunk road, bridge or tunnel. Points more than 60 m apart do not count here or for links: the car may have turned
   between them.
 - **Sure or not.** `sure` is 0, and `note` says why, in these cases:
   - OSM has roadworks there, or all drives are of one Mapillary user.
   - The street of a wrong direction or missing link was edited in OpenStreetMap after the last drive.
-  - The street with the missing link goes on as a way that is closed to cars, or runs beside the other street.
-  - The new street follows one that is closed to cars, or lies in a car park.
+  - The street with the missing link goes on as a way that is closed to cars, or fewer than two drives were on it
+    where no other street explains their positions.
+  - The missing link saves less than 60 m.
+  - The new street follows one that is closed to cars or a ferry line, or lies in a car park.
+  - Fewer than two of the drives reached 25 km/h there, so they may have been walks.
   - The new street meets no street, or only one at one end, unless three drives or more used it in both directions.
   - Cars get from one end of the new street to the other along streets that are less than a tenth longer.
 - **Applying.** A street is turned so that it runs as its line is drawn, so a repair that is already in the file
-  changes nothing. An end that you moved joins a street up to 10 m away, and a warning counts the ends that meet none.
+  changes nothing. An end that you moved joins a street up to 10 m away, and a warning counts the ends that meet none. A new street gets
+  a junction with every street for cars that it crosses on the ground.
 - **Direction of what is added.** A new street is open only in the directions that were driven.
 - **Mapillary.** The tool reads the image positions of the
   [`mly1_public` vector tiles](https://www.mapillary.com/developer/api-documentation), which are the original
@@ -634,11 +638,13 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   with real-time navigation or route guidance and allow editing OpenStreetMap, so only proposals that your own
   tracks support are applied to a file. The positions are CC BY-SA 4.0.
 
-**How good are the proposals?** With the Mapillary drives of Riyadh (2014 to 2026), streets with two drives
-were damaged in a copy of the OSM file and the proposals compared with the original. Of 360 one-way streets that
-were turned around, 154 were found, with 2 wrong proposals. Of 360 streets that were removed, 106 were found; 180
-of 199 proposed lines lay within 10 m of a removed street. The others are mostly beside a parallel street, where a
-drive cannot tell them apart. The test covers mainly larger roads, because few local streets have drives.
+**How good are the proposals?** The table above comes from the Mapillary drives of Riyadh (2014 to 2026). Streets
+with two drives were damaged in a copy of the OSM file and the proposals compared with the original. Of the
+missing streets, 13 were marked as sure, and all of them were right. The lines that are off lie mostly beside a
+parallel street, where a drive cannot tell them apart. The test covers mainly larger roads, because few local
+streets have drives. In a second test, 12,800 simulated drives on the streets of central Amsterdam, with drifting
+GPS errors of 3, 5 and 8 m, should lead to no sure repair. There was none with 3 and 5 m, and 2 missing links with
+8 m. Real errors between tall buildings can be larger, so look at the sure repairs too.
 
 ## Not included (yet)
 

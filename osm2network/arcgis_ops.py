@@ -4,6 +4,7 @@ Each public function maps to one geoprocessing tool and can also be called
 from a Python window or a standalone script run with ArcGIS Pro's Python.
 """
 from contextlib import contextmanager, nullcontext
+import datetime
 import json
 import os
 import random
@@ -1809,7 +1810,7 @@ def check_with_gps(osm_file, gpx=(), token=None, box=None, since=None, out_stree
     """
     if not (gpx or token or points):
         raise arcpy.ExecuteError("Give your own GPS tracks, a Mapillary access token, or both.")
-    oldest = since.timestamp() if since else None
+    oldest = (since if since.tzinfo else since.replace(tzinfo=datetime.timezone.utc)).timestamp() if since else None
 
     def tick(k, n):
         if k % 20 == 0:
@@ -1891,8 +1892,10 @@ def apply_gps_repairs(osm_file, proposals, out_osm, highway="residential"):
         for kind, source, drives, back, osm_id, name, shape in cur:
             if shape is None:
                 continue
-            coords = [(p.X, p.Y) for p in shape.getPart(0) if p]
-            if len(coords) > 1:
+            for part in shape:      # merged proposals have several parts
+                coords = [(p.X, p.Y) for p in part if p]
+                if len(coords) < 2:
+                    continue
                 found.append(gps.Repair(kind, source, coords, drives=drives or 0, back=back or 0, name=name, joins=1,
                                         osm_id=None if osm_id is None else int(osm_id)))
     if not found:
