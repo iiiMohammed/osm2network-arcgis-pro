@@ -585,9 +585,9 @@ def test_a_file_without_streets_for_cars_is_refused(tmp_path):
         applied(tmp_path, str(path), street((0, 0), (100, 0)))
 
 
-def test_a_street_shorter_than_a_metre_is_left_out(tmp_path):
+def test_a_street_without_a_length_is_left_out(tmp_path):
     said = []
-    assert not [w for w in applied(tmp_path, town(tmp_path / "a.osm"), street((550, 50), (550, 50.2)), said=said) if w < 0]
+    assert not [w for w in applied(tmp_path, town(tmp_path / "a.osm"), street((550, 50), (550, 50.05)), said=said) if w < 0]
     assert "too short" in said[0]
 
 
@@ -801,3 +801,40 @@ def test_a_moved_end_does_not_add_the_street_twice(tmp_path):
 def test_a_page_in_place_of_a_tile_is_named():
     with pytest.raises(ValueError, match="tile that cannot be read"):
         gps.read_mapillary((46, 24, 46.001, 24.001), "x", log=quiet["log"], fetch=lambda x, y: b"<!DOCTYPE html><html>")
+
+
+@pytest.mark.parametrize("turning", [1, 3])
+def test_a_drive_into_a_dead_end_and_back_is_one_street(tmp_path, turning):
+    into = [(110, 0), (550, 0), (550, 200)]
+    round_trip = into + [(558, 200), (558, 3), (558, 0), (1090, 0)]
+    tracks = [drive(round_trip, d) for d in range(turning)] + [
+        drive(route, d) for d in (3, 4) for route in (into, into[::-1])]
+    _, repairs, _ = gps.check(town(tmp_path / "a.osm"), tracks, **quiet)
+    plane = gps._Plane([at(0, 0)[0]], [at(0, 0)[1]])
+    assert [r.kind for r in repairs] == [gps.STREET]
+    assert 180 < gps._length(plane.xy(repairs[0].coords)) < 225
+
+
+def test_a_street_beside_the_missing_piece_gets_no_sure_link(tmp_path):
+    ways = {9: ([50, 51], {"highway": "tertiary"}), 8: ([52, 53], {"highway": "tertiary"}), 7: ([54, 55], {"highway": "service"})}
+    nodes = {50: (100, 150), 51: (400, 150), 52: (600, 150), 53: (1100, 150), 54: (390, 166), 55: (610, 166)}
+    tracks = [drive([(110, 150), (1090, 150)], d, aside=0) for d in range(5)]
+    _, repairs, _ = gps.check(town(tmp_path / "a.osm", ways.items(), nodes.items()), tracks, **quiet)
+    assert not [r for r in repairs if r.kind == gps.LINK and r.sure]
+
+
+def test_a_link_across_a_main_road_may_be_an_underpass(tmp_path):
+    ways = {**FACING, 7: ([62, 63], {"highway": "primary"})}
+    path = town(tmp_path / "a.osm", ways.items(), {**FACING_NODES, 62: (300, 150), 63: (700, 150)}.items())
+    assert notes(gps.check(path, [drive(ACROSS, d) for d in (0, 1)], **quiet)[1]) == [(gps.LINK, gps.CROSSES)]
+
+
+def test_a_gap_of_half_a_metre_is_closed(tmp_path):
+    ways, nodes = {9: ([60, 61], {"highway": "residential"})}, {60: (500, 0.5), 61: (500, 200)}
+    path = town(tmp_path / "a.osm", ways.items(), nodes.items())
+    _, repairs, _ = gps.check(path, [drive([(500, 190), (500, 0), (1090, 0)], d, ms=11.5) for d in (0, 1)], **quiet)
+    assert notes(repairs) == [(gps.LINK, None)] and applied(tmp_path, path, *repairs)[-1][2] == [60, 5]
+
+
+def test_an_empty_track_says_nothing(tmp_path):
+    assert gps.check(town(tmp_path / "a.osm"), [gps.Track(gps.OWN, None, [])], **quiet)[:2] == ([], [])

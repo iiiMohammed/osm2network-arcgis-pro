@@ -603,7 +603,7 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
 
   | Fewest drives | Turned directions found | Wrong ones | Removed streets found | Lines more than 10 m off |
   |---|---|---|---|---|
-  | 2 | 90 | 2 | 115 | 25 of 196 |
+  | 2 | 90 | 2 | 115 | 22 of 194 |
   | 3 | 44 | 1 | 62 | 16 of 108 |
   | 4 | 29 | 0 | 34 | 8 of 55 |
   | 5 | 20 | 0 | 20 | 5 of 32 |
@@ -611,6 +611,7 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   there is none is it compared with the closed direction.
 - **Wrong direction.** At least half of a one-way street, and at least 60 m of it, has two drives or more against
   it on the same stretch, 8 m or less beside it, and there is no drive in its direction since the first of them. Roundabouts are left out.
+  The street is turned, not opened both ways: if it is open both ways in reality, change it by hand.
 - **Missing link.** Two drives or more go on from the end of a street to another street of the same level,
   up to 40 m away. Motorways, trunk roads and their links get no new junction.
 - **Missing street.** Two drives or more follow the same line for 60 m, mostly more than 20 m from every
@@ -620,9 +621,9 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
 - **Sure or not.** `sure` is 0, and `note` says why, in these cases:
   - OSM has roadworks there, or all drives are of one Mapillary user.
   - The street of a wrong direction or missing link was edited in OpenStreetMap after the last drive.
-  - The street with the missing link goes on as a way that is closed to cars, or fewer than two drives were on it
-    where no other street explains their positions.
-  - The missing link saves less than 60 m, crosses a railway, or lies along a ferry line.
+  - The street with the missing link goes on as a way that is closed to cars, or fewer than two drives, or
+    less than half of them, were on it where no other street explains their positions.
+  - The missing link saves less than 60 m, crosses a railway or a main road, or lies along a ferry line.
   - Some vehicles may go against the direction of the one-way street, for example buses, or cars at some hours.
   - The new street follows one that is closed to cars, a ferry line, a railway or a busway, or lies in a car park.
   - The new street crosses a railway or a motorway, trunk, primary or secondary road. The drives do not tell

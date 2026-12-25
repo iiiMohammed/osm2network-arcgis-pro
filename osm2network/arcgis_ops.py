@@ -1859,10 +1859,12 @@ def check_with_gps(osm_file, gpx=(), token=None, box=None, since=None, out_stree
 def _in_wgs84(layer):
     """Cursor options that read a layer in WGS 84, also from another datum."""
     wgs84 = arcpy.SpatialReference(4326)
-    source = arcpy.Describe(layer).spatialReference
+    about = arcpy.Describe(layer)
+    source = about.spatialReference
     if source is None or source.name == "Unknown":
         raise arcpy.ExecuteError("%s has no coordinate system. Run Define Projection first." % layer)
-    change = arcpy.ListTransformations(source, wgs84)
+    # an old datum has many transformations, each for its own region
+    change = arcpy.ListTransformations(source, wgs84, about.extent)
     return {"spatial_reference": wgs84, "datum_transformation": change[0] if change else None}
 
 

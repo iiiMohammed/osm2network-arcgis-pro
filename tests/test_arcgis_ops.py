@@ -523,6 +523,7 @@ def test_an_edited_curve_and_another_datum_are_read_as_they_are(ops):
     ops.apply_gps_repairs("a.osm", "layer", "b.osm")
     assert ops._repair.call_args.args[2][0].coords == [(p.X, p.Y) for p in arc]
     assert cursor.call_args.kwargs["datum_transformation"] == "Local_To_WGS_1984"
+    assert ops.arcpy.ListTransformations.call_args.args[2] is ops.arcpy.Describe.return_value.extent
 
 
 def test_the_editor_link_opens_the_way_or_the_place(ops):
