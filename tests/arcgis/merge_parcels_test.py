@@ -4,8 +4,8 @@
 
 Draws one OSM street and, in a projected coordinate system, new streets and footpaths that stop 6 m short of it.
 Each has a parcel with another use in the way. Runs the tool with its own proposal for the land use, then without a
-land use field, and compares the joins with the rules. The layer has a selection and a definition query, which must
-be left as they are. Writes <work_folder>/merge_parcels_result.json. Exit code 0 means pass.
+land use field, and compares the joins with the rules. The definition query and the selection of the layer must be
+left as they are: the same rows can be read from it afterwards. Writes <work_folder>/merge_parcels_result.json. Exit code 0 means pass.
 """
 import json
 import os
@@ -80,7 +80,17 @@ def main(work):
         ok = ok and good
         result["cases"][case] = {"cars": cars, "footpaths_stopped": stopped, "passages": passages, "pass": good,
                                  "messages": ran.getMessages().splitlines()}
-    result["query_kept"] = arcpy.Describe(layer).whereClause == "LANDUSE < 9" and not arcpy.Describe(layer).FIDSet
+    def rows():
+        with arcpy.da.SearchCursor(layer, ["OID@"]) as cur:
+            return [oid for oid, in cur]
+
+    every = rows()
+    arcpy.management.SelectLayerByAttribute(layer, "NEW_SELECTION", "LANDUSE = 2")
+    chosen = rows()
+    arcpy.osm2network.MergeStreetsWithOSM(osm, lines, os.path.join(work, "merged.osm"), in_parcels=layer,
+                                          parcel_use_field="LANDUSE")
+    result["query_kept"] = (arcpy.Describe(layer).whereClause == "LANDUSE < 9" and len(every) == len(USES) + 1
+                            and len(chosen) == 1 and rows() == chosen)
     result["pass"] = bool(ok and result["query_kept"])
     with open(os.path.join(work, "merge_parcels_result.json"), "w", encoding="utf-8") as f:
         json.dump(result, f, indent=1)

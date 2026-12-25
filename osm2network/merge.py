@@ -1053,16 +1053,30 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                         heapq.heappush(heap, (d + size, to))
         return False
 
+    def known_at(n, pos):
+        """The OSM segment that user line n follows nearest to a position, or -1."""
+        row = followed[start[n]:start[n + 1]]
+        on = np.flatnonzero(row >= 0)
+        return int(row[on[np.abs(parts[n][0][on] - pos).argmin()]]) if len(on) else -1
+
+    def straight(a, g):
+        """The node straight ahead of point a on the road of segment g: cars drive against a link that runs along it."""
+        h, d, w = index.nearest(a[None], opt.divided_m, ok=own == own[g])
+        if h[0] < 0 or not joinable[h[0]]:
+            return None
+        way = segs[h[0], :2] + w[0] * (segs[h[0], 2:] - segs[h[0], :2]) - a
+        if d[0] > 1.0 and abs(way @ index.dir[h[0]]) > 0.87 * d[0]:     # it is beyond the end of that road
+            return None
+        return attach(int(h[0]), float(w[0]))
+
     def last_metres(n, pos, p, g):
         """What to do between OSM street g, one side of a divided road, and the known part of user line n up to pos.
 
         Nothing (None) when that street reaches the road, else the two nodes to link, or () if they must not be linked.
         """
-        row = followed[start[n]:start[n + 1]]
-        on = np.flatnonzero(row >= 0)
-        if not len(on):
+        known = known_at(n, pos)
+        if known < 0:
             return ()
-        known = int(row[on[np.abs(parts[n][0][on] - pos).argmin()]])
         if reaches(known, g, p):
             return None
         _, _, t = index.nearest(p[None], SIDE_M, ok=np.arange(len(segs)) == g)
@@ -1070,7 +1084,19 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
         k, _, u = index.nearest(place[None], opt.divided_m, ok=own == own[known])
         if k[0] < 0 or not joinable[k[0]] or not joinable[g]:
             return ()
-        return attach(int(k[0]), float(u[0])), attach(g, float(t[0]))
+        there = straight(segs[k[0], :2] + u[0] * (segs[k[0], 2:] - segs[k[0], :2]), g)
+        return (attach(int(k[0]), float(u[0])), there) if there is not None else ()
+
+    def skipped(node, p, n):
+        """OSM nodes where the way from the end of a known street to p, on its new part, crosses other streets."""
+        a = place(node)
+        c = index.around(*np.floor(a / CELL).astype(int).tolist())
+        c = c[join[n][c] & joinable[c]] if len(c) else c
+        if not len(c) or math.dist(a, p) > 15.0:
+            return []
+        t, u, ok = _cross(a, p, segs[c])
+        found = sorted(zip(t[ok].tolist(), c[ok].tolist(), u[ok].tolist()))
+        return [attach(g, uu) for _, g, uu in found if node not in ways[own[g]][2]]
 
     for piece, (n, lo, hi, cum) in enumerate(pieces):
         q, vs = lines[n], vid[n]
@@ -1124,7 +1150,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                     continue
                 cuts.append((path[k][0] + tt * (path[k + 1][0] - path[k][0]), g, uu))
         cuts.sort()
-        ends = {}
+        ends, missed, sided = {}, {0: [], 1: []}, None
         for side, item in ((0, path[0]), (1, path[-1])):
             v = item[2]
             if v is None and (n, item[0]) in shut_ends:
@@ -1163,6 +1189,9 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                 if v is None and near:      # it goes on from its known part, which may have reached a street just before
                     c = min(near) if side == 0 else max(near)
                     near = [c] if abs(c[0] - item[0]) < index.nearest(item[1][None], SIDE_M, ok=join[n] & joinable)[1][0] else []
+                    g = known_at(n, item[0])
+                    if near and g >= 0 and join[n] is car and own[g] != own[c[1]] and not reaches(g, c[1], item[1]):
+                        near = []       # it has not: that street is crossed on the way from the end of the known part
                 if near:
                     c = max(near) if side == 0 else min(near)
                     # a short line may be the link between the two sides itself: then it crosses nothing before its end.
@@ -1173,10 +1202,13 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                         node = junction(p, 1.0, join[n])
                         ends[side] = (c[0], node)
                         if c[1] in halves:
+                            sided = side, c[1]
                             rep["issues"].append(("ends in the median, joined to one side", n, None, p))
                         continue
                 reach = opt.divided_major_m if v in median else opt.divided_m
                 ends[side] = (item[0], junction(item[1], reach, join[n]))
+                if v is None and not over and ends[side][1] is not None:
+                    missed[side] = skipped(ends[side][1], item[1], n)
             elif degree[v] < 2:
                 g, d, t = index.nearest(item[1][None], opt.report_m, ok=join[n])
                 if g[0] >= 0 and d[0] <= opt.snap_m:
@@ -1233,9 +1265,13 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
             if node is None and v in matched_at:
                 reach = opt.divided_major_m if v in median else opt.divided_m
                 node = junction(p, reach, join[n])      # a side street of a known street
+                if node in [r[2] for r in row] or node == last:
+                    node = None                         # it is on that street already: do not go back to it
             if node is None and (used[v] != 1 or v in weld_node):
                 node = user_node(p, v)
             row.append((pos, _at(q, cum, pos) if p is None else p, node, v))
+        row[1:1] = [(lo2, path[0][1], node, None) for node in missed[0]]
+        row += [(hi2, path[-1][1], node, None) for node in missed[1][::-1]]
         row.append((hi2, path[-1][1], last if last is not None else user_node(path[-1][1], path[-1][2]), None))
         if first is not None and first == last and math.dist(row[0][1], row[-1][1]) > opt.weld_m and (
                 hi2 - lo2 > sum(math.dist(r[1], place(first)) for r in (row[0], row[-1]))
@@ -1247,6 +1283,15 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                 if a != b:
                     row = [(*row[0][:2], a, None), *row[1:-1], (*row[-1][:2], b, None)]
         row = _untangle(row, place)
+        if sided and len(row) == 2 and None not in (row[0][2], row[1][2]):
+            side, g = sided
+            a, b = place(row[1 - side][2]), place(row[side][2])
+            if abs((b - a) @ index.dir[g]) > 0.87 * math.dist(a, b):        # the known street ends beside that place
+                node = straight(a, g)
+                if node is None:
+                    rep["issues"].append(("end not connected", n, None, a))
+                    continue
+                row[side] = (*row[side][:2], node, None)
         refs = [user_node(p, v) if node is None else node for _, p, node, v in row]
         refs = [r for k, r in enumerate(refs) if k == 0 or r != refs[k - 1]]
         if len(refs) >= 2:

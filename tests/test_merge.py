@@ -1186,14 +1186,39 @@ def test_another_line_in_the_last_metres_opens_no_median(w, stop, turn, kind):
     assert 1 not in joined(ways, rep) and "ends in the median, joined to one side" in kinds(rep)
 
 
-@pytest.mark.parametrize("short", [0.5, 1, 2])
-def test_one_line_across_a_divided_road_meets_the_near_side_where_osm_stops_just_short(short):
+@pytest.mark.parametrize("w", [5, 6.5, 8, 10, 14])
+@pytest.mark.parametrize("short", [0.5, 1, 2, 4, 6])
+@pytest.mark.parametrize("back", [False, True])
+def test_one_line_across_a_divided_road_meets_the_near_side_where_osm_stops_just_short(w, short, back):
     one = {"highway": "primary", "oneway": "yes"}
-    streets = [(1, one, [(0, -10), (400, -10)]), (2, one, [(400, 10), (0, 10)]), (5, ROAD, [(200, 300), (200, 10 + short)])]
+    streets = [(1, one, [(0, -w), (400, -w)]), (2, one, [(400, w), (0, w)]), (5, ROAD, [(200, 300), (200, w + short)])]
+    line = [(200, 300), (200, 0), (200, -300)]
     user = [([(0, 0), (200, 0)], {"highway": "primary"}), ([(200, 0), (400, 0)], {"highway": "primary"}),
-            ([(200, 300), (200, 0), (200, -300)], ROAD)]
-    ways, _, _, _, rep = run(streets, user)[1]
-    assert joined(ways, rep) >= {1, 2}
+            (line[::-1] if back else line, ROAD)]
+    ways, ids, _, lats, _ = run(streets, user)[1]
+    y = {int(i): round((v - LAT) * KY, 1) for i, v in zip(ids, lats)}
+    ways = [[y[r] for r in w_[2]] for w_ in ways if w_[0] < 0]
+    assert len(ways) == 1
+    way = ways[0] if back else ways[0][::-1]
+    assert way == sorted(way) and {-w, w} <= set(way) and way[-1] in (w, w + short)
+
+
+@pytest.mark.parametrize("off", [0, 14, 18, 22])
+@pytest.mark.parametrize("y", [11, 13, 16])
+def test_the_last_metres_go_to_the_road_and_not_along_it(off, y):
+    # the OSM street ends beside the place where the user's street meets the road
+    one = {"highway": "primary", "oneway": "yes"}
+    streets = [(1, one, [(0, -8), (400, -8)]), (2, one, [(400, 8), (0, 8)]),
+               (5, ROAD, [(200, 300), (200, 60), (200 - off, y)])]
+    user = [([(0, 0), (200, 0)], {"highway": "primary"}), ([(200, 0), (400, 0)], {"highway": "primary"}),
+            ([(200, 300), (200, 60), (200, 0)], ROAD)]
+    ways, ids, lons, lats, rep = run(streets, user)[1]
+    at = {int(i): ((x - LON) * KX, (y - LAT) * KY) for i, x, y in zip(ids, lons, lats)}
+    assert joined(ways, rep) == {2, 5}
+    for w in ways:
+        if w[0] < 0:
+            (x1, y1), (x2, y2) = at[w[2][0]], at[w[2][-1]]
+            assert abs(x2 - x1) <= 1.8 * abs(y2 - y1)       # at least 30 degrees off the road
 
 
 def test_a_layer_without_a_line_of_even_number_does_not_stop_the_merge():
