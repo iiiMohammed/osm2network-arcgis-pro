@@ -1036,7 +1036,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
         """The OSM ways that are the other side of the one-way street that the user's line follows at vertex v.
 
         That is the nearest one that runs against it, and beyond the line where the line is clearly beside that street:
-        not a side of the next road.
+        not a side of the next road, which another line of the user stands for.
         """
         if v is None:
             return set()
@@ -1046,9 +1046,13 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
             near = near[car[near] & (flow[near] != 0)] if len(near) else near
             t = np.clip(((p - segs[near, :2]) * index.dir[near]).sum(1), 0, index.len[near])
             to = segs[near, :2] + index.dir[near] * t[:, None] - p
+            lines_here = [n for n, hs in meets.get(v, {}).items() if hs]        # and the lines that go on from them
+            here_too = {m for n in lines_here for w in (vid[n][0], vid[n][-1]) for m in (n, *meets.get(w, {}))}
+            free = np.array([not any(n not in here_too and c * opt.step_m > 0.5 * index.len[g]
+                                     for n, c in votes.get(g, {}).items()) for g in near.tolist()], bool)
             for h in (h for h in followed_at(v) if flow[h]):
                 a, (here,) = ways[own[h]][1], to[near == h] if (near == h).any() else np.zeros((1, 2))
-                against = (index.dir[near] * flow[near][:, None]) @ (index.dir[h] * flow[h]) < -0.8
+                against = free & ((index.dir[near] * flow[near][:, None]) @ (index.dir[h] * flow[h]) < -0.8)
                 same = np.array([ways[own[g]][1]["highway"] == a["highway"] and
                                  norm_name(ways[own[g]][1].get("name")) == norm_name(a.get("name")) for g in near.tolist()], bool)
                 far = np.where(against & (np.hypot(*to.T) <= opt.divided_major_m), np.hypot(*(to - here).T), np.inf)
@@ -1183,7 +1187,8 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                 link = last_metres(n, pos, stop, g)
                 rep["issues"].append(("end not connected" if link == () else "ends in the median, joined to one side",
                                       n, None, stop))
-                if link and link[0] != link[1]:      # OSM draws that street, but not its last metres to the road
+                # OSM draws that street, but not its last metres to the road
+                if link and math.dist(place(link[0]), place(link[1])) > 0.05:
                     piece_of[-(len(added) + 1)] = piece
                     added.append((-(len(added) + 1), tags, list(link if path[0][2] is None else link[::-1])))
                     rep["new_ways"].append(n)

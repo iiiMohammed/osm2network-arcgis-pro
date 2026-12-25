@@ -1386,6 +1386,20 @@ def test_a_side_of_the_next_road_is_not_the_side_of_this_one(off, known, beside,
     assert joined(ways, rep) - {5, 6} == {2, 4}
 
 
+@pytest.mark.parametrize("directed", [True, False])
+@pytest.mark.parametrize("top", [34, 150])
+@pytest.mark.parametrize("beside", [15, 28])
+def test_a_one_way_street_beside_a_divided_road_is_no_half_of_it(beside, top, directed):
+    streets = [(1, DIVIDED, [(900, 0), (-900, 0)]), (2, DIVIDED, [(-900, beside), (900, beside)]),
+               (3, DIVIDED, [(900, beside + 12), (-900, beside + 12)]), (6, ROAD, [(-900, 150), (0, 150), (900, 150)])]
+    way = [(0, 0), (0, beside + 6)] + ([(0, 150)] if top == 150 else [])
+    ways, ids, lons, lats, rep = run(streets, [
+        ([(900, 0), (0, 0), (-900, 0)], DIVIDED if directed else {"highway": "primary"}),
+        ([(-900, beside + 6), (0, beside + 6), (900, beside + 6)], {"highway": "primary"}),
+        ([(-900, 150), (0, 150), (900, 150)], ROAD), (way, ROAD)])[1]
+    assert joined(ways, rep) == ({1, 2, 3, 6} if top == 150 else {1, 2})
+
+
 def test_a_result_without_streets_for_cars_still_counts_the_unconnected_ones():
     streets = [(1, {"highway": "residential", "motor_vehicle": "no"}, [(-300, 0), (300, 0)])]
     assert run(streets, [([(0, 0), (0, 200)], {"highway": "footway"})])[1][4]["not_connected"] == 0
