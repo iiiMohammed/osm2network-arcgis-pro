@@ -555,6 +555,14 @@ class CheckOSMNetwork(object):
                                  p[3].valueAsText)
 
 
+def _refuse_existing(*outputs):
+    """An error in the validation, because ArcGIS Pro deletes an existing output before a tool runs."""
+    for p in outputs:
+        problem = arcgis_ops.output_problem(p.valueAsText) if p.valueAsText else None
+        if problem:
+            p.setErrorMessage(problem)
+
+
 class SaveTestRoutes(object):
     def __init__(self):
         self.label = "Save Test Routes"
@@ -590,6 +598,9 @@ class SaveTestRoutes(object):
         for p in parameters[5:]:
             p.enabled = not parameters[2].value
 
+    def updateMessages(self, parameters):
+        _refuse_existing(parameters[1])
+
     def execute(self, parameters, messages):
         p = parameters
         arcgis_ops.save_test_routes(p[0].valueAsText, p[1].valueAsText, p[2].value, p[3].valueAsText,
@@ -623,6 +634,7 @@ class CompareTestRoutes(object):
         return arcpy.CheckExtension("Network") == "Available"
 
     def updateMessages(self, parameters):
+        _refuse_existing(*parameters[2:4])
         for p in parameters[4:6]:
             if p.value is not None and p.value <= 0:
                 p.setErrorMessage("Enter a number above 0.")

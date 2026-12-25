@@ -494,9 +494,7 @@ def _compare(ops, now, saved=None, parts=True, solve=None, **kw):
     parts: whether short trips beside the lost road still have a route. solve: used in place of _solve_trips.
     """
     api = ops.arcpy
-    api.CheckExtension.return_value = "Available"
-    api.Exists.return_value = False
-    api.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path, spatialReference="sr")
+    _files(ops)
     api.nax.GetTravelModes.return_value = {"Driving": "driving"}
     ops.has_fields = lambda *_: True
     saved = saved or [OLD]
@@ -519,13 +517,13 @@ def _compare(ops, now, saved=None, parts=True, solve=None, **kw):
     written = {}
     ops._write_features = lambda path, kind, fields, sr, rows, **_: written.update({path: [
         dict(zip([f[0] for f in fields], r)) for r in rows]})
-    result = ops.compare_test_routes("gdb/OSM/nd", "gdb/saved", "gdb/changes", "gdb/places", **kw)
+    result = ops.compare_test_routes("x.gdb/OSM/nd", "x.gdb/saved", "x.gdb/changes", "x.gdb/places", **kw)
     return result, written, calls
 
 
 def test_compare_test_routes_without_changes(ops):
     result, written, calls = _compare(ops, {0: (6.0, OLD)})
-    assert result == (0, 0) and written == {"gdb/changes": [], "gdb/places": []} and len(calls) == 1
+    assert result == (0, 0) and written == {"x.gdb/changes": [], "x.gdb/places": []} and len(calls) == 1
     assert calls[0] == {0: ((0.0, 0.0), (0.03, 0.0))}       # the saved ends, not the ends of the route
     assert not ops.arcpy.AddWarning.called
 
@@ -534,11 +532,11 @@ def test_compare_test_routes_reports_a_broken_and_a_slower_trip(ops):
     slow = [(x, y, m if x < 0.015 else m + 6.0) for x, y, m in OLD]
     result, written, _ = _compare(ops, {1: (12.0, slow)}, [OLD, OLD])
     assert result == (2, 1)
-    changes = written["gdb/changes"]
+    changes = written["x.gdb/changes"]
     assert [(r["trip"], r["change"], r["part"], r["min_after"]) for r in changes] == [
         ("T0", "Broken", "Before", None), ("T1", "Slower", "Before", 12.0), ("T1", "Slower", "After", 12.0)]
     assert changes[1]["min_diff"] == pytest.approx(6) and changes[1]["pct_diff"] == pytest.approx(100)
-    place, = written["gdb/places"]
+    place, = written["x.gdb/places"]
     assert (place["trips"], place["broken"], place["slower"], place["max_diff"]) == (2, 1, 1, pytest.approx(6))
     assert "2 of 2 trips" in ops.arcpy.AddWarning.call_args.args[0]
 
@@ -552,7 +550,7 @@ def test_compare_scales_the_measures_of_a_distance_mode(ops):
 def test_a_trip_with_both_ends_at_one_place_is_not_broken(ops):
     assert ops._timed_line(None, 0.0) == ops._timed_line(SimpleNamespace(pointCount=0), 0.0) == []
     result, written, _ = _compare(ops, {0: (0.0, [])})
-    assert result == (1, 0) and written["gdb/changes"][0]["change"] == "End moved"
+    assert result == (1, 0) and written["x.gdb/changes"][0]["change"] == "End moved"
 
 
 def test_saved_routes_without_measures_are_left_out(ops):
@@ -570,7 +568,7 @@ def test_compare_warns_when_the_network_has_no_route_at_all(ops):
 
 def test_the_place_is_found_when_every_trip_is_broken(ops):
     _, written, _ = _compare(ops, {})
-    place, = written["gdb/places"]
+    place, = written["x.gdb/places"]
     assert (place["trips"], place["broken"]) == (1, 1) and 1000 < place["stretch_m"] < 1500
 
 
@@ -582,14 +580,12 @@ def test_short_trips_that_shrink_to_one_place_have_lost_their_road(ops):
         moved = {k: [x if x <= .01 or x >= .02 else .01 if x < .015 else .02 for (x, _) in ends] for k, ends in trips.items()}
         return {k: (0.0, 111000.0 * (b - a), _shape(OLD)) for k, (a, b) in moved.items() if b <= .01 or a >= .02}
     _, written, _ = _compare(ops, {}, solve=solve)
-    place, = written["gdb/places"]
+    place, = written["x.gdb/places"]
     assert 900 < place["stretch_m"] < 1500
 
 
 def test_random_trips_that_could_not_be_made_are_reported(ops):
-    ops.arcpy.CheckExtension.return_value = "Available"
-    ops.arcpy.Exists.return_value = False
-    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path, spatialReference="sr")
+    _files(ops)
     ops.arcpy.nax.GetTravelModes.return_value = {"Driving": 1, "Cycling": 2}
     ops._random_trips = lambda nd, name, count, seed: [((0, 0), (1, 1))] * (3 if name == "Driving" else 0)
     ops._solve_trips = lambda nd, mode, trips, errors=None: {k: (1.0, 1.0, _shape(OLD)) for k in trips}
@@ -601,77 +597,83 @@ def test_random_trips_that_could_not_be_made_are_reported(ops):
 
 def test_no_place_is_named_when_no_trip_has_a_route(ops):
     _, written, _ = _compare(ops, {}, [OLD, OLD], parts=False)
-    assert written["gdb/places"] == [] and [r["place"] for r in written["gdb/changes"]] == [None, None]
+    assert written["x.gdb/places"] == [] and [r["place"] for r in written["x.gdb/changes"]] == [None, None]
     assert any("cause of 2 broken trips was not found" in c.args[0] for c in ops.arcpy.AddWarning.call_args_list)
 
 
-def test_test_routes_are_not_saved_inside_the_network(ops):
+def _files(ops, *existing):
+    """A geodatabase x.gdb with a network in the feature dataset OSM, an empty one named Tests, and existing items."""
+    def describe(path):
+        kind = ("NetworkDataset" if path.endswith("nd") else "FeatureDataset" if path.endswith(("OSM", "Tests")) else
+                "Workspace" if path.endswith((".gdb", ".gpkg", "folder")) else "FeatureClass")
+        if path.startswith("gone"):
+            raise OSError("does not exist")
+        return SimpleNamespace(catalogPath=path, dataType=kind, spatialReference="sr",
+                               workspaceType="FileSystem" if path.endswith("folder") else "LocalDatabase",
+                               children=[SimpleNamespace(dataType="NetworkDataset")] if path.endswith("OSM") else [])
     ops.arcpy.CheckExtension.return_value = "Available"
-    ops.arcpy.Exists.return_value = False
-    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path)
-    with pytest.raises(RuntimeError, match="outside the feature dataset"):
-        ops.save_test_routes("gdb/OSM/nd", "gdb/osm/../OSM/routes")
-    with pytest.raises(RuntimeError, match="outside the feature dataset"):
-        ops.compare_test_routes("gdb/OSM/nd", "gdb/saved", "gdb/changes", "gdb/OSM/places")
-    # names are unique in a geodatabase: this one is the road class inside the feature dataset
-    ops.arcpy.Exists.side_effect = lambda path: path.replace("\\", "/") == "x.gdb/OSM/Roads"
-    with pytest.raises(RuntimeError, match="outside the feature dataset"):
-        ops.save_test_routes("x.gdb/OSM/nd", "x.gdb/Roads")
-    ops._check_output("x.gdb/OSM/nd", "y.gdb/Roads")        # a new class in another geodatabase
+    ops.arcpy.Exists.side_effect = lambda path: path in existing
+    ops.arcpy.Describe.side_effect = describe
 
 
-def test_the_network_reached_through_another_connection_is_seen(ops):
-    ops.arcpy.CheckExtension.return_value = "Available"
-    ops.arcpy.Exists.side_effect = lambda path: path.replace("\\", "/") == "b.sde/gis.OSM/gis.nd"
-    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path)
-    with pytest.raises(RuntimeError, match="outside the feature dataset"):
-        ops.save_test_routes("a.sde/gis.OSM/gis.nd", "b.sde/gis.OSM/Saved")
+@pytest.mark.parametrize("path, text", [
+    ("x.gdb/Trips", "never replaces data"),
+    ("x.gdb/OSM", "never replaces data"),
+    ("x.gdb/OSM/New", "outside the feature dataset"),
+    ("folder/New.shp", "in a geodatabase"),
+    ("x.gpkg/New", "in a geodatabase"),
+    ("gone.gdb/New", "gone.gdb does not exist"),
+])
+def test_test_routes_refuse_an_output(ops, path, text):
+    _files(ops, "x.gdb/Trips", "x.gdb/OSM")
+    assert text in ops.output_problem(path)
+    with pytest.raises(RuntimeError, match=text):
+        ops.save_test_routes("x.gdb/OSM/nd", path)
+    for outputs in ((path, "x.gdb/B"), ("x.gdb/A", path)):
+        with pytest.raises(RuntimeError, match=text):
+            ops.compare_test_routes("x.gdb/OSM/nd", "x.gdb/Saved", *outputs)
+    assert not ops.arcpy.management.Delete.called and not ops.arcpy.nax.Route.called
 
 
-def test_an_input_reached_through_another_connection_is_not_replaced(ops):
-    ops.arcpy.CheckExtension.return_value = "Available"
-    ops.arcpy.Exists.side_effect = lambda path: path.endswith("Saved") and "OSM" not in path
-    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path, dataType="FeatureClass")
-    ops.has_fields = lambda *_: True
-    with pytest.raises(RuntimeError, match="not overwritten"):
-        ops.compare_test_routes("n.gdb/OSM/nd", "a.sde/db.gis.Saved", "b.sde/gis.Saved")
-    with pytest.raises(RuntimeError, match="not overwritten"):
-        ops.save_test_routes("n.gdb/OSM/nd", "b.sde/gis.Saved", "a.sde/db.gis.Saved")
+def test_test_routes_accept_a_new_output(ops):
+    _files(ops)
+    for path in ("x.gdb/New", "x.gdb/Tests/New", "memory/New"):
+        assert ops.output_problem(path) is None
 
 
-def test_only_a_feature_class_is_replaced(ops):
-    kinds = {"x.gdb/OSM": "FeatureDataset", "x.gdb/Tests": "FeatureDataset", "x.gdb/Old": "FeatureClass"}
-    ops.arcpy.CheckExtension.return_value = "Available"
-    ops.arcpy.Exists.side_effect = lambda path: path in kinds
-    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path, dataType=kinds.get(path))
-    for name in ("x.gdb/OSM", "x.gdb/Tests"):
-        with pytest.raises(RuntimeError, match="not a feature class"):
-            ops.save_test_routes("x.gdb/OSM/nd", name)
-    ops._check_output("x.gdb/OSM/nd", "x.gdb/Old")
-    assert not ops.arcpy.management.Delete.called
+def test_the_two_outputs_need_their_own_names(ops):
+    _files(ops)
+    for a, b in (("x.gdb/out", "x.gdb/Out"), ("x.gdb/gis.Result", "x.gdb/Tests/Result")):
+        with pytest.raises(RuntimeError, match="two feature classes"):
+            ops.compare_test_routes("x.gdb/OSM/nd", "x.gdb/saved", a, b)
 
 
-def test_test_routes_are_not_saved_as_a_shapefile(ops, tmp_path):
-    ops.arcpy.CheckExtension.return_value = "Available"
-    ops.arcpy.Exists.return_value = False
-    with pytest.raises(RuntimeError, match="Save the result in a geodatabase"):
-        ops.save_test_routes("gdb/OSM/nd", str(tmp_path / "routes.shp"))
-    assert not ops.arcpy.nax.Route.called
+def test_a_network_that_cannot_be_used_is_named(ops):
+    _files(ops)
+    with pytest.raises(RuntimeError, match="not a network dataset"):
+        ops.save_test_routes("x.gdb", "x.gdb/New")
+    ops.arcpy.nax.GetTravelModes.side_effect = ValueError("Unexpected operation")
+    with pytest.raises(RuntimeError, match="cannot be read .Unexpected operation"):
+        ops.save_test_routes("x.gdb/OSM/nd", "x.gdb/New")
 
 
-def test_an_old_result_stays_when_the_new_one_fails(ops):
+def test_nothing_is_left_of_an_output_that_fails(ops):
     def rows():
         yield (1,)
         raise ValueError("no more")
+    fields = [("n", "LONG", None, "N")]
     with pytest.raises(ValueError):
-        ops._write_features("a.gdb/out", "POLYLINE", [("n", "LONG", None, "N")], "sr", rows())
-    assert not ops.arcpy.management.Delete.called
-
-
-def test_one_feature_class_has_many_paths(ops):
-    same = ops._same_path
-    assert same("C:/x.gdb/Tests/Saved", "C:/X.gdb/saved") and same("C:/c.sde/db.owner.Saved", "C:/c.sde/Saved")
-    assert not same("C:/x.gdb/Saved", "C:/y.gdb/Saved") and not same("C:/x.gdb/Saved", "C:/x.gdb/Saved2")
+        ops._write_features("x.gdb/out", "POLYLINE", fields, "sr", rows())
+    assert not ops.arcpy.management.CreateFeatureclass.called and not ops.arcpy.management.Delete.called
+    ops.arcpy.management.CreateFeatureclass.side_effect = RuntimeError("exists")
+    with pytest.raises(RuntimeError):
+        ops._write_features("x.gdb/out", "POLYLINE", fields, "sr", [(1,)])
+    assert not ops.arcpy.management.Delete.called       # it is not ours
+    ops.arcpy.management.CreateFeatureclass.side_effect = None
+    ops.arcpy.da.InsertCursor.side_effect = RuntimeError("disk full")
+    with pytest.raises(RuntimeError, match="disk full"):
+        ops._write_features("x.gdb/out", "POLYLINE", fields, "sr", [(1,)])
+    ops.arcpy.management.Delete.assert_called_once_with("x.gdb/out")
 
 
 def test_the_error_of_a_failed_solve_is_shown(ops):
@@ -746,23 +748,6 @@ def test_saved_trips_keep_their_travel_mode_and_ends(ops):
     ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = [
         (1, None, "A", "Cycling", 5.0, 1.0, 6.0, 2.0)]
     assert ops._own_trips("nd", "layer", None, ["Driving"]) == [("A", "Cycling", (5.0, 1.0), (6.0, 2.0))]
-
-
-def test_test_routes_never_replace_their_input(ops):
-    ops.arcpy.CheckExtension.return_value = "Available"
-    ops.arcpy.Exists.return_value = False
-    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path)
-    ops.has_fields = lambda *_: True
-    for out, places in (("GDB/./Saved", None), ("gdb/changes", "gdb/SAVED")):
-        with pytest.raises(RuntimeError, match="not overwritten"):
-            ops.compare_test_routes("gdb/OSM/nd", "gdb/saved", out, places)
-    with pytest.raises(RuntimeError, match="two feature classes"):
-        ops.compare_test_routes("gdb/OSM/nd", "gdb/saved", "gdb/out", "gdb/Out")
-    with pytest.raises(RuntimeError, match="two feature classes"):
-        ops.compare_test_routes("gdb/OSM/nd", "gdb/saved", "a.sde/gis.Result", "b.sde/gis.Result")
-    with pytest.raises(RuntimeError, match="not overwritten"):
-        ops.save_test_routes("gdb/OSM/nd", "gdb/Trips", "gdb/trips")
-    assert not ops.arcpy.management.Delete.called
 
 
 def test_repairs_from_mapillary_only_are_not_applied(ops, monkeypatch):

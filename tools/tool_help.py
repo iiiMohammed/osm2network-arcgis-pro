@@ -227,7 +227,8 @@ TOOLS = {
             "and long distances.",
             "Only roads that a trip uses are watched. Use more trips to cover more roads.",
             "To accept the changes after an update, run this tool on the updated network with the saved test routes as "
-            "Your Trips. They keep their names, travel modes and ends.",
+            "Your Trips and a new output name. They keep their names, travel modes and ends.",
+            "The tool never replaces data, also when overwriting is allowed: the output must be a new name.",
             "Save the result in a geodatabase, outside the feature dataset of the network, which is replaced when the "
             "network is created again.",
             "Requires the Network Analyst extension.",
@@ -235,8 +236,7 @@ TOOLS = {
         "tags": ["test routes", "monitoring", "quality", "regression", "update"],
         "params": {
             "in_network": ("The network dataset before the update.", None),
-            "out_routes": ("The line feature class to write, with one route per trip and travel mode. An existing one is "
-                           "replaced.", None),
+            "out_routes": ("The new line feature class to write, with one route per trip and travel mode.", None),
             "in_trips": ("A line layer with one line per trip, drawn from its start to its end, or the result of an "
                          "earlier run of this tool. Leave it empty to use random trips.", None),
             "name_field": ("The field with the name of each trip. Not used for the result of an earlier run.", None),
@@ -272,6 +272,7 @@ TOOLS = {
             "the first one, so compare again after a repair.",
             "In a script or model, use Trips to Check and Broken Trips to stop before a bad network is published.",
             "Times are without traffic at a time of day.",
+            "The tool never replaces data, also when overwriting is allowed: use new output names for each comparison.",
             "Requires the Network Analyst extension.",
         ],
         "tags": ["test routes", "monitoring", "quality", "regression", "update"],
@@ -279,10 +280,8 @@ TOOLS = {
             "in_network": ("The network dataset after the update.", None),
             "in_routes": ("The routes written by Save Test Routes before the update. Lines that were drawn into them "
                           "later are left out: run Save Test Routes on them first.", None),
-            "out_changes": ("The line feature class to write, with the stretches that changed. An existing one is "
-                            "replaced.", None),
-            "out_places": ("The point feature class to write, with the places to check. An existing one is replaced.",
-                           None),
+            "out_changes": ("The new line feature class to write, with the stretches that changed.", None),
+            "out_places": ("The new point feature class to write, with the places to check.", None),
             "min_percent": ("Report a trip as slower or faster when its time changed by at least this share, and as "
                             "going another way when this share of its route is new. Default: 10.", None),
             "min_minutes": ("Report a trip as slower or faster only when its time also changed by at least this many "

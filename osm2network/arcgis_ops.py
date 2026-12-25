@@ -1377,66 +1377,70 @@ def _own_trips(nd, layer, name_field, modes):
 
 def _travel_modes(nd, names):
     """{name: travel mode} of the network, or an error that names what is missing."""
-    have = arcpy.nax.GetTravelModes(nd)
+    try:
+        have = arcpy.nax.GetTravelModes(nd)
+    except (ValueError, RuntimeError, OSError) as e:
+        raise arcpy.ExecuteError("The travel modes of %s cannot be read (%s). Build the network, or create it again."
+                                 % (nd, e)) from None
     missing = sorted(set(names) - set(have))
     if missing:
         raise arcpy.ExecuteError("The network has no travel mode named " + ", ".join(missing))
     return {name: have[name] for name in names}
 
 
-def _same_path(a, b):
-    """Whether two paths are one feature class or dataset.
+def output_problem(path):
+    """Why the test route tools cannot write to a path, or None.
 
-    Geodatabase names ignore letter case and are unique in the whole geodatabase, so a path without the feature
-    dataset means the same feature class. Enterprise names can have the owner in front.
+    They never replace data. With arcpy.env.overwriteOutput, ArcGIS Pro deletes an existing output after the validation
+    and before a tool runs, so the old result is lost even when the run fails, and the user's trips when they are
+    named by another spelling of their path. So the toolbox asks this in its validation too.
     """
-    def key(path):
-        path = os.path.abspath(path).replace("\\", "/").lower()
-        inside = re.match(r"(.+?\.(?:gdb|sde|geodatabase))/(?:.*/)?([^/]+)$", path)
-        return (inside[1], inside[2].split(".")[-1]) if inside else path
-    return key(a) == key(b)
+    if arcpy.Exists(path):
+        return "%s exists. This tool never replaces data: choose a new name, or delete the old one first." % path
+    folder = os.path.dirname(path)
+    if folder.lower() in ("memory", "in_memory"):
+        return None
+    try:
+        about = arcpy.Describe(folder)
+    except (OSError, RuntimeError):
+        return "%s does not exist." % (folder or path)
+    if about.dataType == "FeatureDataset":
+        if any(child.dataType == "NetworkDataset" for child in about.children):
+            return ("Save the result outside the feature dataset of a network, which is replaced when the network is "
+                    "created again.")
+    elif about.dataType != "Workspace" or about.workspaceType not in ("LocalDatabase", "RemoteDatabase") or (
+            folder.lower().endswith(".gpkg")):
+        return "Save the result in a geodatabase. A shapefile or GeoPackage does not work here: %s" % path
+    return None
 
 
-def _last_name(path):
-    return re.split(r"[\\/.]", path)[-1].lower()
-
-
-def _would_replace(path, source):
-    """Whether writing to path can replace source. One geodatabase can be reached through two connection files or
-    drives, so an existing feature class with the same name is taken for the same one."""
-    return _same_path(path, source) or _last_name(path) == _last_name(source) and arcpy.Exists(path)
-
-
-def _check_output(nd, path):
-    """Stop before a long solve when the result cannot be written, or would be lost with the network.
-
-    Updating or creating a network replaces its feature dataset, so test routes must not lie in it.
-    """
-    if not path:
-        return
-    folder, name = os.path.split(path)
-    if os.path.isdir(folder) and not folder.lower().endswith(".gdb"):
-        raise arcpy.ExecuteError("Save the result in a geodatabase. A shapefile cannot hold its field names: %s" % path)
-    network, network_name = os.path.split(arcpy.Describe(nd).catalogPath)
-    inside = os.path.join(network, name)
-    beside = arcpy.Exists(os.path.join(folder, network_name))       # also through another path to the geodatabase
-    if beside or _same_path(folder, network) or _would_replace(path, inside) and arcpy.Exists(inside):
-        raise arcpy.ExecuteError("Save the result outside the feature dataset of the network, which is replaced when "
-                                 "the network is created again")
-    if arcpy.Exists(path) and arcpy.Describe(path).dataType != "FeatureClass":
-        raise arcpy.ExecuteError("%s exists and is not a feature class, so it is not replaced. Choose another name" % path)
+def _check_paths(nd, *outputs):
+    """Stop before a long solve when the network or an output cannot be used."""
+    if arcpy.Describe(nd).dataType != "NetworkDataset":
+        raise arcpy.ExecuteError("%s is not a network dataset" % nd)
+    outputs = [path for path in outputs if path]
+    for path in outputs:
+        problem = output_problem(path)
+        if problem:
+            raise arcpy.ExecuteError(problem)
+    names = {re.split(r"[\\/.]", path.rstrip("\\/"))[-1].lower() for path in outputs}
+    if len(names) < len(outputs):
+        raise arcpy.ExecuteError("The outputs must be two feature classes with their own names")
 
 
 def _write_features(path, shape_type, fields, spatial_ref, rows, has_m="DISABLED"):
+    """Write a new feature class; nothing is left of it when that fails."""
+    rows = list(rows)
     folder, name = os.path.split(path)
-    rows = list(rows)       # the old result goes only when the new one is ready
-    if arcpy.Exists(path):
-        arcpy.management.Delete(path)
     arcpy.management.CreateFeatureclass(folder, name, shape_type, has_m=has_m, spatial_reference=spatial_ref)
-    _add_fields(path, fields)
-    with arcpy.da.InsertCursor(path, [f[0] for f in fields] + ["SHAPE@"]) as cur:
-        for row in rows:
-            cur.insertRow(row)
+    try:
+        _add_fields(path, fields)
+        with arcpy.da.InsertCursor(path, [f[0] for f in fields] + ["SHAPE@"]) as cur:
+            for row in rows:
+                cur.insertRow(row)
+    except Exception:
+        arcpy.management.Delete(path)       # made a moment ago by this function
+        raise
 
 
 def _solve_by_mode(nd, modes, trips):
@@ -1458,10 +1462,8 @@ def save_test_routes(nd, out_routes, trips=None, name_field=None, travel_modes=(
     """Solve fixed trips and save their routes, to compare with after an update. Returns the number saved."""
     _check_na()
     try:
-        _check_output(nd, out_routes)
+        _check_paths(nd, out_routes)
         if trips:
-            if _would_replace(out_routes, arcpy.Describe(trips).catalogPath):
-                raise arcpy.ExecuteError("Choose another output name. Your trips are not overwritten.")
             wanted = _own_trips(nd, trips, name_field, travel_modes)
             modes = _travel_modes(nd, sorted({t[1] for t in wanted}))
         else:
@@ -1494,15 +1496,10 @@ def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.
     """Solve saved test routes again and write what changed. Returns (trips to check, broken trips)."""
     _check_na()
     try:
-        for path in (out_changes, out_places):
-            _check_output(nd, path)
+        _check_paths(nd, out_changes, out_places)
         names = [f[0] for f in TRIP_FIELDS]
         if not has_fields(saved, names):
             raise arcpy.ExecuteError("Input Test Routes must be made by Save Test Routes")
-        if out_places and _last_name(out_changes) == _last_name(out_places):
-            raise arcpy.ExecuteError("Output Changes and Output Places must be two feature classes with their own names")
-        if any(path and _would_replace(path, arcpy.Describe(saved).catalogPath) for path in (out_changes, out_places)):
-            raise arcpy.ExecuteError("Choose another output name. The saved test routes are not overwritten.")
         with arcpy.da.SearchCursor(saved, names + ["SHAPE@"]) as cur:
             found = list(cur)
         rows = [row for row in found if None not in row and len(_timed_line(row[-1], row[6])) > 1]

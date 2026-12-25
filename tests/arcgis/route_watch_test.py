@@ -8,8 +8,8 @@
    give no change. Then three busy main streets are deleted, one at a time: the trips over them must change, and the
    first place must be near the street.
 3. The saved routes as trips of a new run keep names, travel modes and ends, and a line drawn into them is solved.
-4. Trips in another datum keep their place. Outputs that would replace the roads or the saved routes, or that are
-   shapefiles, are refused. The solver's message is shown when no trip has a route.
+4. Trips in another datum keep their place. No output replaces anything, with and without overwriting, by any
+   spelling of its path. The solver's message is shown when no trip has a route.
 
 Writes <work_folder>/route_watch_result.json. Exit code 0 means pass.
 """
@@ -75,37 +75,85 @@ def polyline(points):
     return arcpy.Polyline(arcpy.Array([arcpy.Point(*p) for p in points]), WGS84)
 
 
-def refused(name, wanted, still, run):
-    """run() must stop with a message that has the wanted text, and the feature class still must be left."""
-    try:
-        run()
-        got = "not refused"
-    except arcpy.ExecuteError as e:
-        got = "%s %s" % (e, arcpy.GetMessages(2))
-    check(name, wanted in got and arcpy.Exists(still), got[-300:])
+def contents(gdb):
+    """{path: (row count, check sum of the rows)} of all feature classes and tables."""
+    out = {}
+    for folder, _, names in arcpy.da.Walk(gdb, datatype=["FeatureClass", "Table"]):
+        for name in names:
+            path = os.path.join(folder, name)
+            with arcpy.da.SearchCursor(path, "*") as cur:
+                found = sorted(repr(r) for r in cur)
+            out[os.path.relpath(path, gdb)] = len(found), hash(tuple(found))
+    return out
 
 
 def safety(gdb, nd, osm, trips, saved):
-    """Inputs and outputs that went wrong before. Some outputs go to the functions behind the tools, because ArcGIS Pro
-    itself refuses them in a tool dialog."""
+    """The tools never replace anything. With overwriteOutput, ArcGIS Pro deletes an existing output before a tool runs,
+    so the refusal has to come in the validation."""
     tb = arcpy.osm2network
     network = os.path.dirname(nd)
     arcpy.env.workspace = network
     road = arcpy.ListFeatureClasses(feature_type="Polyline")[0]
     arcpy.env.workspace = None
-    refused("safety: the roads by their short path", "outside the feature dataset", os.path.join(network, road),
-            lambda: arcgis_ops.save_test_routes(nd, os.path.join(gdb, road), trips, "label"))
     arcpy.management.CreateFeatureDataset(gdb, "Tests", arcpy.Describe(nd).spatialReference)
     inside = os.path.join(gdb, "Tests", "Kept")
     tb.SaveTestRoutes(nd, inside, trips, "label")
-    refused("safety: the saved routes by their short path", "not overwritten", inside,
-            lambda: arcgis_ops.compare_test_routes(nd, inside, os.path.join(gdb, "Kept")))
-    refused("safety: a feature dataset is not replaced", "not a feature class", inside,
-            lambda: arcgis_ops.save_test_routes(nd, os.path.join(gdb, "Tests"), trips, "label"))
-    refused("safety: the network is not replaced", "not a feature class", nd,
-            lambda: arcgis_ops.save_test_routes(nd, network, trips, "label"))
-    refused("safety: shapefile", "in a geodatabase", saved,
-            lambda: tb.SaveTestRoutes(nd, os.path.join(os.path.dirname(gdb), "routes.shp"), trips, "label"))
+    kept = os.path.join(gdb, "KeptChanges"), os.path.join(gdb, "KeptPlaces")
+    tb.CompareTestRoutes(nd, inside, *kept)
+    mobile = os.path.join(os.path.dirname(gdb), "town.geodatabase")
+    if os.path.exists(mobile):
+        os.remove(mobile)
+    arcpy.management.CreateMobileGDB(*os.path.split(mobile))
+    arcpy.management.CopyFeatures(trips, os.path.join(mobile, "Trips"))
+    folder, name = os.path.split(gdb)
+    odd = os.path.join(folder, name, "..", name)
+    empty = arcpy.management.CreateFeatureclass(gdb, "NoTrips", "POLYLINE", spatial_reference=WGS84)[0]
+    shape = os.path.join(folder, "routes.shp")
+    if not arcpy.Exists(shape):
+        arcpy.management.CopyFeatures(trips, shape)
+
+    targets = {
+        "trips": trips, "trips in other case": os.path.join(gdb, "tRIPS"), "trips by ..": os.path.join(odd, "Trips"),
+        "trips by .": os.path.join(gdb, ".", "Trips"), "trips with a slash": trips + "\\", "saved": saved,
+        "saved by ..": os.path.join(odd, "Saved"), "saved by its short path": os.path.join(gdb, "Kept"),
+        "old changes": kept[0], "old places": kept[1], "road": os.path.join(network, road),
+        "road by its short path": os.path.join(gdb, road), "network": nd, "network's dataset": network,
+        "new in the network's dataset": os.path.join(network, "New"), "dataset": os.path.join(gdb, "Tests"),
+        "shapefile": shape, "no geodatabase": os.path.join(folder, "none.gdb", "New")}
+    before = contents(gdb), contents(mobile), os.path.getsize(shape)
+    bad = {}
+    for overwrite in (True, False):
+        arcpy.env.overwriteOutput = overwrite
+        new = os.path.join(gdb, "New")
+        for label, target in targets.items():
+            for tool, run, args in (("save", tb.SaveTestRoutes, (nd, target, trips, "label")),
+                                    ("changes", tb.CompareTestRoutes, (nd, saved, target, new)),
+                                    ("places", tb.CompareTestRoutes, (nd, saved, new, target)),
+                                    ("save function", arcgis_ops.save_test_routes, (nd, target, trips, "label"))):
+                try:
+                    run(*args)
+                    bad[label, tool, overwrite] = "not refused"
+                except arcpy.ExecuteError as e:
+                    if "Traceback" in str(e) and "ExecuteError" not in str(e):
+                        bad[label, tool, overwrite] = str(e)[-300:]
+                except Exception as e:
+                    bad[label, tool, overwrite] = repr(e)[-300:]
+                if contents(gdb) != before[0]:
+                    bad[label, tool, overwrite, "data"] = sorted(set(before[0].items()) ^ set(contents(gdb).items()))
+        # runs that fail over old results
+        for label, run, args in (("no trips", tb.SaveTestRoutes, (nd, inside, empty)),
+                                 ("not saved routes", tb.CompareTestRoutes, (nd, trips, *kept)),
+                                 ("mobile geodatabase", tb.SaveTestRoutes, (
+                                     nd, os.path.join(mobile, "Trips"), os.path.join(mobile, "main.Trips"), "label"))):
+            try:
+                run(*args)
+                bad[label, overwrite] = "not refused"
+            except arcpy.ExecuteError:
+                pass
+    arcpy.env.overwriteOutput = True
+    after = contents(gdb), contents(mobile), os.path.getsize(shape)
+    check("safety: nothing is replaced", not bad and before == after,
+          {" / ".join(map(str, k)): v for k, v in bad.items()} or "%d outputs refused" % (8 * len(targets) + 6))
 
     local = arcpy.SpatialReference(20438)       # Ain el Abd UTM zone 38N
     change = arcpy.ListTransformations(WGS84, local, arcpy.Describe(trips).extent)
