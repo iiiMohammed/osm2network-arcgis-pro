@@ -72,6 +72,23 @@ To test inside ArcGIS Pro (needs the Network Analyst extension), from a command 
 It must print `PASS`. While editing the toolbox in Pro, right-click the toolbox in the
 Catalog pane and choose **Refresh** to load your changes; the toolbox reloads its modules.
 
+## Try your change
+
+Tests alone do not show that a change works. Before you commit a change to what the toolbox does, run it
+and try to break it, from the repository root. The small extracts in `tests/data` are enough: no download is needed.
+
+1. Set up once: `pip install numpy pytest ruff osmium`. Then `ruff check .`, `pytest` and `python tools/check_public.py`.
+2. **Reading, rules and routing** need no ArcGIS. Run them on real roads and read the report:
+   - `python tools/od_benchmark.py quality --osm tests/data/amsterdam-centre-roads.osm.pbf --md <temp>/report.md`
+   - `python tools/od_benchmark.py generate --osm tests/data/amsterdam-centre-roads.osm.pbf --od <temp>/od.csv --pairs 30 --seed 1`, before your change
+   - the same with `check ... --gate`, after it: a trip that moved must be one you meant to move
+3. Try to break it: a truncated `.pbf`, an extract with no roads, a one-way loop, a turn restriction with a missing member, a street with no name. Stopping with a clear error is fine, a silently wrong network is not.
+4. **Package**: `python tools/build_zip.py <temp>` and check that your file is in the ZIP.
+5. **Tools and `arcgis_ops.py`** need ArcGIS Pro with Network Analyst: run `tests/arcgis/smoke_test.py`, then the changed tool from its dialog. Without ArcGIS Pro, say plainly in the pull request that this was not done.
+6. Say what you ran and what it showed, including what you did not run. If it did not start, give the error. Passing tests alone are not a check.
+
+If a step here is wrong or missing, fix this section in the same change.
+
 ## Changes that need ArcGIS Pro
 
 CI runs `ruff`, `pytest`, the OD benchmark and the privacy check on every pull request, but it
