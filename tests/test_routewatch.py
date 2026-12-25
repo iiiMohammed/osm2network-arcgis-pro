@@ -1,0 +1,131 @@
+"""Comparing the routes of fixed trips before and after an update, on made-up streets."""
+import pytest
+
+from osm2network import routewatch as W
+
+LON, LAT = 46.7, 24.7
+DEG_Y = 1 / 110574.0
+DEG_X = 1 / (111320.0 * 0.908508)       # cos(24.7 degrees)
+
+
+def line(*points, start=0.0):
+    """A route [(lon, lat, minutes)] from (x, y) in meters and the minutes that each part takes."""
+    out, t = [], start
+    for x, y, *minutes in points:
+        t += minutes[0] if minutes else 0.0
+        out.append((LON + x * DEG_X, LAT + y * DEG_Y, t))
+    return out
+
+
+def xy(p):
+    return round((p[0] - LON) / DEG_X), round((p[1] - LAT) / DEG_Y)
+
+
+STRAIGHT = line((0, 0), (500, 0, 1), (1000, 0, 1), (1500, 0, 1), (2000, 0, 1), (3000, 0, 2))
+DETOUR = line((0, 0), (500, 0, 1), (1000, 0, 1), (1000, 900, 2), (1500, 900, 1), (1500, 0, 2), (2000, 0, 1), (3000, 0, 2))
+
+
+def test_the_same_route_is_no_change():
+    assert W.compare(STRAIGHT, list(STRAIGHT)) is None
+
+
+def test_small_changes_are_not_reported():
+    assert W.compare(STRAIGHT, [(x, y, t * 1.05) for x, y, t in STRAIGHT]) is None      # 5% and 0.3 minutes
+    assert W.compare(line((0, 0), (300, 0, .5)), line((0, 0), (300, 0, 1.0))) is None   # 100% but half a minute
+
+
+def test_a_detour_is_slower_where_it_leaves_and_comes_back():
+    c = W.compare(STRAIGHT, DETOUR)
+    assert c.kind == W.SLOWER and c.minutes == pytest.approx(4)
+    assert [xy(p) for p in c.before] == [(1000, 0), (1500, 0)]
+    assert [xy(p) for p in c.after] == [(1000, 0), (1000, 900), (1500, 900), (1500, 0)]
+
+
+def test_a_new_road_is_faster_and_found_on_the_new_route():
+    c = W.compare(DETOUR, STRAIGHT)
+    assert c.kind == W.FASTER and c.minutes == pytest.approx(-4)
+    assert [xy(p) for p in c.after] == [(1000, 0), (1500, 0)]
+
+
+def test_one_slow_street_on_the_same_way_is_found():
+    slow = line((0, 0), (500, 0, 1), (1000, 0, 1), (1500, 0, 4), (2000, 0, 1), (3000, 0, 2))
+    c = W.compare(STRAIGHT, slow)
+    assert c.kind == W.SLOWER and [xy(p) for p in c.before] == [(1000, 0), (1500, 0)]
+
+
+def test_a_change_spread_over_the_route_has_a_long_stretch():
+    c = W.compare(STRAIGHT, [(x, y, t * 1.5) for x, y, t in STRAIGHT])
+    assert c.kind == W.SLOWER and len(c.before) >= 5
+
+
+def test_a_shifted_drawing_is_the_same_way():
+    assert W.compare(STRAIGHT, [(x, y + 6 * DEG_Y, t) for x, y, t in STRAIGHT]) is None
+
+
+def test_the_same_time_over_another_road_is_another_way():
+    other = line((0, 0), (500, 0, 1), (1000, 0, 1), (1000, 300, .3), (1500, 300, .4), (1500, 0, .3), (2000, 0, 1), (3000, 0, 2))
+    c = W.compare(STRAIGHT, other)
+    assert c.kind == W.OTHER and [xy(p) for p in c.before] == [(1000, 0), (1500, 0)]
+
+
+def test_an_end_at_another_street_is_reported_before_the_time():
+    c = W.compare(STRAIGHT, line((0, 0), (500, 0, 1), (1000, 0, 1), (1500, 0, 1), (2000, 0, 1)))
+    assert c.kind == W.MOVED and c.minutes == pytest.approx(-2)
+    assert [xy(p) for p in c.spot] == [(3000, 0)]
+
+
+def test_no_route_is_broken():
+    c = W.compare(STRAIGHT, None)
+    assert c.kind == W.BROKEN and c.minutes is None and c.after == [] and len(c.before) == len(STRAIGHT)
+
+
+def test_out_and_back_and_repeated_points():
+    back = line((0, 0), (500, 0, 1), (500, 0, .2), (1000, 0, 1), (500, 0, 1), (500, 400, 1))
+    assert W.compare(back, list(back)) is None
+    slower = line((0, 0), (500, 0, 1), (500, 0, .2), (1000, 0, 1), (500, 0, 1), (500, 400, 9))
+    c = W.compare(back, slower)
+    assert c.kind == W.SLOWER and xy(c.before[-1]) == (500, 400)
+    assert W.compare(line((0, 0)), line((0, 0))) is None
+
+
+def test_trips_with_one_cause_share_a_place():
+    other = [(x, y + 3000 * DEG_Y, t) for x, y, t in STRAIGHT]
+    changes = [W.compare(STRAIGHT, DETOUR), W.compare(STRAIGHT[1:], DETOUR[1:]), W.compare(other, None)]
+    places = W.group(changes)
+    assert [len(p.members) for p in places] == [2, 1]
+    assert [c.place for c in changes] == [1, 1, 2]
+    assert xy(places[0].point) == (1250, 0) and round(places[0].meters) == 500
+
+
+def test_faster_and_slower_are_not_one_place():
+    assert len(W.group([W.compare(STRAIGHT, DETOUR), W.compare(DETOUR, STRAIGHT)])) == 2
+
+
+def test_locate_finds_the_lost_part_of_a_broken_route():
+    place, = W.group([W.compare(STRAIGHT, None)])
+
+    def solve(pairs):           # the road is cut at 2,200 m; half a minute per 250 m elsewhere
+        out = []
+        for a, b in pairs:
+            (x1, _), (x2, _) = xy(a), xy(b)
+            out.append(None if x1 < 2200 < x2 else (x2 - x1) / 500.0)
+        return out
+
+    W.locate([place], solve)
+    assert place.meters < 40 and abs(xy(place.point)[0] - 2200) < 40
+
+
+def test_locate_keeps_the_stretch_when_nothing_stands_out():
+    place, = W.group([W.compare(STRAIGHT, DETOUR)])
+    W.locate([place], lambda pairs: [0.0] * len(pairs))
+    assert round(place.meters) == 500
+
+
+def test_random_trips_cover_short_and_long_distances():
+    points = [(LON + k * 300 * DEG_X, LAT) for k in range(200)]        # 60 km
+    trips = W.pick_trips(points, 40, seed=3)
+    km = sorted(abs(a - b) * 0.3 for a, b in trips)
+    assert len(set(trips)) == 40 and trips == W.pick_trips(points, 40, seed=3)
+    assert sum(k < 3 for k in km) >= 10 and sum(k >= 30 for k in km) >= 10
+    near = W.pick_trips(points[:8], 20, seed=3)         # too small for the long bands
+    assert len(near) == 20 and W.pick_trips(points[:1], 5) == []

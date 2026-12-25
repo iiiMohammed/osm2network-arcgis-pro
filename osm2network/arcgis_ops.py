@@ -23,6 +23,7 @@ from . import od_matrix
 from . import publishing as P
 from . import service_checks
 from . import routing_services as R
+from . import routewatch as W
 from . import rules
 from . import signposts as G
 from . import lines as L
@@ -1230,6 +1231,294 @@ def check_network(nd, pairs=50, seed=42, out_routes=None, modes=TRAVEL_MODES):
         return results
     finally:
         arcpy.CheckInExtension("Network")
+
+
+# ---------------------------------------------------------------------------
+# Test routes: the same trips before and after an update
+# ---------------------------------------------------------------------------
+
+TRIP_FIELDS = [
+    ("trip", "TEXT", 128, "Trip"),
+    ("travel_mode", "TEXT", 64, "Travel mode"),
+    ("from_lon", "DOUBLE", None, "Longitude of the start"),
+    ("from_lat", "DOUBLE", None, "Latitude of the start"),
+    ("to_lon", "DOUBLE", None, "Longitude of the end"),
+    ("to_lat", "DOUBLE", None, "Latitude of the end"),
+    ("minutes", "DOUBLE", None, "Travel time (min)"),
+    ("meters", "DOUBLE", None, "Distance (m)"),
+]
+CHANGE_FIELDS = [
+    ("trip", "TEXT", 128, "Trip"),
+    ("travel_mode", "TEXT", 64, "Travel mode"),
+    ("change", "TEXT", 16, "What changed"),
+    ("part", "TEXT", 8, "Before or After"),
+    ("min_before", "DOUBLE", None, "Travel time before (min)"),
+    ("min_after", "DOUBLE", None, "Travel time after (min)"),
+    ("min_diff", "DOUBLE", None, "Time gained or lost (min)"),
+    ("pct_diff", "DOUBLE", None, "Time gained or lost (%)"),
+    ("m_before", "DOUBLE", None, "Distance before (m)"),
+    ("m_after", "DOUBLE", None, "Distance after (m)"),
+    ("place", "LONG", None, "Place number"),
+]
+PLACE_FIELDS = [
+    ("place", "LONG", None, "Place number"),
+    ("trips", "LONG", None, "Trips that changed here"),
+    ("broken", "LONG", None, "Broken"),
+    ("moved", "LONG", None, "End moved"),
+    ("slower", "LONG", None, "Slower"),
+    ("faster", "LONG", None, "Faster"),
+    ("other_way", "LONG", None, "Other way"),
+    ("max_diff", "DOUBLE", None, "Largest change of time (min)"),
+    ("stretch_m", "DOUBLE", None, "Length of the stretch to check (m)"),
+]
+_NO_ROUTE = ("No route for",)     # one per trip; the tools count and list these trips themselves
+
+
+def _wgs(lon, lat):
+    return arcpy.PointGeometry(arcpy.Point(lon, lat), arcpy.SpatialReference(4326))
+
+
+def _timed_line(shape, minutes):
+    """[(lon, lat, minutes from the start)] of a route with measures.
+
+    "The measurements increase from the first stop and record the cumulative impedance to reach a given position"
+    (Make Route Analysis Layer), so they are scaled to the travel time for modes with another impedance.
+    """
+    paths = json.loads(shape.projectAs(arcpy.SpatialReference(4326)).JSON)["paths"]
+    points = [p for path in paths for p in path]
+    end = points[-1][2]
+    return [(x, y, m * minutes / end if end else 0.0) for x, y, m in points]
+
+
+def _solve_trips(nd, mode, trips):
+    """{id: (minutes, meters, shape)} of the trips {id: ((lon, lat), (lon, lat))} that have a route."""
+    route = arcpy.nax.Route(nd)
+    route.travelMode = mode
+    route.timeUnits = arcpy.nax.TimeUnits.Minutes
+    route.routeShapeType = arcpy.nax.RouteShapeType.TrueShapeWithMeasures
+    route.returnRouteEdges = route.returnRouteJunctions = route.returnRouteTurns = False
+    route.allowSaveLayerFile = route.allowSaveRouteData = False
+    stops = [(str(k), n, _wgs(*point)) for k, ends in trips.items() for n, point in enumerate(ends, 1)]
+    rows = _solve(route, [(arcpy.nax.RouteInputDataType.Stops, ["RouteName", "Sequence", "SHAPE@"], stops)],
+                  arcpy.nax.RouteOutputDataType.Routes, ["Name", "Total_Minutes", "Total_Kilometers", "SHAPE@"],
+                  quiet=_NO_ROUTE)
+    return {int(k): (minutes, km * 1000.0, shape) for k, minutes, km, shape in rows if shape and shape.pointCount > 1}
+
+
+def _random_trips(nd, mode_name, count, seed):
+    """[(start, end)] as (lon, lat) between random roads that a travel mode may use, over short and long distances."""
+    roads = _line_source(nd)
+    base = next((m for m in _MODE_FIELD if mode_name.startswith(m)), None)
+    if base is None:
+        raise arcpy.ExecuteError("No random trips can be made for the travel mode %s. Give your own trips." % mode_name)
+    where = "%s = 1" % _MODE_FIELD[base]
+    with arcpy.da.SearchCursor(roads, ["OID@"], where) as cur:
+        oids = sorted(oid for (oid,) in cur)
+    oids = random.Random(seed).sample(oids, min(len(oids), max(1000, 4 * count)))
+    field = arcpy.Describe(roads).OIDFieldName
+    points = {}
+    for k in range(0, len(oids), 500):
+        with arcpy.da.SearchCursor(roads, ["OID@", "SHAPE@"], "%s IN (%s)" % (
+                field, ",".join(map(str, oids[k:k + 500])))) as cur:
+            points.update((oid, _lonlat(shape.positionAlongLine(0.5, True))) for oid, shape in cur if shape)
+    points = [points[k] for k in sorted(points)]
+    return [(points[a], points[b]) for a, b in W.pick_trips(points, count, seed)]
+
+
+def _own_trips(layer, name_field, modes):
+    """[(name, travel mode, start, end)] from a line layer: each line runs from the start to the end of a trip.
+
+    The result of Save Test Routes keeps its names, travel modes and exact ends.
+    """
+    saved = has_fields(layer, [f[0] for f in TRIP_FIELDS])
+    fields = ["OID@", "SHAPE@"] + ([f[0] for f in TRIP_FIELDS[:6]] if saved else [name_field] if name_field else [])
+    out, used, empty = [], set(), 0
+    with arcpy.da.SearchCursor(layer, fields) as cur:
+        for oid, shape, *more in cur:
+            if saved:
+                out.append((more[0], more[1], tuple(more[2:4]), tuple(more[4:6])))
+                continue
+            if shape is None or shape.pointCount < 2:
+                empty += 1
+                continue
+            name = str(more[0]).strip()[:100] if more and more[0] not in (None, "") else "Trip %d" % oid
+            if name in used:
+                name = "%s (%d)" % (name, oid)
+            used.add(name)
+            line = shape.projectAs(arcpy.SpatialReference(4326))
+            ends = [(p.X, p.Y) for p in (line.firstPoint, line.lastPoint)]
+            out += [(name, mode, ends[0], ends[1]) for mode in modes]
+    if empty:
+        arcpy.AddWarning("%d trips without a line left out" % empty)
+    return out
+
+
+def _travel_modes(nd, names):
+    """{name: travel mode} of the network, or an error that names what is missing."""
+    have = arcpy.nax.GetTravelModes(nd)
+    missing = sorted(set(names) - set(have))
+    if missing:
+        raise arcpy.ExecuteError("The network has no travel mode named " + ", ".join(missing))
+    return {name: have[name] for name in names}
+
+
+def _outside_network(nd, path):
+    """Updating or creating a network replaces its feature dataset, so test routes must not lie in it."""
+    def full(p):
+        return os.path.normcase(os.path.abspath(p))
+    if path and full(os.path.dirname(path)) == full(os.path.dirname(arcpy.Describe(nd).catalogPath)):
+        raise arcpy.ExecuteError("Save the result outside the feature dataset of the network, which is replaced when "
+                                 "the network is created again")
+
+
+def _write_lines(path, shape_type, fields, spatial_ref, rows, has_m="DISABLED"):
+    folder, name = os.path.split(path)
+    if arcpy.Exists(path):
+        arcpy.management.Delete(path)
+    arcpy.management.CreateFeatureclass(folder, name, shape_type, has_m=has_m, spatial_reference=spatial_ref)
+    _add_fields(path, fields)
+    with arcpy.da.InsertCursor(path, [f[0] for f in fields] + ["SHAPE@"]) as cur:
+        for row in rows:
+            cur.insertRow(row)
+
+
+def _solve_by_mode(nd, modes, trips):
+    """Solve [(name, travel mode, start, end)]; {index: (minutes, meters, shape)}."""
+    solved = {}
+    for name, mode in modes.items():
+        mine = {k: t[2:4] for k, t in enumerate(trips) if t[1] == name}
+        _progress("Solving %d trips (%s)" % (len(mine), name))
+        solved.update(_solve_trips(nd, mode, mine))
+    return solved
+
+
+def save_test_routes(nd, out_routes, trips=None, name_field=None, travel_modes=("Driving",), count=200, seed=1):
+    """Solve fixed trips and save their routes, to compare with after an update. Returns the number saved."""
+    _check_na()
+    try:
+        _outside_network(nd, out_routes)
+        if trips:
+            if arcpy.Describe(trips).catalogPath == out_routes:
+                raise arcpy.ExecuteError("Choose another output. Your trips are not overwritten.")
+            wanted = _own_trips(trips, name_field, travel_modes)
+            modes = _travel_modes(nd, sorted({t[1] for t in wanted}))
+        else:
+            modes = _travel_modes(nd, travel_modes)
+            wanted = [("%s %d" % (name, k), name, a, b) for name in modes
+                      for k, (a, b) in enumerate(_random_trips(nd, name, count, seed), 1)]
+        if not wanted:
+            raise arcpy.ExecuteError("There are no trips to save")
+        solved = _solve_by_mode(nd, modes, wanted)
+        if not solved:
+            raise arcpy.ExecuteError("None of the %d trips has a route" % len(wanted))
+        _write_lines(out_routes, "POLYLINE", TRIP_FIELDS, arcpy.Describe(nd).spatialReference, (
+            wanted[k][:2] + wanted[k][2] + wanted[k][3] + solved[k] for k in sorted(solved)), has_m="ENABLED")
+        _msg("%d of %d test routes saved to %s" % (len(solved), len(wanted), out_routes))
+        if len(solved) < len(wanted):
+            lost = [wanted[k][0] for k in range(len(wanted)) if k not in solved]
+            arcpy.AddWarning("%d trips have no route and are left out: %s" % (
+                len(lost), ", ".join(lost[:10]) + (", ..." if len(lost) > 10 else "")))
+        return len(solved)
+    finally:
+        arcpy.CheckInExtension("Network")
+
+
+def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.0, min_minutes=1.0):
+    """Solve saved test routes again and write what changed. Returns (trips to check, broken trips)."""
+    _check_na()
+    try:
+        for path in (out_changes, out_places):
+            _outside_network(nd, path)
+        names = [f[0] for f in TRIP_FIELDS]
+        if not has_fields(saved, names):
+            raise arcpy.ExecuteError("Input Test Routes must be made by Save Test Routes")
+        if arcpy.Describe(saved).catalogPath in (out_changes, out_places):
+            raise arcpy.ExecuteError("Choose another output. The saved test routes are not overwritten.")
+        with arcpy.da.SearchCursor(saved, names + ["SHAPE@"]) as cur:
+            rows = [row for row in cur if row[-1] is not None and row[-1].pointCount > 1]
+        if not rows:
+            raise arcpy.ExecuteError("Input Test Routes has no routes")
+        trips = [(r[0], r[1], r[2:4], r[4:6]) for r in rows]
+        modes = _travel_modes(nd, sorted({t[1] for t in trips}))
+        solved = _solve_by_mode(nd, modes, trips)
+        if not solved:
+            arcpy.AddWarning("No trip has a route any more. Check that the network dataset is built.")
+        _progress("Comparing the routes")
+        changes = {}
+        for k, row in enumerate(rows):
+            now = solved.get(k)
+            change = W.compare(_timed_line(row[-1], row[6]), _timed_line(now[2], now[0]) if now else None,
+                               min_percent, min_minutes)
+            if change:
+                changes[k] = change
+        places = []
+        for name, mode in modes.items():        # a road can be closed to one travel mode only
+            found = W.group([c for k, c in changes.items() if trips[k][1] == name])
+
+            def minutes(pairs, mode=mode):
+                got = _solve_trips(nd, mode, dict(enumerate(pairs)))
+                return [got[k][0] if k in got else None for k in range(len(pairs))]
+
+            if found:
+                _progress("Looking for the cause of the changes (%s)" % name)
+                W.locate(found, minutes)
+            places += found
+        places.sort(key=lambda p: -len(p.members))
+        for number, place in enumerate(places, 1):
+            for c in place.members:
+                c.place = number
+        _write_changes(nd, rows, solved, changes, places, out_changes, out_places)
+        return _report_changes(rows, solved, changes, places)
+    finally:
+        arcpy.CheckInExtension("Network")
+
+
+def _write_changes(nd, rows, solved, changes, places, out_changes, out_places):
+    wgs = arcpy.SpatialReference(4326)
+    sr = arcpy.Describe(nd).spatialReference
+
+    def line(points):
+        return arcpy.Polyline(arcpy.Array([arcpy.Point(*p[:2]) for p in points]), wgs).projectAs(sr)
+
+    def lines():
+        for k, c in changes.items():
+            name, mode, before, meters = rows[k][0], rows[k][1], rows[k][6], rows[k][7]
+            after, new_meters = solved[k][:2] if k in solved else (None, None)
+            pct = 100.0 * c.minutes / before if c.minutes is not None and before else None
+            for part, points in (("Before", c.before), ("After", c.after)):
+                if len(points) > 1:
+                    yield (name, mode, c.kind, part, before, after, c.minutes, pct, meters, new_meters, c.place,
+                           line(points))
+
+    _write_lines(out_changes, "POLYLINE", CHANGE_FIELDS, sr, lines())
+    if out_places:
+        kinds = (W.BROKEN, W.MOVED, W.SLOWER, W.FASTER, W.OTHER)
+        _write_lines(out_places, "POINT", PLACE_FIELDS, sr, (
+            (number, len(p.members)) + tuple(sum(c.kind == kind for c in p.members) for kind in kinds)
+            + (max((c.minutes for c in p.members if c.minutes is not None), key=abs, default=None), p.meters,
+               _wgs(*p.point).projectAs(sr)) for number, p in enumerate(places, 1)))
+
+
+def _report_changes(rows, solved, changes, places):
+    count = {kind: sum(c.kind == kind for c in changes.values())
+             for kind in (W.BROKEN, W.MOVED, W.SLOWER, W.FASTER, W.OTHER)}
+    ratios = [solved[k][0] / rows[k][6] for k in solved if rows[k][6]]
+    _msg("%d trips compared: %d broken, %d with a moved end, %d slower, %d faster, %d take another way in about the "
+         "same time" % ((len(rows),) + tuple(count.values())))
+    if ratios:
+        _msg("Median change of the travel time: %+.1f%%" % (100.0 * (float(np.median(ratios)) - 1.0)))
+    for number, p in enumerate(places[:10], 1):
+        kinds = [c.kind for c in p.members]
+        _msg("Place %d: %d trips (%s) near %.5f, %.5f (latitude, longitude)" % (
+            number, len(kinds), ", ".join("%d %s" % (kinds.count(k), k.lower()) for k in count if k in kinds),
+            p.point[1], p.point[0]))
+    if len(places) > 10:
+        _msg("%d more places" % (len(places) - 10))
+    check = len(changes) - count[W.OTHER]
+    if check:
+        arcpy.AddWarning("%d of %d trips are broken, slower, faster or end at another street. Look at each place: the "
+                         "road can have changed, or the map can be wrong there." % (check, len(rows)))
+    return check, count[W.BROKEN]
 
 
 # ---------------------------------------------------------------------------

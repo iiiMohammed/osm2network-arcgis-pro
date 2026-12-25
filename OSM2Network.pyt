@@ -18,11 +18,11 @@ import osm2network  # noqa: E402
 from osm2network import publishing as pub, service_checks  # noqa: E402
 from osm2network import fieldmap, merge, osmwrite  # noqa: E402
 from osm2network import arcgis_ops, edges, lines, od_matrix, parking, quality, routing_services, rules, stations  # noqa: E402
-from osm2network import template, traffic  # noqa: E402
+from osm2network import routewatch, template, traffic  # noqa: E402
 
 # Pick up code edits without restarting Pro (Refresh the toolbox in Catalog).
 for _m in (rules, edges, fieldmap, osmwrite, merge, quality, stations, parking, lines, traffic, template, routing_services, pub,
-           service_checks, od_matrix, arcgis_ops):
+           service_checks, od_matrix, routewatch, arcgis_ops):
     importlib.reload(_m)
 
 
@@ -106,7 +106,8 @@ class Toolbox(object):
         self.description = ("Build ArcGIS Pro network datasets with Driving, Walking and "
                             "Cycling travel modes from OpenStreetMap data. Version %s."
                             % osm2network.__version__)
-        self.tools = [CreateOSMNetworkDataset, UpdateOSMNetworkDataset, CheckOSMNetwork, CheckOSMDataQuality,
+        self.tools = [CreateOSMNetworkDataset, UpdateOSMNetworkDataset, CheckOSMNetwork, SaveTestRoutes,
+                      CompareTestRoutes, CheckOSMDataQuality,
                       MergeStreetsWithOSM, ImportOSMStations, ImportOSMTransitLines, OrderStopsAlongLines,
                       FindNearestStations, ImportParking, DriveParkAndWalk,
                       DownloadOSMExtract, ImportOSMRoads, AddOSMAttributeIndexes,
@@ -418,6 +419,85 @@ class CheckOSMNetwork(object):
         arcgis_ops.check_network(p[0].valueAsText, int(p[1].value),
                                  int(p[2].value) if p[2].value is not None else 42,
                                  p[3].valueAsText)
+
+
+class SaveTestRoutes(object):
+    def __init__(self):
+        self.label = "Save Test Routes"
+        self.description = ("Solves a fixed set of trips, your own or random ones, and saves their routes. Run it before "
+                            "you update a network, then run Compare Test Routes after it.")
+        self.category = "Test routes"
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        nd = _param("in_network", "Input Network Dataset", "DENetworkDataset")
+        out = _param("out_routes", "Output Test Routes", "DEFeatureClass", direction="Output")
+        trips = _param("in_trips", "Your Trips (optional)", "GPFeatureLayer", required=False)
+        trips.filter.list = ["Polyline"]
+        name = _param("name_field", "Trip Name Field", "Field", required=False)
+        name.parameterDependencies = [trips.name]
+        modes = _param("travel_modes", "Travel Modes", "GPString", required=False)
+        modes.multiValue = True
+        modes.filter.type = "ValueList"
+        modes.filter.list = ["Driving", "Walking", "Cycling"]
+        modes.values = ["Driving"]
+        count = _param("trip_count", "Random Trips per Travel Mode", "GPLong", required=False)
+        count.filter.type = "Range"
+        count.filter.list = [1, 2000]
+        count.value = 200
+        seed = _param("seed", "Random Seed", "GPLong", required=False)
+        seed.value = 1
+        return [nd, out, trips, name, modes, count, seed]
+
+    def isLicensed(self):
+        return arcpy.CheckExtension("Network") == "Available"
+
+    def updateParameters(self, parameters):
+        for p in parameters[5:]:
+            p.enabled = not parameters[2].value
+
+    def execute(self, parameters, messages):
+        p = parameters
+        arcgis_ops.save_test_routes(p[0].valueAsText, p[1].valueAsText, p[2].value, p[3].valueAsText,
+                                    p[4].values or ["Driving"], int(p[5].value or 200),
+                                    int(p[6].value) if p[6].value is not None else 1)
+
+
+class CompareTestRoutes(object):
+    def __init__(self):
+        self.label = "Compare Test Routes"
+        self.description = ("Solves saved test routes again after a network was updated and shows which trips broke, "
+                            "became slower or faster or take another way, and where.")
+        self.category = "Test routes"
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        nd = _param("in_network", "Input Network Dataset", "DENetworkDataset")
+        saved = _param("in_routes", "Input Test Routes", "GPFeatureLayer")
+        saved.filter.list = ["Polyline"]
+        out = _param("out_changes", "Output Changes", "DEFeatureClass", direction="Output")
+        places = _param("out_places", "Output Places (optional)", "DEFeatureClass", direction="Output", required=False)
+        percent = _param("min_percent", "Smallest Change (%)", "GPDouble", required=False)
+        percent.value = 10
+        minutes = _param("min_minutes", "Smallest Change (minutes)", "GPDouble", required=False)
+        minutes.value = 1
+        check = _param("check_count", "Trips to Check", "GPLong", direction="Output", derived=True)
+        broken = _param("broken_count", "Broken Trips", "GPLong", direction="Output", derived=True)
+        return [nd, saved, out, places, percent, minutes, check, broken]
+
+    def isLicensed(self):
+        return arcpy.CheckExtension("Network") == "Available"
+
+    def updateMessages(self, parameters):
+        for p in parameters[4:6]:
+            if p.value is not None and p.value <= 0:
+                p.setErrorMessage("Enter a number above 0.")
+
+    def execute(self, parameters, messages):
+        p = parameters
+        p[6].value, p[7].value = arcgis_ops.compare_test_routes(
+            p[0].valueAsText, p[1].value, p[2].valueAsText, p[3].valueAsText, float(p[4].value or 10),
+            float(p[5].value or 1))
 
 
 class SolveODCostMatrix(object):

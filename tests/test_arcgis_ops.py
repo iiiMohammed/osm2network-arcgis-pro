@@ -1,5 +1,6 @@
 """Turn schema validation without a Network Analyst license."""
 import importlib.util
+import json
 import os
 import sys
 from types import SimpleNamespace
@@ -475,3 +476,101 @@ def test_park_and_walk_takes_the_fastest_place_and_a_real_walk_within_the_limit(
     assert [r[0] for r in _inserted(solvers[0])] == ["1", "2", "3", "20", "21"]     # D is 100 km away
     assert _inserted(solvers[1]) == [("10", "o10"), ("1", "p1"), ("2", "p2")]       # C is too far to walk
     assert "1 trips have no parking place" in api.AddWarning.call_args.args[0]
+
+
+def _shape(points):
+    """A route shape whose JSON has the given (lon, lat, measure) points."""
+    shape = MagicMock(pointCount=len(points))
+    shape.projectAs.return_value.JSON = json.dumps({"hasM": True, "paths": [points]})
+    return shape
+
+
+OLD = [(0.0, 0.0, 0.0), (0.01, 0.0, 2.0), (0.02, 0.0, 4.0), (0.03, 0.0, 6.0)]
+
+
+def _compare(ops, now, saved=None, **kw):
+    """Run compare_test_routes with one saved route per item of saved; now: {trip number: (minutes, points)}."""
+    api = ops.arcpy
+    api.CheckExtension.return_value = "Available"
+    api.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path, spatialReference="sr")
+    api.nax.GetTravelModes.return_value = {"Driving": "driving"}
+    ops.has_fields = lambda *_: True
+    saved = saved or [OLD]
+    rows = [("T%d" % k, "Driving", 0.0, 0.0, 0.03, 0.0, 6.0, 3300.0, _shape(p)) for k, p in enumerate(saved)]
+    api.da.SearchCursor.return_value.__enter__.return_value = rows
+    solved = [{k: (m, 3300.0, _shape(p)) for k, (m, p) in now.items()}]
+    calls = []
+
+    def solve(nd, mode, trips):
+        calls.append(trips)
+        return solved.pop() if solved else {}
+    ops._solve_trips = solve
+    written = {}
+    ops._write_lines = lambda path, kind, fields, sr, rows, **_: written.update({path: [
+        dict(zip([f[0] for f in fields], r)) for r in rows]})
+    result = ops.compare_test_routes("gdb/OSM/nd", "gdb/saved", "gdb/changes", "gdb/places", **kw)
+    return result, written, calls
+
+
+def test_compare_test_routes_without_changes(ops):
+    result, written, calls = _compare(ops, {0: (6.0, OLD)})
+    assert result == (0, 0) and written == {"gdb/changes": [], "gdb/places": []} and len(calls) == 1
+    assert calls[0] == {0: ((0.0, 0.0), (0.03, 0.0))}       # the saved ends, not the ends of the route
+    assert not ops.arcpy.AddWarning.called
+
+
+def test_compare_test_routes_reports_a_broken_and_a_slower_trip(ops):
+    slow = [(x, y, m if x < 0.015 else m + 6.0) for x, y, m in OLD]
+    result, written, _ = _compare(ops, {1: (12.0, slow)}, [OLD, OLD])
+    assert result == (2, 1)
+    changes = written["gdb/changes"]
+    assert [(r["trip"], r["change"], r["part"], r["min_after"]) for r in changes] == [
+        ("T0", "Broken", "Before", None), ("T1", "Slower", "Before", 12.0), ("T1", "Slower", "After", 12.0)]
+    assert changes[1]["min_diff"] == pytest.approx(6) and changes[1]["pct_diff"] == pytest.approx(100)
+    place, = written["gdb/places"]
+    assert (place["trips"], place["broken"], place["slower"], place["max_diff"]) == (2, 1, 1, pytest.approx(6))
+    assert "2 of 2 trips" in ops.arcpy.AddWarning.call_args.args[0]
+
+
+def test_compare_scales_the_measures_of_a_distance_mode(ops):
+    # the same route and time; the measures are in kilometers in one and minutes in the other
+    result, _, _ = _compare(ops, {0: (6.0, [(x, y, m / 3) for x, y, m in OLD])})
+    assert result == (0, 0)
+
+
+def test_compare_warns_when_the_network_has_no_route_at_all(ops):
+    result, _, _ = _compare(ops, {})
+    assert result == (1, 1) and any("is built" in c.args[0] for c in ops.arcpy.AddWarning.call_args_list)
+
+
+def test_test_routes_are_not_saved_inside_the_network(ops):
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path)
+    with pytest.raises(RuntimeError, match="outside the feature dataset"):
+        ops.save_test_routes("gdb/OSM/nd", "gdb/osm/../OSM/routes")
+    with pytest.raises(RuntimeError, match="outside the feature dataset"):
+        ops.compare_test_routes("gdb/OSM/nd", "gdb/saved", "gdb/changes", "gdb/OSM/places")
+
+
+def test_own_trips_get_names_for_every_travel_mode(ops):
+    ops.has_fields = lambda *_: False
+
+    def drawn(x):
+        shape = MagicMock(pointCount=2)
+        shape.projectAs.return_value = SimpleNamespace(firstPoint=SimpleNamespace(X=x, Y=1.0),
+                                                       lastPoint=SimpleNamespace(X=x + 1, Y=2.0))
+        return shape
+    ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = [
+        (1, drawn(5.0), "Ambulance"), (2, drawn(6.0), "Ambulance"), (3, None, "Lost"), (4, drawn(7.0), None)]
+    trips = ops._own_trips("layer", "label", ["Driving", "Walking"])
+    assert [t[:2] for t in trips] == [(n, m) for n in ("Ambulance", "Ambulance (2)", "Trip 4")
+                                      for m in ("Driving", "Walking")]
+    assert trips[0][2:] == ((5.0, 1.0), (6.0, 2.0))
+    assert "1 trips without a line" in ops.arcpy.AddWarning.call_args.args[0]
+
+
+def test_saved_trips_keep_their_travel_mode_and_ends(ops):
+    ops.has_fields = lambda *_: True
+    ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = [
+        (1, None, "A", "Cycling", 5.0, 1.0, 6.0, 2.0)]
+    assert ops._own_trips("layer", None, ["Driving"]) == [("A", "Cycling", (5.0, 1.0), (6.0, 2.0))]
