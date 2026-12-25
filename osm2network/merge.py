@@ -914,6 +914,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
             around = slice(max(cut[cut < i], default=around.start), min(cut[cut > i], default=around.stop))
             sides_at[v].update(own[np.r_[all_left[around][all_two[around]], all_right[around][all_two[around]]]].tolist())
     # a street that ends just beside a known street of the user belongs to it, as it does where they share a vertex
+    touched = set()
     degree = Counter(v for vs in vid for v in (vs[0], vs[-1]))
     tips = [(n, k) for n, lo, hi, cum in pieces for k, at in ((0, lo == 0), (-1, hi == cum[-1]))
             if at and pool[n] is car and degree[vid[n][k]] == 1 and vid[n][k] not in matched_at]
@@ -923,6 +924,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
         if i >= 0:
             v, i = vid[n][k], on[i]
             matched_at.add(v)
+            touched.add(v)
             if all_two[i]:
                 median.add(v)
                 sides_at[v].update(own[[all_left[i], all_right[i]]].tolist())
@@ -1128,6 +1130,19 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
             return False        # the user has this side as well
         return own[g] in other_half(v)
 
+    def on_the_way(g, v):
+        """Does a street that ends at v, on a road the user's line follows, cross OSM street g before it gets there?
+
+        A one-way street against that road is no such street: it may be the near side of a divided road, where the
+        street ends, unless the street stops just beside the road and another line of the user stands for g.
+        """
+        goal = followed_at(v)
+        if v in median or not goal or half(g, v) or own[g] in {own[h] for h in goal}:
+            return False
+        if v in touched and sum(c for n, c in votes.get(g, {}).items() if n not in centre) * opt.step_m > 0.5 * index.len[g]:
+            return True
+        return not any(flow[g] * flow[h] * (index.dir[g] @ index.dir[h]) < -0.8 for h in goal)
+
     def near_side(found, v):
         """The side that a street comes to first, of one-way streets it crosses, from place v on the one line outwards.
 
@@ -1305,7 +1320,8 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                 near = [] if over else [
                     c for c in cuts if join[n][c[1]] and joinable[c[1]]
                     and (c[0] - lo if side == 0 else hi - c[0]) <=
-                    (2 * opt.divided_major_m if c[1] in halves else 15.0)]      # twice the width: it may come at a slant
+                    (2 * opt.divided_major_m if c[1] in halves else 15.0)       # twice the width: it may come at a slant
+                    and not (v is not None and on_the_way(c[1], v))]
                 if v is None and near:      # it goes on from its known part, which may have reached a street just before
                     c = min(near) if side == 0 else max(near)
                     near = [c] if abs(c[0] - item[0]) < index.nearest(item[1][None], SIDE_M, ok=join[n] & joinable)[1][0] else []
@@ -1694,8 +1710,8 @@ def _off_one_ways(added, piece_of, ways, lines, ids, place, opt, rep):
 
     An end that moves to a junction, or a line that joins or crosses a street at a slant, leaves such a step of a few
     metres. Two nodes so close are one place: the one goes where no other street joins. If streets join at both, the step
-    stays, because leaving it out would cut a way through. A longer step on the street is left out, as a review point: the
-    one-way street already joins its two ends, in the direction that is allowed. A street that the user drew beside the
+    stays, because leaving it out would cut a way through. A longer step along the street is left out, as a review point:
+    the one-way street already joins its two ends, in the direction that is allowed. A street that the user drew beside the
     one-way street, such as the other side of the road, keeps its steps. Returns the new streets, with new ids, and their
     pieces.
     """
@@ -1759,7 +1775,7 @@ def _off_one_ways(added, piece_of, ways, lines, ids, place, opt, rep):
                             now[0] = step[-1]       # nothing joins there: it begins where the line leaves the street
                         rep["new_km"] -= d / 1000
                         continue
-                    if d > ONE_PLACE_M and not (through and beside is None):
+                    if d > ONE_PLACE_M and not (beside is None and (through or first and last)):
                         rep["new_km"] -= d / 1000
                         rep["issues"].append(("opposite direction in OSM", n, None, (place(step[0]) + place(step[-1])) / 2))
                         parts.append(step[-1:])
