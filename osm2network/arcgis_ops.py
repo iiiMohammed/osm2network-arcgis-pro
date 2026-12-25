@@ -1325,21 +1325,26 @@ class _LayerParcels(PC.Parcels):
         self.use = {c: PC.USES[chosen.get(str(c), chosen.get(text, PC.guess(text)))] for c, text in codes.items()}
         self.layer = layer
         self.asked = self.found = 0       # places asked for, and parcels found near them
+        self.all_rows = False             # an older release without a spatial filter gives all rows at once
 
     def near(self, places):
         """The parcels within some 50 m of the places, read square by square; the layer itself is not touched."""
         at = np.asarray(places, float).reshape(-1, 2)
         dy = 1 / 110.574                                        # degrees of 1 km
         dx = dy / max(math.cos(math.radians(float(np.abs(at[:, 1]).max()))), 0.01) if len(at) else dy
-        pad = 0.06 * np.array([dx, dy])
+        pad, wide = 0.06 * np.array([dx, dy]), 0.25 * np.array([dx, dy])    # datum transformations differ by some metres
         square = np.floor(at / (dx, dy)).astype(int)
         out = {}
         for key in np.unique(square, axis=0):
             spots = at[(square == key).all(1)]
-            for oid, part, rings, use in self._read((*(spots.min(0) - pad), *(spots.max(0) + pad))):
+            for oid, part, rings, use in self._read((*(spots.min(0) - wide), *(spots.max(0) + wide))):
+                if self.all_rows:
+                    spots = at
                 low, high = np.min(rings[0], axis=0) - pad, np.max(rings[0], axis=0) + pad
                 if ((spots >= low) & (spots <= high)).all(1).any():
                     out[oid, part] = (rings, use)
+            if self.all_rows:
+                break
         self.asked += len(at)
         self.found += len(out)
         return list(out.values())
@@ -1358,8 +1363,10 @@ class _LayerParcels(PC.Parcels):
         wgs84 = arcpy.SpatialReference(4326)
         change = arcpy.ListTransformations(self.source, wgs84)
         names = ["OID@", "SHAPE@"] + ([self.field] if self.field else [])
-        with _rows_in(self.layer, names, _box_polygon(box, self.source), where_clause=where, spatial_reference=wgs84,
-                      datum_transformation=change[0] if change else None) as cur:
+        cursor, filtered = _rows_in(self.layer, names, _box_polygon(box, self.source), where_clause=where,
+                                    spatial_reference=wgs84, datum_transformation=change[0] if change else None)
+        self.all_rows = not filtered
+        with cursor as cur:
             for row in cur:
                 if row[1] is None:
                     continue
@@ -1382,15 +1389,20 @@ def _box_polygon(box, source):
     step = [k / 10.0 for k in range(11)]
     ring = ([(w + (e - w) * k, s) for k in step] + [(e, s + (n - s) * k) for k in step]
             + [(e - (e - w) * k, n) for k in step] + [(w, n - (n - s) * k) for k in step])
-    return arcpy.Polygon(arcpy.Array([arcpy.Point(*p) for p in ring]), arcpy.SpatialReference(4326)).projectAs(source)
+    wgs84 = arcpy.SpatialReference(4326)
+    area = arcpy.Polygon(arcpy.Array([arcpy.Point(*p) for p in ring]), wgs84)
+    # projectAs changes the datum only with a named transformation: the one of the cursor, where it works this way round
+    there, back = arcpy.ListTransformations(source, wgs84), arcpy.ListTransformations(wgs84, source)
+    name = there[0] if there and there[0] in back else back[0] if back else None
+    return area.projectAs(source, name) if name else area.projectAs(source)
 
 
 def _rows_in(layer, names, area, **options):
-    """A cursor over the rows of a layer that meet an area; older releases have no spatial filter and give all rows."""
+    """(cursor, True) over the rows of a layer that meet an area, or (cursor over all rows, False) in older releases."""
     try:
-        return arcpy.da.SearchCursor(layer, names, spatial_filter=area, **options)
+        return arcpy.da.SearchCursor(layer, names, spatial_filter=area, **options), True
     except TypeError:
-        return arcpy.da.SearchCursor(layer, names, **options)
+        return arcpy.da.SearchCursor(layer, names, **options), False
 
 
 def _read_streets(streets, source, used, mapping, default_class, box, user, oids):
@@ -1399,7 +1411,7 @@ def _read_streets(streets, source, used, mapping, default_class, box, user, oids
     change = arcpy.ListTransformations(source, wgs84)
     names, rows = ["OID@", "SHAPE@"] + used, []
     options = {"spatial_reference": wgs84, "datum_transformation": change[0] if change else None}
-    with _rows_in(streets, names, _box_polygon(box, source), **options) as cur:
+    with _rows_in(streets, names, _box_polygon(box, source), **options)[0] as cur:
         for row in cur:
             if row[1] is None:
                 continue

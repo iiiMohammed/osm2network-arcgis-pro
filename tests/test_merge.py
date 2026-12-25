@@ -1175,6 +1175,27 @@ def test_passages_at_the_edge_of_the_map_and_among_new_streets_are_looked_at(y, 
     assert kinds(rep).count("passage without a path") == found
 
 
+@pytest.mark.parametrize("kind", ["residential", "footway"])
+@pytest.mark.parametrize("w,stop,turn", [(5, 13, 6), (5, 13, 8), (8, 18, 10), (14, 26, 17)])
+def test_another_line_in_the_last_metres_opens_no_median(w, stop, turn, kind):
+    one = {"highway": "primary", "oneway": "yes"}
+    streets = [(1, one, [(0, -w), (400, -w)]), (2, one, [(400, w), (0, w)]), (5, ROAD, [(200, 300), (200, stop)])]
+    user = [([(0, 0), (200, 0), (400, 0)], {"highway": "primary"}), ([(200, 300), (200, turn), (200, 0)], ROAD),
+            ([(200, turn), (330, turn + 50), (330, 250)], {"highway": kind})]
+    ways, _, _, _, rep = run(streets, user)[1]
+    assert 1 not in joined(ways, rep) and "ends in the median, joined to one side" in kinds(rep)
+
+
+@pytest.mark.parametrize("short", [0.5, 1, 2])
+def test_one_line_across_a_divided_road_meets_the_near_side_where_osm_stops_just_short(short):
+    one = {"highway": "primary", "oneway": "yes"}
+    streets = [(1, one, [(0, -10), (400, -10)]), (2, one, [(400, 10), (0, 10)]), (5, ROAD, [(200, 300), (200, 10 + short)])]
+    user = [([(0, 0), (200, 0)], {"highway": "primary"}), ([(200, 0), (400, 0)], {"highway": "primary"}),
+            ([(200, 300), (200, 0), (200, -300)], ROAD)]
+    ways, _, _, _, rep = run(streets, user)[1]
+    assert joined(ways, rep) >= {1, 2}
+
+
 def test_a_layer_without_a_line_of_even_number_does_not_stop_the_merge():
     # only the second line lies near a street, 2 m off, and is long enough to ask for a local shift
     rep = M.merge(*osm([(10, ROAD, [(0, 0), (3000, 0)])]),

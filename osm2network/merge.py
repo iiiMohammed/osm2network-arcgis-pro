@@ -1165,8 +1165,10 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                     near = [c] if abs(c[0] - item[0]) < index.nearest(item[1][None], SIDE_M, ok=join[n] & joinable)[1][0] else []
                 if near:
                     c = max(near) if side == 0 else min(near)
-                    # a short line may be the link between the two sides itself: then it crosses nothing before its end
-                    if (hi - lo) > 30.0 or (v in median or c[1] in halves) and (hi - c[0] if side == 0 else c[0] - lo) > 5.0:
+                    # a short line may be the link between the two sides itself: then it crosses nothing before its end.
+                    # The end of a known street is no such link
+                    if (hi - lo) > 30.0 or c[1] in halves and path[side - 1][2] is None or (
+                            v in median or c[1] in halves) and (hi - c[0] if side == 0 else c[0] - lo) > 5.0:
                         p = segs[c[1], :2] + c[2] * (segs[c[1], 2:] - segs[c[1], :2])
                         node = junction(p, 1.0, join[n])
                         ends[side] = (c[0], node)
@@ -1187,8 +1189,8 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
         hi2 = ends[1][0] if 1 in ends else hi
         stops = [(pos, p, v, None) for pos, p, v in path + meet[piece] if lo2 < pos < hi2]
         for pos, g, uu in cuts:
-            if not lo2 + 1 < pos < hi2 - 1:
-                continue
+            if not lo2 + (path[0][2] is not None) < pos < hi2 - (path[-1][2] is not None):
+                continue        # so close to an end of the line it is that end, not a crossing
             o = ways[own[g]][1]
             if kind[n] and (over or _bridge(o) or o.get("highway") in NO_NEW_JUNCTION):
                 continue        # people get to the other side, and the road below or beside them stays as it is

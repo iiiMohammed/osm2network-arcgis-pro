@@ -282,7 +282,9 @@ def test_only_parcels_near_the_loose_ends_are_read_and_each_once(ops, old_releas
 
     def polygon(points, _):
         x, y = zip(*points)
-        return SimpleNamespace(projectAs=lambda _: (min(x), min(y), max(x), max(y)))
+        # without a name the datum stays as it is (Esri, Geometry.projectAs): here that is some kilometres off
+        return SimpleNamespace(projectAs=lambda _, name=None: tuple(
+            v + (name != "Old_To_WGS_1984") * 0.05 for v in (min(x), min(y), max(x), max(y))))
 
     def parcel(x, y):
         ring = [(x, y), (x, y + 1e-4), (x + 1e-4, y + 1e-4), (x, y)]
@@ -293,6 +295,7 @@ def test_only_parcels_near_the_loose_ends_are_read_and_each_once(ops, old_releas
 
     def search(_, names, spatial_filter=None, **kwargs):
         if spatial_filter is None:
+            boxes.append(None)
             return Cursor(rows)
         if old_release:
             raise TypeError("spatial_filter")
@@ -301,13 +304,14 @@ def test_only_parcels_near_the_loose_ends_are_read_and_each_once(ops, old_releas
         return Cursor([r for r in rows if r[1] is None or any(w <= p.X <= e and s <= p.Y <= n for p in r[1][0])])
 
     api.Polygon.side_effect, api.da.SearchCursor.side_effect = polygon, search
+    api.ListTransformations.return_value = ["Old_To_WGS_1984"]
     land = ops._LayerParcels("parcels")
     dy = 1 / 110.574
     edge = 26.1 - 26.1 % dy
     rows[2] = (3, parcel(50.1, edge))
     got = land.near([(50.0, 26.0), (50.1, edge - 1e-5), (50.1, edge + 1e-5)])
     assert [rings[0][0] for rings, use in got] == [(50.0, 26.0001), (50.1, edge)] and got[0][1] is None
-    assert (land.asked, land.found) == (3, 2) and (old_release or len(boxes) == 3)
+    assert (land.asked, land.found) == (3, 2) and len(boxes) == (1 if old_release else 3)
     assert land.near([]) == []
     assert not api.management.method_calls          # the user's layer keeps its selection: nothing is run on it
 
