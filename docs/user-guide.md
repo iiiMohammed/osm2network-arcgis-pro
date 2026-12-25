@@ -484,7 +484,7 @@ An update can close a street or cut a bridge without any error. Fixed trips show
 | `change` | Meaning |
 |---|---|
 | Broken | The trip has no route any more |
-| End moved | The trip now starts or ends more than 50 m away: the street there is gone or closed |
+| End moved | The trip now starts or ends more than 50 m away: the street there is gone or closed. If the time changed mostly on another part of the trip, it is Slower or Faster instead |
 | Slower, Faster | The time changed by at least **Smallest Change (%)** and **Smallest Change (minutes)** |
 | Other way | About the same time over other roads |
 

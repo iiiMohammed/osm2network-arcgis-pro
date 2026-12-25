@@ -48,13 +48,14 @@ class Place(object):
 
     @property
     def least(self):
-        """Minutes that a part of the stretch must lose to count as the cause: a third of the smallest loss.
+        """Minutes that a part of the stretch must lose to count as the cause: a third of the smallest loss
+        of a slower trip. The time of the other trips says little about the cause.
 
         Where every trip is broken, only a part without a route explains it.
         """
         if all(c.kind == BROKEN for c in self.members):
             return math.inf
-        lost = [c.minutes for c in self.members if c.minutes and c.minutes > 0]
+        lost = [c.minutes for c in self.members if c.kind == SLOWER]
         return max(0.1, min(lost) / 3.0) if lost else 0.1
 
     @property
@@ -231,18 +232,20 @@ def compare(before, after, min_percent=10.0, min_minutes=1.0):
         other[k] |= _nearest(old[0][skipped], old[1][skipped], *new[:2])[0].max() > MATCH_M
 
     spot = None
-    if max(shift) > END_SHIFT_M:
-        spot = [tuple(before[0 if shift[0] >= shift[1] else -1])]
-        kind, (a, b) = MOVED, ((0, 0) if shift[0] >= shift[1] else (len(gained) - 1,) * 2)
-    elif enough:
+    if enough:
         kind = SLOWER if minutes > 0 else FASTER
         sign = 1 if minutes > 0 else -1
         a, b = _shortest(sign * gained, np.maximum(long_old, long_new), MAIN_SHARE * abs(minutes))
-    elif other.any() and np.maximum(long_old, long_new)[other].sum() >= min_percent / 100.0 * s_old[-1]:
+    at_start = shift[0] >= shift[1]
+    end = 0 if at_start else len(gained) - 1
+    if max(shift) > END_SHIFT_M and (not enough or a <= end <= b):      # a slower road elsewhere matters more
+        kind, a, b = MOVED, end, end
+        spot = [tuple(before[0 if at_start else -1])]
+    elif not enough:
+        if not other.any() or np.maximum(long_old, long_new)[other].sum() < min_percent / 100.0 * s_old[-1]:
+            return None
         kind = OTHER
         a = b = int(np.where(other, np.maximum(long_old, long_new), -1).argmax())
-    else:
-        return None
     return Change(kind, _cut(before, i[a], i[b + 1]), _cut(after, j[a], j[b + 1]), minutes, spot)
 
 
@@ -314,7 +317,8 @@ def _lost_run(parts, limit):
     parts: [(minutes now, minutes on the old route)] of short trips along a stretch, see locate() for minutes.
     The trip that loses the most holds the cause. On a closed road, a trip whose ends move to different ends of the
     road has no route or takes the detour, and one whose ends move to the same end has no length. Trips like these
-    beside the cause belong to the road, but not trips on roads that are just a bit slower.
+    beside the cause belong to the road, as do trips that lose half as much as the worst one or half of their old time,
+    but not trips on roads that are just a bit slower.
     """
     if all(now is None for now, _ in parts):
         return None         # they tell nothing about the place
@@ -324,7 +328,7 @@ def _lost_run(parts, limit):
         return None
 
     def belongs(k):
-        return 0 <= k < len(parts) and (math.isnan(lost[k]) or lost[k] >= max(0.1, parts[k][1] / 2.0))
+        return 0 <= k < len(parts) and (math.isnan(lost[k]) or lost[k] >= max(0.1, min(lost[top], parts[k][1]) / 2.0))
     first = last = top
     while belongs(first - 1):
         first -= 1

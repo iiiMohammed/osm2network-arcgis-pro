@@ -238,6 +238,27 @@ def test_a_broken_trip_is_not_blamed_on_a_closed_street_with_a_detour():
     assert 450 <= place.meters <= 700 and abs(xy(place.point)[0] - 2250) <= 60
 
 
+def test_a_moved_end_does_not_hide_a_detour_further_on():
+    moved = [(LON, LAT + 60 * DEG_Y, 0.0)] + DETOUR[1:]
+    c = W.compare(STRAIGHT, moved)
+    assert c.kind == W.SLOWER and [xy(p) for p in c.before] == [(1000, 0), (1500, 0)]
+    assert W.compare(STRAIGHT, [(LON, LAT + 60 * DEG_Y, 0.0)] + STRAIGHT[1:]).kind == W.MOVED
+
+
+def test_a_road_that_is_a_bit_slower_is_reported_whole():
+    # 5 minutes on the middle road became 7; another trip leaves it and loses only half a minute
+    route = line((0, 0), (1000, 0, 1), (3000, 0, 5), (4000, 0, 1))
+    slower = W.compare(route, line((0, 0), (1000, 0, 1), (3000, 0, 7), (4000, 0, 1)))
+    other = W.compare(route, line((0, 0), (1000, 0, 1), (1000, 300, 1), (3000, 300, 3.5), (3000, 0, 1), (4000, 0, 1)))
+    assert (slower.kind, other.kind) == (W.SLOWER, W.OTHER)
+    place, = W.group([slower, other])
+
+    def solve(pairs):
+        return [(xy(b)[0] - xy(a)[0]) * 7 / 2000.0 for a, b in pairs]
+    W.locate([place], solve)
+    assert place.meters > 1900
+
+
 def test_a_slower_part_does_not_explain_a_broken_trip():
     # every part has a route, one of them a bit slower: the cause is something else
     c = W.compare(STRAIGHT, None)

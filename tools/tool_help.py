@@ -259,8 +259,8 @@ TOOLS = {
         "summary": "Solves saved test routes again after an update and shows which trips changed, and where.",
         "usage": [
             "Broken: the trip has no route any more. End moved: it now starts or ends more than 50 m away, because the "
-            "street there is gone or closed. Slower and Faster: the time changed by at least both limits. Other way: "
-            "about the same time over other roads.",
+            "street there is gone or closed. Slower and Faster: the time changed by at least both limits, also when an end "
+            "moved but most of the change is on another part. Other way: about the same time over other roads.",
             "A change is not always a mistake: a new bridge makes trips faster. The tool shows where to look, and you "
             "decide.",
             "Output Changes has two lines per trip: the stretch of the old route (part = Before) and of the new route "
