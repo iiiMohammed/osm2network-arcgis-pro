@@ -603,8 +603,8 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
 
   | Fewest drives | Turned directions found | Wrong ones | Removed streets found | Lines more than 10 m off |
   |---|---|---|---|---|
-  | 2 | 90 | 2 | 115 | 22 of 194 |
-  | 3 | 44 | 1 | 62 | 16 of 108 |
+  | 2 | 90 | 2 | 115 | 25 of 197 |
+  | 3 | 44 | 1 | 62 | 16 of 107 |
   | 4 | 29 | 0 | 34 | 8 of 55 |
   | 5 | 20 | 0 | 20 | 5 of 32 |
 - **On a street.** A step is on a street within 18 m and 30 degrees, in a permitted direction. Only when
@@ -640,7 +640,7 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   changes nothing. An end that you moved joins a street up to 10 m away, and a warning counts the ends that meet none. A new street gets
   a junction with every street for cars that it crosses on the ground, also with other new ones. Change the line, or
   leave the proposal out, where it runs over or under one.
-- **Direction of what is added.** A new street is open only in the directions that were driven.
+- **Direction of what is added.** A new street is open only in the directions that were driven all along it.
 - **Mapillary.** The tool reads the image positions of the
   [`mly1_public` vector tiles](https://www.mapillary.com/developer/api-documentation), which are the original
   GPS positions. The computed positions are map-matched, so they would not be independent of a map. No image is

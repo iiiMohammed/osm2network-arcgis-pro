@@ -28,8 +28,8 @@ extract of Al Khobar, Saudi Arabia. Earlier dialogs may show fewer options.
 | An OpenStreetMap extract | `.osm.pbf` (recommended) or `.osm` XML. Start with a small area |
 | A local folder for your data | The examples use `C:\GIS` |
 
-The toolbox needs no extra Python packages and no other software. Apart from the optional
-**1. Download OSM Extract** tool, it does not connect to the internet.
+The toolbox needs no extra Python packages and no other software. It uses the internet only in the
+optional **1. Download OSM Extract** tool, and in **Check Streets With GPS Tracks** when you give a Mapillary token.
 
 ### Tested geodatabases
 
@@ -525,8 +525,8 @@ copy), your ArcGIS Pro version and the extract you used.
 
 ## FAQ
 
-**Does it work offline?** Yes. Only **1. Download OSM Extract** uses the internet, and only to
-the URL you give it.
+**Does it work offline?** Yes. Only **1. Download OSM Extract** uses the internet, to the URL you
+give it, and **Check Streets With GPS Tracks**, to `tiles.mapillary.com` when you give a token.
 
 **Which ArcGIS Pro versions are supported?** 3.x. The network is created from a template that
 your own ArcGIS Pro exports at run time, so it follows the schema of the version you run.

@@ -684,8 +684,7 @@ TOOLS = {
             "Get the link of a country or region extract from a site such as Geofabrik "
             "(download.geofabrik.de). The default URL is the small Monaco extract, useful for a "
             "first test.",
-            "This is the only tool that opens a network connection; it connects only to the URL you "
-            "enter.",
+            "It connects only to the URL you enter.",
             "Large extracts take a while to download. To work on one city, clip a country extract "
             "with osmium first (see the user guide).",
         ],

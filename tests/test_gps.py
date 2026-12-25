@@ -838,3 +838,23 @@ def test_a_gap_of_half_a_metre_is_closed(tmp_path):
 
 def test_an_empty_track_says_nothing(tmp_path):
     assert gps.check(town(tmp_path / "a.osm"), [gps.Track(gps.OWN, None, [])], **quiet)[:2] == ([], [])
+
+
+def test_a_direction_that_was_driven_on_a_part_does_not_open_the_whole_street(tmp_path):
+    path = town(tmp_path / "a.osm", {9: ([50, 51], {"highway": "residential"})}.items(), {50: (550, 180), 51: (900, 180)}.items())
+    north = [drive(ALONG, d) for d in (0, 1)]
+    south = [drive([(890, 180), (550, 180), (550, 0), (110, 0)], d) for d in (2, 3)]
+    _, repairs, _ = gps.check(path, north + south, **quiet)
+    assert [(r.kind, r.drives, r.back, r.sure) for r in repairs] == [(gps.STREET, 2, 0, True)]
+
+
+def test_mapillary_beside_the_street_does_not_hide_own_drives(tmp_path):
+    back = [(1090, 300), (110, 300)]
+    beside = [drive([(1090, 312), (110, 312)], d, driver=d, source=gps.MAPILLARY, ms=4 * 3.0) for d in range(5)]
+    _, repairs, _ = gps.check(town(tmp_path / "a.osm"), [drive(back, d) for d in (0, 1)] + beside, **quiet)
+    assert [(r.source, r.sure) for r in repairs if r.kind == gps.REVERSE] == [(gps.OWN, True)]
+
+
+def test_a_line_with_points_close_together_still_turns_its_street(tmp_path):
+    r = gps.Repair(gps.REVERSE, gps.OWN, [at(500, 300), at(500, 300), at(499.95, 300), at(300, 300)], osm_id=2)
+    assert rules.oneway(applied(tmp_path, town(tmp_path / "a.osm"), r)[2][1]) == "TF"

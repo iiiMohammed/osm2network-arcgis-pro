@@ -723,7 +723,7 @@ def check(path, tracks, log=print, least=DRIVES):
             repairs += _directions(net, st, ways, against, part, dist, mine, source, repairs, works, shut, least)
             repairs += _links(net, st, seg, dist, mine, source, repairs, works, ferries, rails, closed, least)
             on = np.where(seg >= 0, seg, against)
-            repairs += _missing(net, st, on, far, mine, source, repairs, works, shut, ferries, rails, parks, least)
+            repairs += _missing(net, st, on, dist, far, mine, source, repairs, works, shut, ferries, rails, parks, least)
     edited = _edited(path, {r.osm_id for r in repairs if r.osm_id is not None}.union(*(r.beside or () for r in repairs)))
     for r in repairs:
         last = r.last.replace(tzinfo=timezone.utc).timestamp() + 86400
@@ -775,8 +775,8 @@ def _directions(net, st, ways, against, part, dist, mine, source, known, works, 
     for k in np.flatnonzero(against >= 0):
         s = against[k]
         e, d = int(net.edge[s]), int(st.drive[k])
-        side[net.way[e]].append(dist[k])
         if mine[d]:
+            side[net.way[e]].append(dist[k])
             spots[net.way[e]].append(st.mid[k])
             spot = net.along[s] + part[k] * net.index.len[s]        # the middle of a step that may be longer than a cell
             dirs[net.way[e]].append(st.dir[k])
@@ -791,7 +791,7 @@ def _directions(net, st, ways, against, part, dist, mine, source, known, works, 
         if len(who) >= least:
             covered[net.way[e]] += max(0.0, min(25.0, net.length[e] - 25 * c))
     out = []
-    for w in sorted({net.way[e] for e in bad}):
+    for w in sorted({net.way[e] for e in bad} & set(side)):
         es = of_way[w]
         drives = {d for e in es for d in bad.get(e, ()) if mine[d]}
         if w in done or len(drives) < least or not net.oneway[es].all() or net.round[es].any():
@@ -971,7 +971,7 @@ def _to_line(p, line):
     return c[k], float(math.dist(c[k], p))
 
 
-def _missing(net, st, on, far, mine, source, known, works, shut, ferries, rails, parks, least):
+def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, rails, parks, least):
     """Lines that two drives or more followed away from every street."""
     loose = (on < 0) & mine[st.drive] & (st.step <= STRAIGHT_M)
     # a stretch: steps in a row off the streets
@@ -1025,11 +1025,16 @@ def _missing(net, st, on, far, mine, source, known, works, shut, ferries, rails,
         line = points[q] + np.column_stack([-dirs[q, 1], dirs[q, 0]]) * shift[q, None]
         fw = [d for d in set().union(*(ahead[i] for i in q)) if sum(d in ahead[i] for i in q) >= len(q) / 2]
         bw = [d for d in set().union(*(back[i] for i in q)) if sum(d in back[i] for i in q) >= len(q) / 2]
+        # a direction counts when it was driven all along: a part of the street may be one-way
+        whole = [np.mean([bool(set(who) & way[i]) for i in q]) >= 0.9 for who, way in ((fw, ahead), (bw, back))]
+        mixed = not any(whole)
+        fw, bw = (fw if whole[0] or mixed else []), (bw if whole[1] or mixed else [])
         if len(set(fw) | set(bw)) < least:
             continue
         used = np.array(sorted({k for i in q for k in near[i]}))
         runs, quick = set(st.run[used].tolist()), set(st.drive[used[st.fast[used]]].tolist())
-        line, joins, spots = _join(net, line, lambda s, spot, runs=runs: _reached(net, st, on, every, s, spot, runs) >= least)
+        line, joins, spots = _join(
+            net, line, lambda s, spot, runs=runs: _reached(net, st, on, dist, every, s, spot, runs) >= least)
         line = _simplify(line, 2.0)
         if _length(line) < STREET_M:
             continue
@@ -1044,6 +1049,8 @@ def _missing(net, st, on, far, mine, source, known, works, shut, ferries, rails,
             note = RAIL
         elif any(_inside(points[q], r).mean() > 0.5 for r in parks):
             note = "inside a car park"
+        elif mixed:
+            note = "its parts were driven in different directions"
         elif not joins:
             note = "not beside a street at either end"
         elif joins == 1 and not (fw and bw and len(set(fw) | set(bw)) >= 3):
@@ -1110,14 +1117,17 @@ def _join(net, line, reached):
     return line, joins, list(zip(seg.tolist(), pos.tolist()))
 
 
-def _reached(net, st, on, every, s, spot, runs):
+def _reached(net, st, on, dist, every, s, spot, runs):
     """Number of drives that went on, or came, along the street of segment s close to the spot."""
     hit = every.around(*np.floor(spot / 30.0).astype(int).tolist(), 2)
     hit = hit[(on[hit] >= 0) & (np.hypot(*(st.mid[hit] - spot).T) <= REACH_M)]
     e = net.edge[s]
     ends = set(net.edges[e].ends)
-    return len({int(st.drive[k]) for k in hit if st.run[k] in runs
-                and (net.edge[on[k]] == e or ends & set(net.edges[net.edge[on[k]]].ends))})
+    near = defaultdict(list)
+    for k in hit:
+        if st.run[k] in runs and (net.edge[on[k]] == e or ends & set(net.edges[net.edge[on[k]]].ends)):
+            near[int(st.drive[k])].append(dist[k])
+    return sum(np.median(m) <= SIDE_M for m in near.values())       # farther off, it is on a street beside this one
 
 
 def _simplify(line, tolerance):
@@ -1154,7 +1164,8 @@ def _turned(repairs, ways, place, plane):
         along = np.r_[0.0, np.cumsum(long)]
         for line in lines[wid]:
             spots = []
-            for p in line[:2]:
+            ahead = np.flatnonzero(np.hypot(*(line - line[0]).T) >= STEP_M)      # an edited line may have points close together
+            for p in line[[0, ahead[0] if len(ahead) else -1]]:
                 t = np.clip(((p - a) * d).sum(1) / np.maximum((d * d).sum(1), 1e-9), 0, 1)
                 off = np.hypot(*(a + d * t[:, None] - p).T)
                 k = int(np.argmin(off))
