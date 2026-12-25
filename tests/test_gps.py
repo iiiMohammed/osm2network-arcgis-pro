@@ -943,3 +943,40 @@ def test_speeds_are_right_far_north_of_the_middle_of_the_file(tmp_path):
     net = gps._Streets(path, [gps.Track(gps.OWN, None, [(0, 46.0, 70.5), (1, 46.001, 70.5)])], **quiet)
     x = net.plane.xy([(46.0, 70.5), (46.001, 70.5)])
     assert x[1][0] - x[0][0] == pytest.approx(111.32 * math.cos(math.radians(70.5)), rel=0.01)
+
+
+def test_a_dead_end_behind_a_barrier_is_not_joined_to_the_street_that_was_passed_before(tmp_path):
+    route = [(110, 300), (900, 300), (900, 0), (550, 0), (550, 288), (549, 288), (549, 0), (110, 0)]
+    ways = {9: ([9, 29], {"highway": "residential"})}
+    path = town(tmp_path / "a.osm", ways.items())
+    _, repairs, _ = gps.check(path, [drive(route, d) for d in (0, 1, 2)], **quiet)
+    assert [(r.kind, r.joins) for r in repairs] == [(gps.STREET, 1)]
+
+
+def test_the_one_way_part_of_a_street_with_one_end_is_not_sure(tmp_path):
+    down = [drive([(110, 0), (550, 0), (550, 190)], d) for d in (0, 1)]
+    back = [drive([(550, 110), (550, 0), (110, 0)], 2)]
+    _, repairs, _ = gps.check(town(tmp_path / "a.osm"), down + back, **quiet)
+    assert [(r.kind, r.joins, r.sure) for r in repairs] == [(gps.STREET, 1, False)]
+
+
+@pytest.mark.parametrize("turn", [1, -1])
+def test_a_street_that_helps_in_one_direction_only_is_sure(tmp_path, turn):
+    path = town(tmp_path / "a.osm", {9: ([5, 25], {"highway": "residential", "oneway": "yes"})}.items())
+    route = [(500, 0), (500, 60), (525, 90), (525, 210), (500, 240), (500, 300), (1090, 300)]
+    back = [(110, 300), (500, 300), (500, 240), (525, 210), (525, 90), (500, 60), (500, 0), (1090, 0)]
+    tracks = [drive(route, d, ms=11.5) for d in (0, 1)] + [drive(back, d, ms=11.5) for d in (2, 3)]
+    _, repairs, _ = gps.check(path, tracks[::turn], **quiet)
+    assert [(r.drives + r.back, r.note) for r in repairs if r.kind == gps.STREET] == [(4, None)]
+
+
+def test_repairs_far_north_of_the_middle_of_the_file_join_up_to_ten_metres(tmp_path):
+    k = 111320.0 * math.cos(math.radians(70.5))
+    nodes = {90: (46.0, 70.5), 91: (46.0, 70.51), 92: (46.02, 70.5), 93: (46.02, 70.51)}
+    path = tmp_path / "a.osm"
+    town(path, {9: ([90, 91], {"highway": "residential"}), 8: ([92, 93], {"highway": "residential"})}.items(),
+         {n: ((x - 46.0) * K * math.cos(math.radians(24.0)), (y - 24.0) * 110574.0) for n, (x, y) in nodes.items()}.items())
+    told = []
+    r = gps.Repair(gps.STREET, gps.OWN, [(46.0 + 9 / k, 70.505), (46.02 - 9 / k, 70.505)], drives=2, back=2)
+    gps.apply_repairs(str(path), str(tmp_path / "b.osm"), [r], log=lambda *_: None, warn=told.append)
+    assert not told

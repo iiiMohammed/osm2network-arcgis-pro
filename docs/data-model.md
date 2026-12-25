@@ -619,7 +619,7 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   up to 40 m away. Motorways, trunk roads and their links get no new junction.
 - **Missing street.** Two drives or more follow the same line for 60 m, mostly more than 20 m from every
   street. The line lies in the middle of the drives. An end joins the street there only when two drives go on
-  along that street, because the new street may pass over it. It joins no motorway, trunk road, link of these, bridge or tunnel. Points more than 60 m apart do not count here or for links: the car may have turned
+  from one to the other, because the new street may pass over it or end at a barrier. It joins no motorway, trunk road, link of these, bridge or tunnel. Points more than 60 m apart do not count here or for links: the car may have turned
   between them.
 - **Sure or not.** `sure` is 0, and `note` says why, in these cases:
   - OSM has roadworks there, or all drives are of one Mapillary user.
@@ -642,7 +642,8 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
     may be past the edge of the extract, where every street seems to be missing.
   - Two drives followed the new street or link, but not two in the same direction, or its parts were driven in
     different directions.
-  - Cars get from one end of the new street to the other along streets that are less than a tenth longer.
+  - Cars get from one end of the new street to the other along streets that are less than a tenth longer, in every
+    direction that it is open in.
 - **Applying.** A street is turned so that it runs as its line is drawn, so a repair that is already in the file
   changes nothing. An end that you moved joins a street up to 10 m away, and a warning counts the ends that meet none. A new street gets
   a junction with every street for cars that it crosses on the ground, also with other new ones. Change the line, or

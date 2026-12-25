@@ -420,6 +420,7 @@ class _Streets(object):
             for n in e.ends:
                 roads[n] += 1
         self.after = None   # for way_along()
+        self.joinable = np.array([h not in NO_NEW_JUNCTION and not any(v) for h, v in zip(self.highway, self.level)])[self.edge]
         self.dead = {}      # node at which a street just ends -> (edge, its place)
         for k, e in enumerate(self.edges):
             for n, p in zip(e.ends, (lines[k][0], lines[k][-1])):
@@ -638,6 +639,7 @@ class _Steps(object):
         self.run, self.drive = np.array(run, int), np.array(drive, int)
         self.mid, self.dir = (self.a + self.b) / 2, _unit(self.b - self.a)
         self.len = np.hypot(*(self.b - self.a).T)
+        self.at = np.cumsum(self.len)       # metres driven until then
         self.day = np.array([k[2] for k in self.drives], int)
         self.own = np.array([k[0] == OWN for k in self.drives], bool)
         self.driver = [k[1] for k in self.drives]
@@ -974,9 +976,16 @@ def _close_to(net, st, seg, dist, edge, spot, drives):
 
 def _crosses_main(net, line, margin):
     """Whether the line crosses a main road on the ground, more than margin metres from its ends."""
-    return any(net.highway[net.edge[s]] in MAIN and not any(net.level[net.edge[s]])
+    k = _around(net, line, 0.0)
+    return any(net.highway[net.edge[k[s]]] in MAIN and not any(net.level[net.edge[k[s]]])
                and min(math.dist(a + (b - a) * t, p) for p in line[[0, -1]]) > margin
-               for a, b in zip(line, line[1:]) for t, s, _ in _crossings(a, b, net.segs))
+               for a, b in zip(line, line[1:]) for t, s, _ in _crossings(a, b, net.segs[k]))
+
+
+def _around(net, points, metres):
+    """The segments in the rectangle around the points."""
+    a, b, low, high = net.segs[:, :2], net.segs[:, 2:], points.min(0) - metres, points.max(0) + metres
+    return np.flatnonzero(((np.minimum(a, b) <= high) & (np.maximum(a, b) >= low)).all(1))
 
 
 def _one_way_through(st, part):
@@ -1061,18 +1070,18 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
         if len(set(fw) | set(bw)) < least:
             continue
         used = np.array(sorted({k for i in q for k in near[i]}))
-        runs, quick = set(st.run[used].tolist()), set(st.drive[used[st.fast[used]]].tolist())
+        quick = set(st.drive[used[st.fast[used]]].tolist())
         line, joins, spots = _join(
-            net, line, lambda s, spot, runs=runs: _reached(net, st, on, dist, every, s, spot, runs) >= least)
+            net, line, lambda s, spot, used=used: _reached(net, st, on, dist, every, s, spot, used) >= least)
         line = _simplify(line, 2.0)
         if _length(line) < STREET_M:
             continue
-        mixed = False
-        if joins != 1:      # who drives into a dead end must come out
-            # a direction counts when enough drives went all along: a part of the street may be one-way
-            whole = [_all_along([len(way[i].intersection(who)) >= min(least, len(who)) for i in q], st.len[part[q]])
-                     for who, way in ((fw, ahead), (bw, back)) if who]
-            whole = [bool(who) and whole.pop(0) for who in (fw, bw)]
+        # a direction counts when enough drives went all along: a part of the street may be one-way
+        whole = [bool(who) and _all_along([len(way[i].intersection(who)) >= (1 if joins == 1 else min(least, len(who)))
+                                           for i in q], st.len[part[q]]) for who, way in ((fw, ahead), (bw, back))]
+        if joins == 1:      # who drives into a dead end must come out
+            mixed = bool(fw and bw) and not all(whole)
+        else:
             mixed = not any(whole)
             fw, bw = (fw if whole[0] or mixed else []), (bw if whole[1] or mixed else [])
             fw, bw = _opened(fw, bw, least)
@@ -1098,7 +1107,8 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
         elif joins == 1 and not (fw and bw and len(set(fw) | set(bw)) >= 3):
             # driven one way only, it would lead no trip anywhere
             note = "only one end meets a street"
-        elif joins == 2 and net.way_along(*(spots if fw else spots[::-1]), GAIN * _length(line)):
+        elif joins == 2 and all(net.way_along(*way, GAIN * _length(line))
+                                for who, way in ((fw, spots), (bw, spots[::-1])) if who):
             note = NO_GAIN
         elif len(quick) < least:
             note = SLOW
@@ -1138,7 +1148,10 @@ def _all_along(driven, length):
 def _beyond(net, points):
     """Whether a point has all streets around it on one side: past the edge of the extract every street seems to be missing."""
     points = points[net.index.nearest(points, BESIDE_M)[0] < 0]
-    a, d = net.segs[:, :2], net.segs[:, 2:] - net.segs[:, :2]
+    if not len(points):
+        return False
+    segs = net.segs[_around(net, points, AROUND_M)]
+    a, d = segs[:, :2], segs[:, 2:] - segs[:, :2]
     m = np.maximum(np.hypot(*d.T), 1e-9)
     for p in points:
         # the ends of the part of each street within the circle
@@ -1179,8 +1192,7 @@ def _join(net, line, reached):
 
     Returns the line, the number of joined ends and (segment, part of it) of both.
     """
-    open_to = np.array([net.highway[e] not in NO_NEW_JUNCTION and not any(net.level[e]) for e in net.edge])
-    seg, dist, pos = net.index.nearest(line[[0, -1]], JOIN_M, ok=open_to)
+    seg, dist, pos = net.index.nearest(line[[0, -1]], JOIN_M, ok=net.joinable)
     joins, spots = 0, []
     for s, p in zip(seg, pos):
         spot = net.segs[s, :2] + (net.segs[s, 2:] - net.segs[s, :2]) * p
@@ -1194,15 +1206,18 @@ def _join(net, line, reached):
     return line, joins, list(zip(seg.tolist(), pos.tolist()))
 
 
-def _reached(net, st, on, dist, every, s, spot, runs):
-    """Number of drives that went on, or came, along the street of segment s close to the spot."""
+def _reached(net, st, on, dist, every, s, spot, used):
+    """Number of drives that went on from the steps used, or came to them, along the street of segment s close to the spot."""
     hit = every.around(*np.floor(spot / 30.0).astype(int).tolist(), 2)
     hit = hit[(on[hit] >= 0) & (np.hypot(*(st.mid[hit] - spot).T) <= REACH_M)]
     e = net.edge[s]
     ends = set(net.edges[e].ends)
     near = defaultdict(list)
     for k in hit:
-        if st.run[k] in runs and (net.edge[on[k]] == e or ends & set(net.edges[net.edge[on[k]]].ends)):
+        # a drive that passed here earlier, before it went round the block, says nothing
+        i = np.searchsorted(used, k)
+        go_on = any(st.run[j] == st.run[k] and abs(st.at[j] - st.at[k]) <= 2 * REACH_M for j in used[max(i - 1, 0):i + 1])
+        if go_on and (net.edge[on[k]] == e or ends & set(net.edges[net.edge[on[k]]].ends)):
             near[int(st.drive[k])].append(dist[k])
     return sum(np.median(m) <= SIDE_M for m in near.values())       # farther off, it is on a street beside this one
 
@@ -1386,7 +1401,9 @@ def apply_repairs(source, target, repairs, highway="residential", log=print, war
     ways, ids, lons, lats = E.read_osm(source, log=log)
     if not ways or not len(ids):
         raise ValueError("no routable roads found in " + source)
-    plane = _Plane(lons, lats)
+    # true to scale where the repairs are, as in check()
+    near = [p for r in repairs for p in r.coords]
+    plane = _Plane(*zip(*near)) if near else _Plane(lons, lats)
 
     def place(refs):
         refs = np.asarray(refs)
