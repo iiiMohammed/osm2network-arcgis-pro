@@ -1,4 +1,6 @@
 """Comparing the routes of fixed trips before and after an update, on made-up streets."""
+import math
+
 import pytest
 
 from osm2network import routewatch as W
@@ -129,3 +131,33 @@ def test_random_trips_cover_short_and_long_distances():
     assert sum(k < 3 for k in km) >= 10 and sum(k >= 30 for k in km) >= 10
     near = W.pick_trips(points[:8], 20, seed=3)         # too small for the long bands
     assert len(near) == 20 and W.pick_trips(points[:1], 5) == []
+
+
+def test_a_route_that_shrinks_to_one_place_has_a_moved_end():
+    c = W.compare(STRAIGHT, line((0, 0), (0, 0)))
+    assert c.kind == W.MOVED and [xy(p) for p in c.spot] == [(3000, 0)]
+    assert W.group([c])[0].members == [c]
+
+
+def test_a_place_does_not_jump_between_two_shared_roads():
+    # both trips share the first and the last kilometer and take different roads between them
+    a = line((0, 0), (1000, 0, 1), (2000, 2000, 3), (5000, 2000, 3), (6000, 0, 3), (7000, 0, 1))
+    b = line((0, 0), (1000, 0, 1), (2000, -2000, 3), (5000, -2000, 3), (6000, 0, 3), (7000, 0, 1))
+    place, = W.group([W.compare(a, None), W.compare(b, None)])
+    assert len(place.members) == 2 and round(place.meters) == 1000
+
+
+def test_locate_follows_the_road_not_a_straight_line():
+    # a half circle of 1 km radius; the road is cut near its top
+    arc = [(1000 * math.cos(k * math.pi / 60), 1000 * math.sin(k * math.pi / 60)) for k in range(61)]
+    bend = line(arc[0], *[(x, y, 0.1) for x, y in arc[1:]])
+    place, = W.group([W.compare(bend, None)])
+    asked = []
+
+    def solve(pairs):
+        asked.extend(p for pair in pairs for p in pair)
+        return [None if xy(a)[0] > 0 > xy(b)[0] else 0.0 for a, b in pairs]
+
+    W.locate([place], solve)
+    assert all(abs(math.hypot(*xy(p)) - 1000) < 4 for p in asked)
+    assert abs(xy(place.point)[0]) < 40 and abs(xy(place.point)[1] - 1000) < 5

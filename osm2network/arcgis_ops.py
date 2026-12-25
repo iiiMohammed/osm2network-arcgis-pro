@@ -1362,11 +1362,15 @@ def _travel_modes(nd, names):
     return {name: have[name] for name in names}
 
 
+def _same_path(a, b):
+    """Geodatabase names ignore letter case, on every system."""
+    a, b = (os.path.abspath(p).replace("\\", "/").lower() for p in (a, b))
+    return a == b
+
+
 def _outside_network(nd, path):
     """Updating or creating a network replaces its feature dataset, so test routes must not lie in it."""
-    def full(p):
-        return os.path.normcase(os.path.abspath(p))
-    if path and full(os.path.dirname(path)) == full(os.path.dirname(arcpy.Describe(nd).catalogPath)):
+    if path and _same_path(os.path.dirname(path), os.path.dirname(arcpy.Describe(nd).catalogPath)):
         raise arcpy.ExecuteError("Save the result outside the feature dataset of the network, which is replaced when "
                                  "the network is created again")
 
@@ -1398,7 +1402,7 @@ def save_test_routes(nd, out_routes, trips=None, name_field=None, travel_modes=(
     try:
         _outside_network(nd, out_routes)
         if trips:
-            if arcpy.Describe(trips).catalogPath == out_routes:
+            if _same_path(arcpy.Describe(trips).catalogPath, out_routes):
                 raise arcpy.ExecuteError("Choose another output. Your trips are not overwritten.")
             wanted = _own_trips(trips, name_field, travel_modes)
             modes = _travel_modes(nd, sorted({t[1] for t in wanted}))
@@ -1432,7 +1436,9 @@ def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.
         names = [f[0] for f in TRIP_FIELDS]
         if not has_fields(saved, names):
             raise arcpy.ExecuteError("Input Test Routes must be made by Save Test Routes")
-        if arcpy.Describe(saved).catalogPath in (out_changes, out_places):
+        if out_places and _same_path(out_changes, out_places):
+            raise arcpy.ExecuteError("Output Changes and Output Places must be two feature classes")
+        if any(path and _same_path(arcpy.Describe(saved).catalogPath, path) for path in (out_changes, out_places)):
             raise arcpy.ExecuteError("Choose another output. The saved test routes are not overwritten.")
         with arcpy.da.SearchCursor(saved, names + ["SHAPE@"]) as cur:
             rows = [row for row in cur if row[-1] is not None and row[-1].pointCount > 1]

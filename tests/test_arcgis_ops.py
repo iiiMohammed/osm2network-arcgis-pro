@@ -574,3 +574,17 @@ def test_saved_trips_keep_their_travel_mode_and_ends(ops):
     ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = [
         (1, None, "A", "Cycling", 5.0, 1.0, 6.0, 2.0)]
     assert ops._own_trips("layer", None, ["Driving"]) == [("A", "Cycling", (5.0, 1.0), (6.0, 2.0))]
+
+
+def test_test_routes_never_replace_their_input(ops):
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path)
+    ops.has_fields = lambda *_: True
+    for out, places in (("GDB/./Saved", None), ("gdb/changes", "gdb/SAVED")):
+        with pytest.raises(RuntimeError, match="not overwritten"):
+            ops.compare_test_routes("gdb/OSM/nd", "gdb/saved", out, places)
+    with pytest.raises(RuntimeError, match="two feature classes"):
+        ops.compare_test_routes("gdb/OSM/nd", "gdb/saved", "gdb/out", "gdb/Out")
+    with pytest.raises(RuntimeError, match="not overwritten"):
+        ops.save_test_routes("gdb/OSM/nd", "gdb/Trips", "gdb/trips")
+    assert not ops.arcpy.management.Delete.called

@@ -242,8 +242,7 @@ TOOLS = {
             "name_field": ("The field with the name of each trip. Not used for the result of an earlier run.", None),
             "travel_modes": ("The travel modes to solve each trip with: Driving (default), Walking or Cycling. Saved test "
                              "routes keep their own.",
-                             'List of strings: "Driving" (default), "Walking", "Cycling". A script can also give another '
-                             'travel mode of the network.'),
+                             'List of strings: "Driving" (default), "Walking", "Cycling".'),
             "trip_count": ("How many random trips to make for each travel mode (1 to 2000). Default: 200.", None),
             "seed": ("The random seed that picks the trips. The same seed on the same network gives the same trips. "
                      "Default: 1.", None),

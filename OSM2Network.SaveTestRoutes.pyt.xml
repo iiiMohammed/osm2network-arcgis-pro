@@ -30,7 +30,7 @@
       </param>
       <param name="travel_modes" displayname="Travel Modes" type="Optional" direction="Input" datatype="String" expression="{travel_modes}">
         <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The travel modes to solve each trip with: Driving (default), Walking or Cycling. Saved test routes keep their own.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
-        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;List of strings: "Driving" (default), "Walking", "Cycling". A script can also give another travel mode of the network.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;List of strings: "Driving" (default), "Walking", "Cycling".&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="trip_count" displayname="Random Trips per Travel Mode" type="Optional" direction="Input" datatype="Long" expression="{trip_count}">
         <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;How many random trips to make for each travel mode (1 to 2000). Default: 200.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>

@@ -198,10 +198,11 @@ def compare(before, after, min_percent=10.0, min_minutes=1.0):
     if after is None:
         return Change(BROKEN, [tuple(p) for p in before], [])
     after = tidy(after)
-    if min(len(before), len(after)) < 2:
-        return None     # start and end at one place
     minutes = after[-1][2] - before[-1][2]
     shift = [haversine(*before[k][:2], *after[k][:2]) for k in (0, -1)]
+    if min(len(before), len(after)) < 2:        # a route that starts and ends at one place
+        end = 0 if shift[0] >= shift[1] else -1
+        return Change(MOVED, before, after, minutes, [before[end]]) if max(shift) > END_SHIFT_M else None
     if abs(minutes) < 1e-3 and len(before) == len(after) and max(shift) < 0.5 and np.allclose(
             np.asarray(before)[:, :2], np.asarray(after)[:, :2], rtol=0, atol=5e-6):
         return None
@@ -232,11 +233,27 @@ def compare(before, after, min_percent=10.0, min_minutes=1.0):
     return Change(kind, _cut(before, i[a], i[b + 1]), _cut(after, j[a], j[b + 1]), minutes, spot)
 
 
-def _steps(line, count):
-    """count + 1 points spread evenly along a route."""
+def _positions(line, count):
+    """count + 1 positions spread evenly along a route."""
     x, y, _ = _meters(line, line[0])
     s = _along(x, y)
-    return [_cut(line, p, p)[0] for p in np.interp(np.linspace(0, s[-1], count + 1), s, np.arange(len(s)))]
+    return np.interp(np.linspace(0, s[-1], count + 1), s, np.arange(len(s))).tolist()
+
+
+def _steps(line, count):
+    """The points at those positions."""
+    return [_cut(line, p, p)[0] for p in _positions(line, count)]
+
+
+def _run(line, cells, top):
+    """The unbroken part of a line around the point top whose points all lie in cells."""
+    at = [_cell(p) for p in line]
+    first = last = at.index(top)
+    while first and at[first - 1] in cells:
+        first -= 1
+    while last + 1 < len(at) and at[last + 1] in cells:
+        last += 1
+    return line[first:last + 1]
 
 
 def group(changes):
@@ -254,8 +271,8 @@ def group(changes):
         counts = Counter(cell for _, _, cells in left for cell in cells)
         top = max(counts.items(), key=lambda kv: (kv[1], kv[0]))[0]
         members = [m for m in left if top in m[2]]
-        common = set.intersection(*(cells for _, _, cells in members))
-        line = [p for p in members[0][1][top[0]] if (top[0],) + _cell(p) in common]
+        common = {cell[1:] for cell in set.intersection(*(cells for _, _, cells in members)) if cell[0] == top[0]}
+        line = _run(members[0][1][top[0]], common, top[1:])     # they can share another road further on
         places.append(Place(line, [c for c, _, _ in members], top[0] == "old"))
         left = [m for m in left if top not in m[2]]
     places.sort(key=lambda p: -len(p.members))
@@ -280,15 +297,16 @@ def locate(places, solve, rounds=2, most=50):
         trips = []
         for place in places[:most]:
             if place.old and len(place.line) > 1:
-                p = _steps(place.line, LEGS)
-                trips += [(place, p[k], p[k + 2]) for k in range(LEGS - 1) if p[k][:2] != p[k + 2][:2]]
+                at = _positions(place.line, LEGS)
+                parts = [_cut(place.line, at[k], at[k + 2]) for k in range(LEGS - 1)]
+                trips += [(place, part) for part in parts if part[0][:2] != part[-1][:2]]
         if not trips:
             return
         found = {}
-        for (place, a, b), minutes in zip(trips, solve([(a[:2], b[:2]) for _, a, b in trips])):
-            lost = float("inf") if minutes is None else minutes - (b[2] - a[2])
+        for (place, part), minutes in zip(trips, solve([(part[0][:2], part[-1][:2]) for _, part in trips])):
+            lost = float("inf") if minutes is None else minutes - (part[-1][2] - part[0][2])
             if lost >= place.least and lost > found.get(id(place), (0.0,))[0]:
-                found[id(place)] = lost, [a, b]
+                found[id(place)] = lost, part
         for place in places:
             if id(place) in found:
                 place.line = found[id(place)][1]
