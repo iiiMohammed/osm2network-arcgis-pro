@@ -319,7 +319,8 @@ TOOLS = {
             "A new street that stops short of the street it points at is joined to it, up to 10 m away, when no car could "
             "reach it otherwise or when it is one-way. Any other loose end may be a real dead end, so the join is only "
             "suggested. A join never crosses another street or a median, and never meets a bridge, a tunnel, a motorway "
-            "or a trunk road. It is not made through a wall, building, railway or water that OpenStreetMap has there.",
+            "or a trunk road. It is not made through a wall, building, railway or water that OpenStreetMap has there. "
+            "Ends within 3 m of a street count as drawn on it.",
             "Add your land parcels to keep joins off private land. A building plot stops cars and walkers, a park or a "
             "passage stops cars only, and a street stops nobody. Across a parcel without a known use a join is only "
             "suggested. A passage without a path is in the review points.",

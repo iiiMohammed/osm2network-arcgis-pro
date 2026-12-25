@@ -640,8 +640,8 @@ def test_two_ends_that_point_at_each_other_become_one_street():
 
 def test_a_loop_that_ends_near_its_own_start_stays_as_it_is():
     loop = [(100, 0), (100, 60), (130, 60), (130, 8)]
-    _, (ways, _, _, _, rep) = run(AHEAD, [(loop, STREET)], join="all")
-    assert rep["links"] == []               # cars get to that street anyway, 130 m further back
+    assert run(AHEAD, [(loop, STREET)])[1][4]["links"] == []        # cars get to that street anyway, 130 m further back
+    assert [link[2] for link in run(AHEAD, [(loop, STREET)], join="all")[1][4]["links"]] == [True]
 
 
 def test_a_street_that_osm_closes_to_cars_further_on_is_not_joined_there():
@@ -1034,7 +1034,7 @@ def halves(length, y, tip=0.0, tags=None):
     """A divided road, one line of the user for it at y, and a street from the other side that ends tip m off that line."""
     big = {"highway": "primary", "name": "K"}
     one = dict(big, oneway="yes")
-    streets = [(1, one, [(-400, -10), (0, -10), (400, -10)]), (2, one, [(400, 10), (0, 10), (-400, 10)]),
+    streets = [(1, one, [(-400, -10), (0, -10), (400, -10)]), (2, one, [(400, 10), (50, 10), (0, 10), (-400, 10)]),
                (3, ROAD, [(-400, -10), (-400, -200)]), (4, ROAD, [(400, 10), (400, 200)])]
     if tags:
         streets.append((5, tags, [(50, 10), (50, 10 + length)]))
@@ -1054,3 +1054,39 @@ def test_one_line_for_a_divided_road_opens_no_median(y, length, tip):
 def test_the_way_from_a_known_street_to_the_one_line_is_not_new(y):
     on, rep = halves(200, y, tags=ROAD)
     assert rep["new"] == 0 and "ends in the median, joined to one side" in kinds(rep)
+
+
+@pytest.mark.parametrize("stop", [14, 16, 20])
+def test_the_last_metres_to_a_divided_road_are_added_when_osm_stops_short(stop):
+    one = {"highway": "primary", "oneway": "yes"}
+    streets = [(1, one, [(0, -8), (200, -8), (400, -8)]), (2, one, [(400, 8), (200, 8), (0, 8)]),
+               (5, ROAD, [(200, 300), (200, stop)])]
+    user = [([(0, 0), (200, 0)], {"highway": "primary"}), ([(200, 0), (400, 0)], {"highway": "primary"}),
+            ([(200, 300), (200, 0)], ROAD)]
+    ways, _, _, _, rep = run(streets, user)[1]
+    assert joined(ways, rep) == {2, 5} and rep["new"] == 1
+
+
+def test_a_dead_end_that_cars_reach_is_not_joined_to_a_street_that_is_cut_off():
+    streets = [(10, ROAD, [(0, 0), (200, 0), (400, 0), (600, 0)]), (11, ROAD, [(0, 0), (0, 300), (600, 300), (600, 0)]),
+               (12, {"highway": "service"}, [(170, 108), (230, 108)])]
+    links = run(streets, [([(200, 0), (200, 100)], ROAD)])[1][4]["links"]
+    assert [link[2:4] for link in links] == [(False, "may be a dead end")]
+    # a new street that nothing else reaches is worth the join
+    links = run(streets[:2], [([(200, 0), (200, 100)], ROAD), ([(170, 108), (230, 108)], ROAD)])[1][4]["links"]
+    assert [link[2] for link in links] == [True]
+
+
+@pytest.mark.parametrize("tags,what", [
+    ({"waterway": "canal", "layer": "-1"}, "water"), ({"natural": "water", "layer": "-1"}, "water"),
+    ({"railway": "rail", "layer": "-1"}, "railway"), ({"railway": "subway", "layer": "-1"}, None),
+    ({"waterway": "canal", "layer": "-1", "tunnel": "culvert"}, None), ({"building": "yes", "layer": "1"}, None)])
+def test_open_water_and_railways_stop_a_car_whatever_their_layer(tags, what):
+    assert obstacles.kind(tags) == what
+
+
+def test_a_joined_street_leaves_no_second_review_point():
+    streets = GRID + [(12, ROAD, [(300, 200), (300, 100)]), (13, ROAD, [(300, 200), (200, 200)])]
+    rep = run(streets, [([(300, 60), (300, 92)], ROAD)])[1][4]
+    assert any(link[2] for link in rep["links"])
+    assert "OSM street ends near your street" not in kinds(rep)

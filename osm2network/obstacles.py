@@ -22,8 +22,12 @@ AROUND_M = 200.0        # a line that comes this close to a join is looked at
 
 def kind(tags):
     """"wall", "building", "railway", "water", or None when a car can pass at street level."""
-    if (tags.get("tunnel", "no") != "no" or tags.get("bridge", "no") != "no" or tags.get("layer", "0") not in ("0", "")
+    if (tags.get("tunnel", "no") != "no" or tags.get("bridge", "no") != "no"
             or tags.get("location") in ("underground", "overhead")):
+        return None
+    # water below a bridge, or a railway in a cutting, often has layer=-1 and is still open to the sky
+    if tags.get("layer", "0") not in ("0", "") and (
+            tags.get("railway") == "subway" or not (tags.get("railway") in RAILS or _is_water(tags))):
         return None
     if tags.get("barrier") in BARRIERS:
         return "wall"
@@ -31,9 +35,11 @@ def kind(tags):
         return "building"
     if tags.get("railway") in RAILS:
         return "railway"
-    if tags.get("waterway") in WATERS or tags.get("natural") == "water":
-        return "water"
-    return None
+    return "water" if _is_water(tags) else None
+
+
+def _is_water(tags):
+    return tags.get("waterway") in WATERS or tags.get("natural") == "water"
 
 
 def read(path, places):

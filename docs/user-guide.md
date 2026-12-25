@@ -348,7 +348,8 @@ How it decides:
   street already stops in the middle of a divided road, and never meets
   a bridge, a tunnel, a motorway or a trunk road. The end of your own motorway or trunk road is only
   suggested too. A wall, building, railway or water that
-  OpenStreetMap has in between stops the join, and `reason` names it. Many walls are not in OpenStreetMap,
+  OpenStreetMap has in between stops the join, and `reason` names it. Ends within 3 m of a street count as
+  drawn on it and are always joined. Many walls are not in OpenStreetMap,
   so look at the joins before you rely on them.
 - **Your Land Parcels** makes this safer where you have them. Choose the field with the land use, and check
   the use that the tool proposes for each value:

@@ -1032,6 +1032,21 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                     return True
         return False
 
+    def short_of(n, pos, p, g):
+        """The dead end near p of the OSM street that user line n follows up to pos, if it does not reach street g."""
+        row = followed[start[n]:start[n + 1]]
+        on = np.flatnonzero(row >= 0)
+        if not len(on):
+            return None
+        k = on[np.abs(parts[n][0][on] - pos).argmin()]
+        refs = ways[own[row[k]]][2]
+        if set(refs) & set(ways[own[g]][2]):
+            return None
+        tips = [int(np.searchsorted(ids, r)) for r in (refs[0], refs[-1])]
+        tips = [r for r in tips if count[r] == 1 and np.hypot(*(node_xy[r] - p)) <= opt.divided_m
+                and index.offset(node_xy[r][None], [g])[0] > opt.weld_m]
+        return min(tips, key=lambda r: np.hypot(*(node_xy[r] - p)), default=None)
+
     for piece, (n, lo, hi, cum) in enumerate(pieces):
         q, vs = lines[n], vid[n]
         tags = dict(user[n][1])
@@ -1044,11 +1059,19 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
         over = _bridge(tags)
         if not over and not kind[n] and hi - lo <= opt.divided_major_m and (path[0][2] is None) != (path[-1][2] is None):
             # the end of a known street: is it only the way from the side of a divided road to the user's one line?
-            (_, start, _), (_, end, v) = path[::1 if path[0][2] is None else -1][::len(path) - 1]
-            along = (end - start) / max(float(np.hypot(*(end - start))), 1e-9)
-            g = int(index.nearest(start[None], SIDE_M, np.array([[-along[1], along[0]]]), 45.0, car & (flow != 0))[0][0])
+            (pos, stop, _), (_, end, v) = path[::1 if path[0][2] is None else -1][::len(path) - 1]
+            along = (end - stop) / max(float(np.hypot(*(end - stop))), 1e-9)
+            g = int(index.nearest(stop[None], SIDE_M, np.array([[-along[1], along[0]]]), 45.0, car & (flow != 0))[0][0])
             if v in matched_at and g >= 0 and half(g, v):
-                rep["issues"].append(("ends in the median, joined to one side", n, None, start))
+                rep["issues"].append(("ends in the median, joined to one side", n, None, stop))
+                tip = short_of(n, pos, stop, g)
+                if tip is not None:         # OSM draws that street, but not its last metres to the side
+                    _, _, t = index.nearest(node_xy[tip][None], 2 * opt.divided_m, ok=np.arange(len(segs)) == g)
+                    piece_of[-(len(added) + 1)] = piece
+                    added.append((-(len(added) + 1), tags, [int(ids[tip]), attach(g, float(t[0]))]))
+                    rep["new_ways"].append(n)
+                    rep["new"] += 1
+                    rep["new_km"] += (hi - lo) / 1000
                 continue
         if unknown[n] and tags["highway"] in CAR and rules.oneway(tags) == "B":
             other = _other_side(parts[n], lo, hi, tags, ways, own, index, car & (flow != 0), flow, opt)
@@ -2014,7 +2037,8 @@ def _join_gaps(ways, closed_off, ids, node_xy, new_nodes, opt, rep, blocks):
         return rules.oneway(ways[g.way][1]) != "B"
 
     # a way round is of no use to a street that cars may only enter, or only leave: it is a trap all the same
-    found = [g for g in found if g.why is None or g.why == "around" and one_way(g) and g.target[0] != g.way]
+    found = [g for g in found if g.why is None or
+             g.why == "around" and (one_way(g) or opt.join == "all") and g.target[0] != g.way]
     between = blocks([g.point for g in found if g.gap <= opt.join_m] if opt.join != "none" else [])
     puts, extend, done, used = defaultdict(list), {}, set(), set()
     aims = {g.node: ways[g.target[0]][2][g.target[1] + (g.target[2] > 0.5)] for g in found if g.kind == "end"}
@@ -2023,8 +2047,8 @@ def _join_gaps(ways, closed_off, ids, node_xy, new_nodes, opt, rep, blocks):
         refs = ways[w][2]
         if g.node in done:
             continue        # another end has found this one
-        apart = groups.top(g.node) != groups.top(refs[seg])
-        if g.node in used and not apart:
+        apart = groups.need(g.node, refs[seg])
+        if g.node in used and groups.top(g.node) == groups.top(refs[seg]):
             continue        # another street has joined this end since, and cars get there now
         reason = ("not connected otherwise" if apart else
                   "one-way street" if one_way(g) and w != g.way else None)
@@ -2063,6 +2087,9 @@ def _join_gaps(ways, closed_off, ids, node_xy, new_nodes, opt, rep, blocks):
     ends = {(round(float(p[0]), 2), round(float(p[1]), 2)) for _, _, joined, _, p, _ in rep["links"] if joined}
     rep["issues"] = [i for i in rep["issues"] if i[0] != "near miss" or
                      (round(float(i[3][0]), 2), round(float(i[3][1]), 2)) not in ends]
+    met = {(round(float(q[0]), 2), round(float(q[1]), 2)) for _, _, joined, _, _, q in rep["links"] if joined}
+    rep["issues"] = [i for i in rep["issues"] if i[0] != "OSM street ends near your street" or
+                     (round(float(i[3][0]), 2), round(float(i[3][1]), 2)) not in met]
     seen = {(round(float(i[3][0]), 2), round(float(i[3][1]), 2)) for i in rep["issues"] if i[0] == "near miss"}
     for n, gap, joined, _, p, _ in rep["links"]:
         if joined:
@@ -2075,11 +2102,15 @@ class _Groups(object):
     """Which streets hang together for cars, directions apart."""
 
     def __init__(self, ways):
-        self.up = {}
-        for _, tags, refs in ways:
+        self.up, self.size, self.new = {}, Counter(), set()
+        for wid, tags, refs in ways:
             if _drives(tags):
                 for r in refs[1:]:
                     self.join(r, refs[0])
+                self.size[self.top(refs[0])] += len(refs)
+                if wid < 0:
+                    self.new.add(self.top(refs[0]))
+        self.main = max(self.size, key=self.size.get, default=None)
 
     def top(self, r):
         up = self.up
@@ -2089,7 +2120,17 @@ class _Groups(object):
         return r
 
     def join(self, a, b):
-        self.up[self.top(a)] = self.top(b)
+        a, b = self.top(a), self.top(b)
+        if a != b:
+            self.up[a] = b
+            self.size[b] += self.size.pop(a, 0)
+            if a in self.new:
+                self.new.add(b)
+
+    def need(self, a, b):
+        """Would a link from a to b let cars reach new streets that they cannot reach now?"""
+        a, b = self.top(a), self.top(b)
+        return a != b and (a != self.top(self.main) or b in self.new)
 
 
 def _side_links(ways, own, sp, taken, flow, index, votes, ids, node_xy, rep):
