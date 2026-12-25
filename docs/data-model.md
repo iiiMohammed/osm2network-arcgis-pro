@@ -589,33 +589,43 @@ smallest sum. Looking for a free space, parking and fees are not part of the tim
 **Check Streets With GPS Tracks** compares recorded drives with the streets that are open to cars. The
 limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapillary.
 
-- **Which recordings count.** A recording is a drive when a tenth of its steps reach 25 km/h. One Mapillary
-  user on one day is one drive, and so is one day of your own tracks, or of one vehicle when your point layer has a
-  field for it. Recordings are cut where 30 seconds or 150 m are missing.
+- **Which recordings count.** A recording is a drive when a tenth of its steps reach 25 km/h. Parts that stay
+  below that for two minutes are left out, because they may be a walk. Recordings are cut where 30 seconds or
+  150 m are missing.
+- **What one drive is.** One Mapillary user on one day is one drive, and so is one day of your own tracks, or of
+  one vehicle when your point layer has a field for it. A day ends with a pause of three hours, not at midnight.
+  On a day with tracks that name no vehicle, such as GPX files, all your own tracks are one drive, because they
+  may be the same drive twice.
 - **How many drives.** A repair needs 2 drives, or up to 5 if you choose so with **Fewest Drives for a Repair**.
   The table shows what that changes, with 360 directions turned around and 360 streets removed in Riyadh.
-  All of them had two Mapillary drives or more. More drives find less, and the share of wrong lines hardly
-  changes. So the default is 2, and the notes below matter more than the count.
+  All of them had two Mapillary drives or more. More drives find less, and the share of wrong lines does not
+  fall. So the default is 2, and the notes below matter more than the count.
 
   | Fewest drives | Turned directions found | Wrong ones | Removed streets found | Lines more than 10 m off |
   |---|---|---|---|---|
-  | 2 | 154 | 2 | 106 | 19 of 199 |
-  | 3 | 93 | 1 | 60 | 11 of 113 |
-  | 4 | 67 | 1 | 39 | 5 of 69 |
-  | 5 | 46 | 0 | 27 | 4 of 49 |
+  | 2 | 128 | 6 | 118 | 22 of 203 |
+  | 3 | 63 | 3 | 62 | 16 of 111 |
+  | 4 | 45 | 1 | 35 | 8 of 59 |
+  | 5 | 30 | 1 | 20 | 5 of 35 |
 - **On a street.** A step is on a street within 18 m and 30 degrees, in a permitted direction. Only when
   there is none is it compared with the closed direction.
-- **Wrong direction.** Two drives or more against a one-way street, on at least half of its length and
-  8 m or less beside it, and no drive in its direction since the first of them. Roundabouts are left out.
+- **Wrong direction.** At least half of a one-way street has two drives or more against it, 8 m or less beside
+  it, and there is no drive in its direction since the first of them. Roundabouts are left out.
 - **Missing link.** Two drives or more go on from the end of a street to another street of the same level,
   up to 40 m away. Motorways and trunk roads get no new junction.
 - **Missing street.** Two drives or more follow the same line for 60 m, mostly more than 20 m from every
-  street. The line lies in the middle of the drives and joins the streets at its ends.
-- **Sure or not.** `sure` is 0, and `note` says why, when OSM has roadworks there, when a new street is in a car
-  park, meets no street, or meets one at only one end (unless three drives or more used it in both directions),
-  when cars get from one end of a new street to the other along existing streets that are less than a tenth longer,
-  when the street with the missing link goes on as a way that is closed to cars,
-  when all drives are of one Mapillary user, or when the street was edited in OpenStreetMap after the last drive.
+  street. The line lies in the middle of the drives and joins the streets at its ends, but no motorway, trunk
+  road, bridge or tunnel. Points more than 60 m apart do not count here or for links: the car may have turned
+  between them.
+- **Sure or not.** `sure` is 0, and `note` says why, in these cases:
+  - OSM has roadworks there, or all drives are of one Mapillary user.
+  - The street of a wrong direction or missing link was edited in OpenStreetMap after the last drive.
+  - The street with the missing link goes on as a way that is closed to cars, or runs beside the other street.
+  - The new street follows one that is closed to cars, or lies in a car park.
+  - The new street meets no street, or only one at one end, unless three drives or more used it in both directions.
+  - Cars get from one end of the new street to the other along streets that are less than a tenth longer.
+- **Applying.** A street is turned so that it runs as its line is drawn, so a repair that is already in the file
+  changes nothing. An end that you moved joins a street up to 10 m away, and a warning counts the ends that meet none.
 - **Direction of what is added.** A new street is open only in the directions that were driven.
 - **Mapillary.** The tool reads the image positions of the
   [`mly1_public` vector tiles](https://www.mapillary.com/developer/api-documentation), which are the original

@@ -590,7 +590,8 @@ TOOLS = {
             "65% of the motorway length and on less than 1% of the residential streets (December 2026).",
             "A drive proves that a street exists and is open in the driven direction. A street without a drive is not wrong, "
             "it is only not confirmed.",
-            "Only drives by car count: a tenth of the recording must reach 25 km/h. One day of your own tracks is one "
+            "Only drives by car count: a tenth of the recording must reach 25 km/h, and slow parts of two minutes are "
+            "left out. One day of your own tracks is one "
             "drive, or one drive per vehicle when you choose the Vehicle or Driver Field.",
             "Three repairs are proposed, each from two drives or more: a one-way street with the wrong direction, a missing "
             "link where a street just ends, and a missing street. Look at them before you use them.",
@@ -599,10 +600,9 @@ TOOLS = {
             "Repairs are applied only where your own tracks support them. The Mapillary terms do not allow use in connection "
             "with real-time navigation or route guidance, but they allow editing OpenStreetMap. The field edit_url opens "
             "the place in the OpenStreetMap editor.",
-            "More drives per repair give fewer proposals, but not clearly better ones: in a test on Riyadh with streets "
-            "damaged on purpose, 9 to 10% of the proposed missing streets were wrong with 2 or 3 drives and 7 to 8% with 4 or "
-            "5, while 5 drives found only a quarter of the streets that 2 drives found. Raise the number when the tracks are "
-            "many, and look at the proposals in any case.",
+            "More drives per repair give fewer proposals, but not better ones: in a test on Riyadh with streets damaged on "
+            "purpose, 11% of the proposed missing streets were wrong with 2 drives and 14% with 3 to 5, while 5 drives found "
+            "only a sixth of the streets that 2 drives found. Look at the proposals in any case.",
             "Old tracks can follow roads that were rebuilt since. Keep Oldest Track Date recent.",
             "No network dataset or extension is needed. Name Mapillary (CC BY-SA 4.0) as the source when you share results "
             "made with it.",

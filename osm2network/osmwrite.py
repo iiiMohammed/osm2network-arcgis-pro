@@ -1,7 +1,8 @@
 """Write a copy of an OpenStreetMap file with changed and added ways and added nodes.
 
 Everything else, such as turn restrictions, signals, stations and tags this toolbox does not
-use, is copied as it is. A .osm.pbf file is copied block by block, so a country file needs
+use, is copied as it is. A changed way keeps its id and the time of its last edit.
+A .osm.pbf file is copied block by block, so a country file needs
 little memory. Added ways and nodes have negative ids, the OpenStreetMap convention for
 objects that are not in its database: https://wiki.openstreetmap.org/wiki/Elements
 A way whose parts have different names keeps its id on every part, because turn restrictions
@@ -20,13 +21,21 @@ NODES = WAYS = 8000     # per block, the usual size in published files
 UNIT = 1e-7             # degrees of one step in a file with the default granularity
 
 
+def same_file(a, b):
+    """Whether two paths name one file: also through links, and in another case where the system ignores it."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:         # one does not exist yet
+        return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
 def write(source, target, before, after, new_nodes):
     """Copy source to target with the ways of a merge.
 
     before, after: [(id, tags, refs)] as given to and returned by merge.merge().
     new_nodes: [(id, lon, lat)]. Keys that `before` did not hold keep their value in the file.
     """
-    if os.path.abspath(source) == os.path.abspath(target):
+    if same_file(source, target):
         raise ValueError("the output file must not be the input file")
     if source.lower().endswith(".pbf") != target.lower().endswith(".pbf"):
         raise ValueError("the output file must be of the same type as the input file: .osm.pbf or .osm")

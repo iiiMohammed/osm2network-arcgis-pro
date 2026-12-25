@@ -11,6 +11,8 @@ import shutil
 import tempfile
 import time
 import urllib.request
+from xml.etree import ElementTree
+import zlib
 
 import arcpy
 import numpy as np
@@ -1786,6 +1788,16 @@ def _write_lines(path, fields, rows, credit):
             arcpy.AddWarning("Name the source when you share %s: %s" % (path, credit))
 
 
+GPS_ERRORS = (ValueError, OSError, zlib.error, ElementTree.ParseError)
+
+
+def _file_error(e):
+    """The error of a file that is missing, cut off or not what it should be, as a tool error."""
+    if isinstance(e, (zlib.error, ElementTree.ParseError)):
+        return arcpy.ExecuteError("The OSM file is damaged or incomplete (%s). Download it again." % e)
+    return arcpy.ExecuteError(str(e))
+
+
 def check_with_gps(osm_file, gpx=(), token=None, box=None, since=None, out_streets=None, out_repairs=None, out_osm=None,
                    highway="residential", points=None, least=gps.DRIVES):
     """Compare the streets of an OSM file with drives, and with out_osm write a repaired copy.
@@ -1816,8 +1828,8 @@ def check_with_gps(osm_file, gpx=(), token=None, box=None, since=None, out_stree
             _msg(MAPILLARY_CREDIT)
         _progress("Comparing the drives with the streets")
         streets, repairs, rep = gps.check(osm_file, tracks, log=_msg, least=least)
-    except ValueError as e:
-        raise arcpy.ExecuteError(str(e)) from None
+    except GPS_ERRORS as e:
+        raise _file_error(e) from None
     if not rep["by_car"]:
         arcpy.AddWarning("None of the %d recordings in the area is a drive by car. A recording needs times, and a tenth "
                          "of it at 25 km/h or more." % rep["recordings"])
@@ -1861,9 +1873,9 @@ def _repair(osm_file, out_osm, repairs, highway):
                          "the street there, and use a newer OSM file." % (len(repairs) - len(own)))
     _progress("Writing the repaired OSM file")
     try:
-        done = gps.apply_repairs(osm_file, out_osm, own, highway, log=lambda *_: None)
-    except ValueError as e:
-        raise arcpy.ExecuteError(str(e)) from None
+        done = gps.apply_repairs(osm_file, out_osm, own, highway, log=lambda *_: None, warn=arcpy.AddWarning)
+    except GPS_ERRORS as e:
+        raise _file_error(e) from None
     _msg("Repaired: %s. Wrote %s. Use it as the OSM file of Create or Update OSM Network Dataset."
          % (", ".join("%s %d" % kv for kv in sorted(done.items())) or "nothing", out_osm))
     return done

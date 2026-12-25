@@ -10,13 +10,16 @@ What a drive can prove, and what it cannot:
   a street was driven in one direction   -> nothing about the other direction
 Every proposal therefore needs two drives or more. One Mapillary user on one day is one drive, and so is one
 day of the user's own tracks (of one vehicle, where the layer names it), however many recordings it has. A
-street that is added gets only the directions that were driven.
+day begins after a pause of three hours, so a drive across midnight stays one. A street that is added gets
+only the directions that were driven.
 
 numpy only, no ArcGIS dependency.
 """
+import bisect
 from collections import defaultdict
 from datetime import datetime, timezone
 import heapq
+import http.client
 import math
 import os
 import re
@@ -42,6 +45,9 @@ ANGLE = 30.0
 OFF_M = 20.0            # farther than this from every street: not on a mapped one
 CAR_MS = 7.0            # 25 km/h in a tenth of the steps: a car, not a walk or a bicycle
 MIN_STEPS = 10
+SLOW_S = 120.0          # slower than that for this long: it may be a walk, so it says nothing
+REST_S = 3 * 3600.0     # a pause this long ends a day
+STRAIGHT_M = 60.0       # between points farther apart the car may have turned: no evidence off the streets
 STEP_M, PIECE_M = 8.0, 20.0
 GAP_S, GAP_M, MAX_MS = 30.0, 150.0, 60.0    # a recording is cut here
 DRIVES = 2              # drives that a proposal needs, unless the user asks for more
@@ -51,12 +57,16 @@ STREET_M = 60.0         # shortest missing street
 JOIN_M = 30.0           # the end of a missing street joins a street up to this far
 GAIN = 1.1              # a missing street is of use when the way along the streets is longer by this
 LINK_M = 40.0           # longest missing link
+TOUCH_M = 10.0          # the end of a repair that the user has moved joins a street up to this far
 WELD_M = 3.0            # an existing point this close is the junction
 AREA_M = 40.0           # roadworks this close are named in the note
 ROADWORKS = "roadworks in OSM"
+SHUT = "a street that is closed to cars"
+BESIDE = "beside the street that it would join"
 CLOSED = "the street goes on, closed to cars"
 NO_GAIN = "existing streets are as short"
 ONE_PERSON = "all drives are of one Mapillary user"
+STREETS = set(rules.OSRM_SPEEDS) | {"road", "track", "busway", "pedestrian"}
 NO_NEW_JUNCTION = {"motorway", "motorway_link", "trunk"}
 
 TILES = "https://tiles.mapillary.com/maps/vtp/mly1_public/2/14/%d/%d"
@@ -95,7 +105,7 @@ def read_gpx(paths, since=None, log=print):
     for path in paths:
         try:
             root = ET.parse(path).getroot()
-        except ET.ParseError as e:
+        except (ET.ParseError, LookupError) as e:       # LookupError: an unknown encoding
             raise ValueError("%s is not a GPX file (%s)" % (os.path.basename(path), e)) from None
         for seg in root.iter():
             if seg.tag.rsplit("}", 1)[-1] != "trkseg":
@@ -138,7 +148,7 @@ def _seconds(value):
 
 def read_points(rows, since=None, log=print):
     """Tracks of the user's own points. rows: (time, lon, lat, trip, vehicle); trip and vehicle may be None."""
-    recordings, lost, read, days = defaultdict(dict), 0, 0, 0
+    recordings, lost, read, days, same = defaultdict(dict), 0, 0, 0, 0
     now = time.time()
     for when, lon, lat, trip, vehicle in rows:
         read += 1
@@ -152,6 +162,7 @@ def read_points(rows, since=None, log=print):
             continue
         days += t % 86400 == 0
         if since is None or t >= since:
+            same += t in recordings[trip, vehicle]
             recordings[trip, vehicle][t] = (t, lon, lat)
     if read and lost == read:
         raise ValueError("No track point has a usable time. Choose a field with the date and the time of day.")
@@ -160,6 +171,9 @@ def read_points(rows, since=None, log=print):
                          "Shapefiles do not keep the time: use a geodatabase or a text field.")
     if lost:
         log("%d track points have no usable time or place and were left out" % lost)
+    if same:
+        log("%d track points have the time of another point of the same trip and were left out. Times need seconds, and "
+            "vehicles that drive at the same time need a trip or vehicle field" % same)
     return [Track(OWN, vehicle, [p[t] for t in sorted(p)]) for (_, vehicle), p in recordings.items() if len(p) > 1]
 
 
@@ -233,7 +247,7 @@ def _download(x, y, token):
                 raise ValueError("Mapillary refused the access token (HTTP %d). Use the client token of your own "
                                  "application from https://www.mapillary.com/dashboard/developers" % e.code) from None
             problem = "HTTP %d" % e.code
-        except OSError as e:
+        except (OSError, http.client.HTTPException) as e:
             problem = type(e).__name__
         time.sleep(wait)
     raise ValueError("Mapillary did not answer (%s). Try again later." % problem)
@@ -251,7 +265,11 @@ def read_mapillary(box, token, since=None, log=print, fetch=None, tick=None):
     for k, (x, y) in enumerate(tiles):
         if tick:
             tick(k, len(tiles))
-        for p, lon, lat in _images(fetch(x, y), x, y):
+        try:
+            images = list(_images(fetch(x, y), x, y))
+        except (IndexError, KeyError, TypeError, UnicodeDecodeError):
+            raise ValueError("Mapillary sent a tile that cannot be read (%d/%d/%d). Try again later." % (ZOOM, x, y)) from None
+        for p, lon, lat in images:
             t = (p.get("captured_at") or 0) / 1000.0
             if p.get("id") in seen or not 1e9 < t <= now + 86400 or (since is not None and t < since):
                 continue
@@ -272,12 +290,16 @@ def bounds(path):
                 b = {f: pbf._zz(x) * 1e-9 for f, _, x in pbf._fields(v)}
                 return b.get(1, 0.0), b.get(4, 0.0), b.get(2, 0.0), b.get(3, 0.0)
         return None
+    boxes = []      # an editor writes one for each area that it loaded
     for _, el in ET.iterparse(path, events=("start",)):
-        if el.tag == "bounds":
-            return tuple(float(el.get(k)) for k in ("minlon", "minlat", "maxlon", "maxlat"))
+        if el.tag == "bounds" and all(el.get(k) for k in ("minlon", "minlat", "maxlon", "maxlat")):
+            boxes.append([float(el.get(k)) for k in ("minlon", "minlat", "maxlon", "maxlat")])
         if el.tag in ("node", "way"):
             break
-    return None
+    if not boxes:
+        return None
+    w, s, e, n = zip(*boxes)
+    return min(w), min(s), max(e), max(n)
 
 
 def area(path):
@@ -336,7 +358,7 @@ class _Streets(object):
         self.round = np.array([bool(e.values[ix["roundabout"]]) for e in self.edges])
         self.level = [(e.values[ix["osm_layer"]] or 0, bool(e.values[ix["osm_bridge"]]), bool(e.values[ix["osm_tunnel"]]))
                       for e in self.edges]
-        one = [e.values[ix["oneway"]] for e in self.edges]
+        self.one = one = [e.values[ix["oneway"]] for e in self.edges]
         self.oneway = np.array([o in ("FT", "TF") for o in one])
         lines = [self.plane.xy(e.coords) for e in self.edges]
         self.length = np.array([np.hypot(*np.diff(c, axis=0).T).sum() for c in lines])
@@ -411,10 +433,10 @@ class _Streets(object):
 
 
 def _areas(path, net):
-    """What explains a drive without a street: segments of roads that are being built, rings of car parks, and
-    the ends of streets where a way that is closed to cars goes on."""
+    """What explains a drive without a street: segments of roads that are being built and of streets that are
+    closed to cars, rings of car parks, and the ends of streets where a way that is closed to cars goes on."""
     rd = E._reader(path)
-    works, parks, closed, open_to = [], [], set(), set(net.way.tolist())
+    works, shut, parks, closed, open_to = [], [], [], set(), set(net.way.tolist())
 
     def keep(t):
         return t.get("highway") in ("construction", "proposed") or t.get("construction") not in (None, "no", "minor") or (
@@ -423,7 +445,7 @@ def _areas(path, net):
     for w in rd.read_ways(path, lambda t: "highway" in t or keep(t)):
         if w[0] not in open_to and "highway" in w[1]:
             closed.update(n for n in w[2] if n in net.dead)
-        if keep(w[1]):
+        if keep(w[1]) or (w[0] not in open_to and w[1].get("highway") in STREETS):
             ways.append(w)
     at = {}
     for ids, lons, lats in rd.read_nodes(path, {r for w in ways for r in w[2]}) if ways else ():
@@ -436,8 +458,8 @@ def _areas(path, net):
                 if len(c) > 3:
                     parks.append(c)
             else:
-                works.append(np.hstack([c[:-1], c[1:]]))
-    return _Index(np.concatenate(works)) if works else None, parks, closed
+                (works if keep(tags) else shut).append(np.hstack([c[:-1], c[1:]]))
+    return [_Index(np.concatenate(x)) if x else None for x in (works, shut)] + [parks, closed]
 
 
 def _edited(path, wanted):
@@ -448,7 +470,11 @@ def _edited(path, wanted):
     if not path.lower().endswith(".pbf"):
         for _, el in ET.iterparse(path, events=("end",)):
             if el.tag == "way" and int(el.get("id")) in wanted and el.get("timestamp"):
-                out[int(el.get("id"))] = datetime.fromisoformat(el.get("timestamp").replace("Z", "+00:00")).timestamp()
+                try:
+                    when = datetime.fromisoformat(el.get("timestamp").replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+                out[int(el.get("id"))] = (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
             if el.tag in ("way", "node", "relation"):
                 el.clear()
         return out
@@ -484,7 +510,7 @@ class _Steps(object):
     """The steps of all drives by car: arrays with one row per piece of up to PIECE_M."""
 
     def __init__(self, tracks, plane, box):
-        a, b, run, drive = [], [], [], []
+        a, b, run, drive, step, kept = [], [], [], [], [], []
         self.drives, self.kept, runs = {}, 0, 0
         w, s, e, n = box
         for track in tracks:
@@ -509,15 +535,19 @@ class _Steps(object):
             if len(speeds) < MIN_STEPS or np.percentile(speeds, 90) < CAR_MS:
                 continue
             self.kept += 1
-            for i, j, r in pieces:
-                key = (track.source, track.driver, int(t[i] // 86400))
-                d = self.drives.setdefault(key, len(self.drives))
-                m = int(math.ceil(math.dist(xy[i], xy[j]) / PIECE_M))
-                for q in range(m):
-                    a.append(xy[i] + (xy[j] - xy[i]) * q / m)
-                    b.append(xy[i] + (xy[j] - xy[i]) * (q + 1) / m)
-                    run.append(r)
-                    drive.append(d)
+            for (i, j, _), new in zip(*_without_walks(pieces, speeds, t)):
+                runs += new
+                kept.append((track, xy[i], xy[j], runs, t[i], t[j]))
+        for (_, p, q, r, _, _), key in zip(kept, _days(kept)):
+            d = self.drives.setdefault(key, len(self.drives))
+            m = int(math.ceil(math.dist(p, q) / PIECE_M))
+            for k in range(m):
+                a.append(p + (q - p) * k / m)
+                b.append(p + (q - p) * (k + 1) / m)
+                run.append(r)
+                drive.append(d)
+                step.append(math.dist(p, q))
+        self.step = np.array(step, float)
         self.a, self.b = np.array(a).reshape(-1, 2), np.array(b).reshape(-1, 2)
         self.run, self.drive = np.array(run, int), np.array(drive, int)
         self.mid, self.dir = (self.a + self.b) / 2, _unit(self.b - self.a)
@@ -529,6 +559,47 @@ class _Steps(object):
     def one_person(self, drives):
         """Whether all of these Mapillary drives are of one user, who may repeat one mistake."""
         return len({self.driver[d] for d in drives}) == 1 and not self.own[list(drives)].any()
+
+
+def _without_walks(pieces, speeds, t):
+    """(pieces, whether each starts a new run) without the long slow stretches, for example on foot after parking."""
+    out, new, run, k = [], [], None, 0
+    while k < len(pieces):
+        end = k
+        while end < len(pieces) and speeds[end] < CAR_MS:
+            end += 1
+        if end > k and t[pieces[end - 1][1]] - t[pieces[k][0]] > SLOW_S:
+            k, run = end, None
+            continue
+        for piece in pieces[k:max(end, k + 1)]:
+            out.append(piece)
+            new.append(piece[2] != run)
+            run = piece[2]
+        k = max(end, k + 1)
+    return out, new
+
+
+def _days(kept):
+    """(source, driver, day) of each piece (track, start, end, run, start time, end time)."""
+    times = defaultdict(list)
+    for track, _, _, _, t0, t1 in kept:
+        times[track.source, track.driver].append((t0, t1))
+    begins = {}
+    for who, spans in times.items():
+        spans.sort()
+        begins[who], last = [], -math.inf
+        for t0, t1 in spans:
+            if t0 - last > REST_S:
+                begins[who].append(t0)
+            last = max(last, t1)
+    keys = []
+    for track, _, _, _, t0, _ in kept:
+        who = track.source, track.driver
+        begin = begins[who][bisect.bisect_right(begins[who], t0) - 1]
+        keys.append(who + (int(begin // 86400 + (t0 - begin) // 86400),))
+    # tracks without a vehicle may be the same drives as those with one
+    unknown = {day for source, driver, day in keys if source == OWN and driver is None}
+    return [(source, None if source == OWN and day in unknown else driver, day) for source, driver, day in keys]
 
 
 def _date(day):
@@ -562,14 +633,14 @@ def check(path, tracks, log=print, least=DRIVES):
     streets = _evidence(net, st, *ways)
     report["street_km"] = float(net.length.sum() / 1000)
     report["driven_km"] = float(sum(net.length[r["edge"]] for r in streets) / 1000)
-    works, parks, closed = _areas(path, net)
+    works, shut, parks, closed = _areas(path, net)
     repairs = []
     # your own drives first: a proposal needs enough drives of one source, because the sources have different terms
     for source, mine in ((OWN, st.own), (MAPILLARY, ~st.own)):
         if mine.any():
-            repairs += _directions(net, st, ways, against, dist, mine, source, repairs, least)
+            repairs += _directions(net, st, ways, against, dist, mine, source, repairs, works, least)
             repairs += _links(net, st, seg, mine, source, repairs, works, closed, least)
-            repairs += _missing(net, st, (seg < 0) & (against < 0), far, mine, source, repairs, works, parks, least)
+            repairs += _missing(net, st, (seg < 0) & (against < 0), far, mine, source, repairs, works, shut, parks, least)
     edited = _edited(path, {r.osm_id for r in repairs if r.osm_id is not None})
     for r in repairs:
         last = r.last.replace(tzinfo=timezone.utc).timestamp() + 86400
@@ -606,16 +677,17 @@ def _evidence(net, st, good, bad):
     return rows
 
 
-def _directions(net, st, ways, against, dist, mine, source, known, least):
+def _directions(net, st, ways, against, dist, mine, source, known, works, least):
     """One-way streets that were driven only against their direction, since the first of these drives."""
     done = {r.osm_id for r in known if r.kind == REVERSE}
     good, bad = ways
     of_way = defaultdict(list)
     for e in range(len(net.edges)):
         of_way[net.way[e]].append(e)
-    side = defaultdict(list)
+    side, spots = defaultdict(list), defaultdict(list)
     for k in np.flatnonzero(against >= 0):
         side[net.way[net.edge[against[k]]]].append(dist[k])
+        spots[net.way[net.edge[against[k]]]].append(st.mid[k])
     out = []
     for w in sorted({net.way[e] for e in bad}):
         es = of_way[w]
@@ -625,13 +697,17 @@ def _directions(net, st, ways, against, dist, mine, source, known, least):
         first = min(st.day[d] for d in drives)
         if any(st.day[d] >= first for e in es for d in good.get(e, ())):     # any source may object
             continue
-        covered = sum(net.length[e] for e in es if any(mine[d] for d in bad.get(e, ())))
+        covered = sum(net.length[e] for e in es if sum(bool(mine[d]) for d in bad.get(e, ())) >= least)
         if covered < net.length[es].sum() / 2 or np.median(side[w]) > SIDE_M:
             continue
+        note = ONE_PERSON if st.one_person(drives) else None
+        if works is not None and (works.nearest(np.array(spots[w]), AREA_M)[0] >= 0).mean() > 0.3:
+            note = ROADWORKS
         for e in es:
-            out.append(Repair(REVERSE, source, net.edges[e].coords, osm_id=int(w), name=net.names[e], drives=len(drives),
-                              back=0, against=0, last=_date(max(st.day[d] for d in drives)), joins=2,
-                              note=ONE_PERSON if st.one_person(drives) else None))
+            coords = net.edges[e].coords
+            coords = coords[::-1] if net.one[e] == "FT" else coords      # as driven
+            out.append(Repair(REVERSE, source, coords, osm_id=int(w), name=net.names[e], drives=len(drives), back=0,
+                              against=0, last=_date(max(st.day[d] for d in drives)), joins=2, note=note))
     return out
 
 
@@ -650,7 +726,7 @@ def _links(net, st, seg, mine, source, known, works, closed, least):
         p, q = net.edge[seg[i]], net.edge[seg[j]]
         if p == q or st.len[i:j + 1].sum() > LINK_M + 2 * PIECE_M or set(net.edges[p].ends) & set(net.edges[q].ends):
             continue
-        if net.level[p] != net.level[q]:
+        if net.level[p] != net.level[q] or st.step[i:j + 1].max() > STRAIGHT_M:
             continue
         here = np.vstack([st.mid[i:j + 1], st.b[i:j]])
         for n in {int(x) for x in near.nearest(here, SNAP_M)[0] if x >= 0}:
@@ -678,9 +754,22 @@ def _links(net, st, seg, mine, source, known, works, closed, least):
             note = ROADWORKS
         elif nodes[n] in closed:
             note = CLOSED
+        elif _to_line(_back(net.lines[owner[n]], ends[n], LINK_M), net.lines[other])[1] <= SNAP_M:
+            note = BESIDE       # the drives may have been on the other street all the time
         out.append(Repair(LINK, source, line, osm_id=int(net.way[owner[n]]), name=net.names[owner[n]], drives=len(a),
                           back=len(b), against=0, last=_date(max(st.day[d] for d in set(a) | set(b))), joins=2, note=note))
     return out
+
+
+def _back(line, end, m):
+    """The place m metres back from an end of a line."""
+    line = line if math.dist(line[0], end) < math.dist(line[-1], end) else line[::-1]
+    for a, b in zip(line, line[1:]):
+        d = math.dist(a, b)
+        if d >= m:
+            return a + (b - a) * m / d
+        m -= d
+    return line[-1]
 
 
 def _to_line(p, line):
@@ -692,9 +781,9 @@ def _to_line(p, line):
     return c[k], float(math.dist(c[k], p))
 
 
-def _missing(net, st, loose, far, mine, source, known, works, parks, least):
+def _missing(net, st, loose, far, mine, source, known, works, shut, parks, least):
     """Lines that two drives or more followed away from every street."""
-    loose = loose & mine[st.drive]
+    loose = loose & mine[st.drive] & (st.step <= STRAIGHT_M)
     # a stretch: steps in a row off the streets
     cut = np.flatnonzero(np.diff(np.r_[False, loose, False].astype(int)))
     stretches = []
@@ -751,6 +840,8 @@ def _missing(net, st, loose, far, mine, source, known, works, parks, least):
         note = None
         if works is not None and (works.nearest(points[q], AREA_M)[0] >= 0).mean() > 0.3:
             note = ROADWORKS
+        elif shut is not None and (shut.nearest(points[q], SNAP_M, dirs[q], ANGLE)[0] >= 0).mean() > 0.3:
+            note = SHUT
         elif any(_inside(points[q], r).mean() > 0.5 for r in parks):
             note = "inside a car park"
         elif not joins:
@@ -793,7 +884,7 @@ def _longest(ok, length):
 
 def _join(net, line):
     """Lead both ends to the street there. Returns the line, the number of joined ends and (segment, part of it) of both."""
-    open_to = np.array([net.highway[e] not in NO_NEW_JUNCTION for e in net.edge])
+    open_to = np.array([net.highway[e] not in NO_NEW_JUNCTION and net.level[e] == (0, False, False) for e in net.edge])
     seg, dist, pos = net.index.nearest(line[[0, -1]], JOIN_M, ok=open_to)
     joins, spots = 0, []
     for s, p in zip(seg, pos):
@@ -825,45 +916,109 @@ def _simplify(line, tolerance):
 
 # --- repairs --------------------------------------------------------------------------------------------
 
-def apply_repairs(source, target, repairs, highway="residential", log=print):
+def _turned(repairs, ways, place, plane):
+    """Ids of the one-way ways that do not yet run as their repairs are drawn, and the ids that are not one-way."""
+    lines, found, turn = defaultdict(list), set(), set()
+    for r in repairs:
+        lines[r.osm_id].append(plane.xy(r.coords))
+    for wid, tags, refs in ways:
+        if wid not in lines or rules.oneway(tags) not in ("FT", "TF"):
+            continue
+        c = place(refs)
+        if len(c) < 2:
+            continue
+        along = np.r_[0.0, np.cumsum(np.hypot(*np.diff(c, axis=0).T))]
+        for line in lines[wid]:
+            spots = []
+            for p in line[:2]:
+                a, d = c[:-1], np.diff(c, axis=0)
+                t = np.clip(((p - a) * d).sum(1) / np.maximum((d * d).sum(1), 1e-9), 0, 1)
+                off = np.hypot(*(a + d * t[:, None] - p).T)
+                k = int(np.argmin(off))
+                spots.append((off[k], along[k] + t[k] * math.dist(c[k], c[k + 1])))
+            if max(s[0] for s in spots) <= WELD_M and abs(spots[1][1] - spots[0][1]) > 0.1:
+                found.add(wid)
+                if (spots[1][1] > spots[0][1]) != (rules.oneway(tags) == "FT"):
+                    turn.add(wid)
+                break
+    return turn, set(lines) - found
+
+
+def apply_repairs(source, target, repairs, highway="residential", log=print, warn=None):
     """Write a copy of an OSM file with the repairs. Returns {kind: number}.
 
-    A street is turned with its oneway tag. A missing street or link becomes a new way that shares a node with
-    the streets at its ends. It is one-way when it was driven in one direction only.
+    A street is turned with its oneway tag, so that it runs as its repair is drawn. A missing street or link becomes
+    a new way that shares a node with the streets at its ends. It is one-way when it was driven in one direction only.
+    warn: told about repairs that change nothing and ends that meet no street.
     """
+    warn = warn or log
     ways, ids, lons, lats = E.read_osm(source, log=log)
     if not ways or not len(ids):
         raise ValueError("no routable roads found in " + source)
     plane = _Plane(lons, lats)
+
+    def place(refs):
+        refs = np.asarray(refs)
+        pos = np.minimum(np.searchsorted(ids, refs), len(ids) - 1)
+        pos = pos[ids[pos] == refs]
+        return plane.xy(np.column_stack([lons[pos], lats[pos]]))
     count = defaultdict(int)
-    turned = {r.osm_id for r in repairs if r.kind == REVERSE}
+    wrong = [r for r in repairs if r.kind == REVERSE]
+    turn, strange = _turned(wrong, ways, place, plane)
+    if turn:
+        count[REVERSE] = len(turn)
+    if strange:
+        warn("%d streets were not turned: the file has no one-way street with this id at this place" % len(strange))
+    same = len({r.osm_id for r in wrong}) - len(turn) - len(strange)
+    if same:
+        warn("%d streets already run in the driven direction" % same)
     after = []
     for wid, tags, refs in ways:
-        if wid in turned:
+        # a way that the merge has cut keeps its id on every part
+        if wid in turn and rules.oneway(tags) in ("FT", "TF"):
             tags = dict(tags, oneway="yes" if rules.oneway(tags) == "TF" else "-1")
-            count[REVERSE] += 1
-            turned.discard(wid)
         after.append((wid, tags, list(refs)))
     new = [r for r in repairs if r.kind in (LINK, STREET)]
+    if len(new) + len(wrong) < len(repairs):
+        warn("%d proposals are of an unknown kind and were left out" % (len(repairs) - len(new) - len(wrong)))
     nodes = []
     if new:
-        next_node = min(int(ids.min()), 0) - 1
-        next_way = min(min(w[0] for w in ways), 0) - 1
-        car = [k for k, (_, tags, _) in enumerate(after) if tags.get("highway") in rules.OSRM_SPEEDS]
-        segs, owner = [], []
-        for k in car:
-            refs = np.array(after[k][2])
+        # ids below every id of the file, also of buildings and other things that are no streets
+        rd = E._reader(source)
+        next_node = min(0, min((min(i) for i, _, _ in rd.read_nodes(source) if len(i)), default=0)) - 1
+        next_way = min(0, min((w[0] for w in rd.read_ways(source, lambda t: True)), default=0)) - 1
+        segs, owner, level = [], [], []
+        for k, (_, tags, way_refs) in enumerate(after):
+            if tags.get("highway") not in rules.OSRM_SPEEDS:
+                continue
+            refs = np.array(way_refs)
             pos = np.minimum(np.searchsorted(ids, refs), len(ids) - 1)
             here = ids[pos] == refs
             c = plane.xy(np.column_stack([lons[pos], lats[pos]]))
+            flat = all(tags.get(t) in (None, "no", "0") for t in ("bridge", "tunnel", "layer"))
             for i in np.flatnonzero(here[:-1] & here[1:]):
                 segs.append(np.r_[c[i], c[i + 1]])
                 owner.append((k, int(refs[i]), int(refs[i + 1])))
-        index = _Index(np.array(segs))
+                level.append(flat)
+        index, level = _Index(np.array(segs)), np.array(level)
         inserts = defaultdict(list)     # (way, first node, second node) -> [(position, new node)]
+        there = open_ends = 0
         for r in new:
             line = plane.xy(r.coords)
+            points = np.concatenate([p + (q - p) * np.linspace(0, 1, 2 + int(math.dist(p, q) / 5))[:, None]
+                                     for p, q in zip(line, line[1:])])
+            dirs = np.concatenate([np.repeat(_unit((q - p)[None]), 2 + int(math.dist(p, q) / 5), 0)
+                                   for p, q in zip(line, line[1:])])
+            seg, dist, pos = index.nearest(points, WELD_M, dirs, ANGLE)
+            beyond = ((pos <= 0) | (pos >= 1)) & (dist > 0.5)       # past the end of a street is not on it
+            if ((seg >= 0) & ~beyond).mean() > 0.9:
+                there += 1
+                continue
+            # a link may start at the end of a bridge; else the ground has priority
             seg, dist, pos = index.nearest(line[[0, -1]], 1.5)
+            wide = index.nearest(line[[0, -1]], TOUCH_M, ok=level)
+            seg, pos = np.where(seg >= 0, seg, wide[0]), np.where(seg >= 0, pos, wide[2])
+            open_ends += int((seg < 0).sum())
             refs = []
             for j, p in enumerate(line):
                 end = {0: 0, len(line) - 1: 1}.get(j)
@@ -893,5 +1048,10 @@ def apply_repairs(source, target, repairs, highway="residential", log=print):
                 if refs[i] == a and refs[i + 1] == b:
                     refs[i + 1:i + 1] = [n for _, n in sorted(points)]
                     break
+        if there:
+            warn("%d missing streets and links are already in the file" % there)
+        if open_ends:
+            warn("%d ends of new streets meet no street within %g m on the ground. Cars reach a new street only through "
+                 "an end that meets one" % (open_ends, TOUCH_M))
     osmwrite.write(source, target, ways, after, nodes)
     return dict(count)

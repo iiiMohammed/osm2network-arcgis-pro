@@ -194,7 +194,7 @@ def _check_osm_copy(source, target):
     """Say on the output file why it cannot be a copy of the input file."""
     a, b = source.valueAsText, target.valueAsText
     if a and b:
-        if os.path.abspath(a) == os.path.abspath(b):
+        if osmwrite.same_file(a, b):
             target.setErrorMessage("Choose another file. The input file is never changed.")
         elif a.lower().endswith(".pbf") != b.lower().endswith(".pbf"):
             target.setErrorMessage("Use the type of the input file: .osm.pbf or .osm.")
@@ -268,7 +268,7 @@ class CheckStreetsWithGPSTracks(object):
         p = {q.name: q for q in parameters}
         box, extent, token = None, p["mapillary_extent"].value, (p["mapillary_token"].valueAsText or "").strip()
         if token and extent:
-            if extent.spatialReference and extent.spatialReference.factoryCode not in (0, 4326):
+            if extent.spatialReference and extent.spatialReference.name not in ("", "Unknown"):
                 extent = extent.projectAs(arcpy.SpatialReference(4326))
             box = (extent.XMin, extent.YMin, extent.XMax, extent.YMax)
         points = None
