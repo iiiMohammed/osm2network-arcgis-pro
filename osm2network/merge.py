@@ -1693,10 +1693,11 @@ def _off_one_ways(added, piece_of, ways, lines, ids, place, opt, rep):
     """Take the steps out of the new streets that lie on a one-way OSM street and allow the other direction too.
 
     An end that moves to a junction, or a line that joins or crosses a street at a slant, leaves such a step of a few
-    metres. If the user's line does not run along the street there, it meets it at one place: one of the two nodes goes.
-    If it does, the one-way street already joins the two ends, in the direction that is allowed, and a step in the middle
-    leaves two new streets. A street that the user drew beside the one-way street, such as the other side of the road,
-    keeps its steps. Returns the new streets, with new ids, and their pieces.
+    metres. Two nodes so close are one place: the one goes where no other street joins. If streets join at both, the step
+    stays, because leaving it out would cut a way through. A longer step on the street is left out, as a review point: the
+    one-way street already joins its two ends, in the direction that is allowed. A street that the user drew beside the
+    one-way street, such as the other side of the road, keeps its steps. Returns the new streets, with new ids, and their
+    pieces.
     """
     def has(node):
         k = int(np.searchsorted(ids, node))
@@ -1749,23 +1750,25 @@ def _off_one_ways(added, piece_of, ways, lines, ids, place, opt, rep):
                 on = step[0] != step[-1] and (way == "B" or d <= opt.noise_m) and (
                     way != "FT" and runs(step) or way != "TF" and runs(step[::-1]))
                 beside = drawn(step, n) if on else None
-                if on and beside is None:       # one place: the node stays where other streets join
+                if on and (beside is None or beside <= ON_STREET_M):
                     first, last = (used[r] > 1 or nodes[r] > 1 for r in (step[0], step[-1]))
-                    if d <= ONE_PLACE_M and first != last or through and d <= ONE_PLACE_M and not first:
+                    if d <= ONE_PLACE_M and not (first and last):       # one place: the node stays where other streets join
                         if last:
                             now[-1] = step[-1]
+                        elif not first and not through and len(now) == 1:
+                            now[0] = step[-1]       # nothing joins there: it begins where the line leaves the street
                         rep["new_km"] -= d / 1000
                         continue
-                    on = not through
-                if not on or beside is not None and beside > ON_STREET_M:
-                    parts[-1] = now + step[1:]
-                    continue
-                rep["new_km"] -= d / 1000
-                if d > opt.noise_m or len(at) == 2 or through:      # long, all of the street, or no way through any more
-                    rep["issues"].append(("opposite direction in OSM", n, None, (place(step[0]) + place(step[-1])) / 2))
-                parts.append(step[-1:])
+                    if d > ONE_PLACE_M and not (through and beside is None):
+                        rep["new_km"] -= d / 1000
+                        rep["issues"].append(("opposite direction in OSM", n, None, (place(step[0]) + place(step[-1])) / 2))
+                        parts.append(step[-1:])
+                        continue
+                parts[-1] = now + step[1:]      # a street would lose its junction
         parts = [[r for k, r in enumerate(p) if k == 0 or r != p[k - 1]] for p in parts]
         parts = [p for p in parts if len(p) > 1]
+        if not parts and ("opposite direction in OSM", n) not in [i[:2] for i in rep["issues"]]:
+            rep["issues"].append(("opposite direction in OSM", n, None, (place(refs[0]) + place(refs[-1])) / 2))
         rep["new"] += len(parts) - 1
         for p in parts:
             kept.append((-(len(kept) + 1), tags, p))

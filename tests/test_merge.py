@@ -1496,7 +1496,7 @@ def test_a_new_district_larger_than_the_map_is_joined_at_its_only_access():
 @pytest.mark.parametrize("side", [True, False])
 @pytest.mark.parametrize("tags", [ROAD, {"highway": "residential", "oneway": "yes"}, {"highway": "residential", "oneway": "-1"}])
 def test_a_new_street_does_not_open_a_one_way_street_against_its_direction(side, tags):
-    """It meets the one-way street 8 m beside the junction. The step between the two lies on the one-way street."""
+    """It meets the one-way street 8 m beside the junction. The step between the two would lie on the one-way street."""
     one = {"highway": "primary", "oneway": "yes"}
     streets = [(1, one, [(-300, 0), (0, 0), (300, 0)])] + [(2, ROAD, [(0, 0), (0, -200)])] * side
     lines = [([(-300, 0), (300, 0)], {"highway": "primary"}), ([(0, -200), (0, 0), (8, 0), (8, 150)], tags)]
@@ -1508,7 +1508,7 @@ def test_a_new_street_does_not_open_a_one_way_street_against_its_direction(side,
     if tags.get("oneway") == "yes":     # the same direction: nothing is opened
         assert len(new) == 1
     else:
-        assert not on_road and len(new) == rep["new"] == len(rep["new_ways"]) == 2 - side
+        assert not on_road and len(new) == rep["new"] == len(rep["new_ways"]) == 1      # nothing is cut
     assert len({w[0] for w in new}) == len(new) and rep["not_connected"] == 0
     assert rep["new_km"] == pytest.approx(0.15 if side else 0.35, abs=0.01)
 
@@ -1541,3 +1541,27 @@ def test_a_one_way_street_with_a_node_that_the_file_leaves_out():
     ways = [(w, t, [*r, 10 ** 9]) for w, t, r in ways]
     user = [([ll(0, 0), ll(8, 0), ll(8, 150)], ROAD)]
     assert M.merge(ways, ids, lons, lats, user, log=lambda *a: None)[4]["new"] == 1
+
+
+def test_the_other_side_of_a_road_begins_at_the_junction_where_the_road_divides():
+    """OSM has the side that arrives. The new side leaves the same junction, for a few metres close beside it."""
+    one = {"highway": "primary", "oneway": "yes"}
+    streets = [(1, one, [(-300, 0), (0, 0)]), (2, {"highway": "primary"}, [(0, 0), (300, 0)]), (3, ROAD, [(0, -100), (0, 0)])]
+    lines = [([(-300, 0), (0, 0)], one), ([(0, 0), (300, 0)], {"highway": "primary"}), ([(0, -100), (0, 0)], ROAD),
+             ([(0, 0), (-4, 0.4), (-20, 6), (-300, 12)], dict(one, name="West"))]
+    ways = run(streets, lines)[1][0]
+    west, = (w for w in ways if w[0] < 0)
+    junction, = {r for w in ways if w[0] == 1 for r in w[2]} & {r for w in ways if w[0] == 2 for r in w[2]}
+    assert west[2][0] == junction
+
+
+def test_a_street_that_ends_up_whole_on_a_one_way_street_is_left_out_and_reported():
+    """A link between the two sides of a road, whose far end moves back to a junction of the side where it begins."""
+    one, other = ({"highway": "residential", "oneway": way} for way in ("yes", "-1"))
+    streets = [(1, one, [(-200, 0), (0, 0), (200, 0)]), (2, ROAD, [(0, 0), (0, -90)]),
+               (4, other, [(-200, 8), (9, 8), (200, 8)]), (5, ROAD, [(9, 8), (9, 90)])]
+    lines = [([(-200.1, -0.3), (199.8, -0.5)], one), ([(9.2, -0.1), (0.5, 7.8)], dict(ROAD, name="Link")),
+             ([(0, 0), (0, -90)], ROAD), ([(-200, 8), (9, 8), (200, 8)], other), ([(9, 8), (9, 90)], ROAD)]
+    ways, _, _, _, rep = run(streets, lines)[1]
+    assert rep["new"] == 0 and all(w[0] > 0 for w in ways)
+    assert "opposite direction in OSM" in kinds(rep)
