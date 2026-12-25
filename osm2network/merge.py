@@ -523,6 +523,11 @@ def _bridge(tags):
             or tags.get("layer", "0") not in ("0", ""))
 
 
+def _drives(tags):
+    """May a car use this street? access=no and the like close it."""
+    return tags.get("highway") in CAR and rules.modes(tags)[0]
+
+
 def _crossing(tags):
     """A mapped way over a street: footway=crossing, and the same for cycle paths and paths (OSM wiki)."""
     return "crossing" in (tags.get("footway"), tags.get("cycleway"), tags.get("path"))
@@ -926,10 +931,15 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
             d = np.hypot(*(node_xy[close_by] - p).T)
             if d.min() <= 1.0:
                 return int(ids[close_by[d.argmin()]])
-        g, _, t = index.nearest(p[None], maxd, ok=ground)
-        if g[0] >= 0 and free and free(p, segs[g[0], :2] + t[0] * (segs[g[0], 2:] - segs[g[0], :2]), True):
-            return None
-        return attach(int(g[0]), float(t[0])) if g[0] >= 0 else None
+        ok = ground
+        while True:         # the nearest way that nothing keeps apart from it
+            g, _, t = index.nearest(p[None], maxd, ok=ok)
+            if g[0] < 0:
+                return None
+            if not free or not free(p, segs[g[0], :2] + t[0] * (segs[g[0], 2:] - segs[g[0], :2]), True):
+                return attach(int(g[0]), float(t[0]))
+            ok = ok.copy()
+            ok[g[0]] = False
 
     # the street that ends there: which way it points and whether it is a driveway. Not a bridge: a new
     # street that passes its end may lie below it
@@ -960,7 +970,9 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     walk_ends = [lines[n][k] for n, lo, hi, cum in pieces for k, at in ((0, lo == 0), (-1, hi == cum[-1]))
                  if kind[n] and at and degree[vid[n][k]] < 2 and vid[n][k] not in matched_at]
     across = blocks(walk_ends)
-    used = Counter(v for vs in vid for v in vs)
+    used = Counter(v for vs in vid for v in vs)         # other streets that end or cross at a vertex use it too
+    used.update(key for _, key in stuck.values())
+    used.update(2 * [r[2] for row in meet.values() for r in row])
 
     def place(node):
         return new_nodes[-node - 1] if node < 0 else node_xy[np.searchsorted(ids, node)]
@@ -1673,12 +1685,12 @@ def _check_intact(before, after):
 def _islands(ways, rep, new_nodes):
     """Report groups of new streets that no car can reach from the OSM network."""
     top = _Groups(ways).top
-    count = Counter(top(refs[0]) for _, tags, refs in ways if tags.get("highway") in CAR)
+    count = Counter(top(refs[0]) for _, tags, refs in ways if _drives(tags))
     if not count:
         return
     main, groups = count.most_common(1)[0][0], defaultdict(list)
     for wid, tags, refs in ways:
-        if wid < 0 and tags.get("highway") in CAR and top(refs[0]) != main:
+        if wid < 0 and _drives(tags) and top(refs[0]) != main:
             groups[top(refs[0])].append(refs)
     rep["not_connected"] = sum(map(len, groups.values()))
     for refs in groups.values():
@@ -1784,7 +1796,8 @@ def _confidence(followed, direct, s, u, line_of, user, ways, own, index, car, si
     def around(n, w):
         """Names of the other streets within 30 m or so of a line."""
         if n not in lookup:
-            cells = set(map(tuple, np.floor(s[line_of == n] / CELL).astype(int).tolist()))
+            a, b = np.searchsorted(line_of, [n, n + 1])
+            cells = set(map(tuple, np.floor(s[a:b] / CELL).astype(int).tolist()))
             near = {int(own[g]) for i, j in cells for g in index.around(i, j).tolist() if car[g]}
             lookup[n] = near
         return set().union(*(name(ways[k][1]) for k in lookup[n] if k != w))
@@ -1867,16 +1880,16 @@ def _join_gaps(ways, closed_off, ids, node_xy, new_nodes, opt, rep, blocks):
         return tags.get("highway") in CAR
 
     def is_closed(tags):
-        return _bridge(tags) or tags.get("highway") in NO_NEW_JUNCTION
+        return _bridge(tags) or tags.get("highway") in NO_NEW_JUNCTION or not _drives(tags)
 
     count = Counter()       # a street that goes on as a footpath has a real dead end for cars
     for _, tags, refs in ways:
         if "highway" in tags:
             count.update(refs[1:-1] * 2 + [refs[0], refs[-1]])
     ends = [(w, end) for w, (wid, tags, refs) in enumerate(ways) for end in (0, -1)
-            if wid < 0 and is_car(tags) and not _bridge(tags) and count[refs[end]] == 1
+            if wid < 0 and _drives(tags) and not _bridge(tags) and count[refs[end]] == 1
             and (wid, 0 if end == 0 else 1) not in closed_off]
-    found = gaps.find(ways, at, ends, opt.report_m, is_car, is_closed)
+    found = gaps.find(ways, at, ends, opt.report_m, is_car, is_closed, _drives)
     groups = _Groups(ways)
     line_of = dict(zip((w[0] for w in ways if w[0] < 0), rep["new_ways"]))
     sides = defaultdict(list)       # node -> the one-way streets there, as (way, direction)
@@ -1909,13 +1922,16 @@ def _join_gaps(ways, closed_off, ids, node_xy, new_nodes, opt, rep, blocks):
     # a way round is of no use to a street that cars may only enter, or only leave: it is a trap all the same
     found = [g for g in found if g.why is None or g.why == "around" and one_way(g) and g.target[0] != g.way]
     between = blocks([g.point for g in found if g.gap <= opt.join_m] if opt.join != "none" else [])
-    puts, extend, done = defaultdict(list), {}, set()
+    puts, extend, done, used = defaultdict(list), {}, set(), set()
+    aims = {g.node: ways[g.target[0]][2][g.target[1] + (g.target[2] > 0.5)] for g in found if g.kind == "end"}
     for g in sorted(found, key=lambda g: (g.gap, g.node)):
         w, seg, t = g.target
         refs = ways[w][2]
         if g.node in done:
             continue        # another end has found this one
         apart = groups.top(g.node) != groups.top(refs[seg])
+        if g.node in used and not apart:
+            continue        # another street has joined this end since, and cars get there now
         reason = ("not connected otherwise" if apart else
                   "one-way street" if one_way(g) else None)
         wall = "median in between" if in_median(g) else "motorway or trunk road" if \
@@ -1936,7 +1952,10 @@ def _join_gaps(ways, closed_off, ids, node_xy, new_nodes, opt, rep, blocks):
             node = -len(new_nodes)
             puts[w].append((seg + t, node))
         extend[g.way, g.end] = node
-        done.update((g.node, node))
+        done.add(g.node)
+        used.add(node)
+        if g.kind == "end" and aims.get(node) == g.node:
+            done.add(node)      # the two ends point at each other: one link joins both
         groups.join(g.node, refs[seg])
     for w in {w for w, _ in extend} | set(puts):
         wid, tags, refs = ways[w]
@@ -1964,7 +1983,7 @@ class _Groups(object):
     def __init__(self, ways):
         self.up = {}
         for _, tags, refs in ways:
-            if tags.get("highway") in CAR:
+            if _drives(tags):
                 for r in refs[1:]:
                     self.join(r, refs[0])
 

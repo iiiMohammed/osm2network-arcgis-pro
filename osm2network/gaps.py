@@ -89,11 +89,12 @@ def _within(graph, start, goals, limit):
     return None
 
 
-def find(ways, at, ends, reach, is_car, is_closed):
+def find(ways, at, ends, reach, is_car, is_closed, is_open=None):
     """Look straight ahead from every loose end.
 
     ways: [(id, tags, refs)]; at(ref): (x, y) in metres or None; ends: [(way, 0 or -1)] to look at;
-    is_car(tags): a car may use it; is_closed(tags): never join it (bridge, tunnel, motorway).
+    is_car(tags): it is a street; is_closed(tags): never join it (bridge, tunnel, motorway);
+    is_open(tags): a car may drive there, for the way round. None: every street.
     Returns a Gap for every end with something in its way within reach.
     """
     if not ends:
@@ -120,8 +121,9 @@ def find(ways, at, ends, reach, is_car, is_closed):
                 p, q = at(a), at(b)
                 if p is not None and q is not None:
                     d = math.hypot(p[0] - q[0], p[1] - q[1])
-                    graph[a].append((b, d))
-                    graph[b].append((a, d))
+                    if is_open is None or is_open(tags):
+                        graph[a].append((b, d))
+                        graph[b].append((a, d))
                     uses[a] += 1
                     uses[b] += 1
     out = []

@@ -16,7 +16,7 @@ BARRIERS = {"cable_barrier", "city_wall", "ditch", "fence", "guard_rail", "handr
             "retaining_wall", "wall"}
 RAILS = {"rail", "light_rail", "subway", "narrow_gauge", "monorail", "construction"}      # a tram runs in the street
 WATERS = {"river", "canal", "stream", "drain", "ditch", "tidal_channel"}
-AROUND_M = 200.0        # a line is seen when two nodes in a row are this close to the join
+AROUND_M = 200.0        # a line that comes this close to a join is looked at
 
 
 def kind(tags):
@@ -43,17 +43,40 @@ def read(path, places):
     dx = AROUND_M / (111320.0 * max(math.cos(math.radians(places[0][1])), 0.01))
     cells = {(math.floor(x / dx) + i, math.floor(y / dy) + j) for x, y in places for i in (-1, 0, 1) for j in (-1, 0, 1)}
     wide = 1 << 32
-    cells = np.array(sorted(i * wide + j for i, j in cells), np.int64)
+    keys = np.array(sorted(i * wide + j for i, j in cells), np.int64)
     rd, at = E._reader(path), {}
     for ids, lons, lats in rd.read_nodes(path):
         lons, lats = np.asarray(lons), np.asarray(lats)
-        near = np.isin(np.floor(lons / dx).astype(np.int64) * wide + np.floor(lats / dy).astype(np.int64), cells)
+        near = np.isin(np.floor(lons / dx).astype(np.int64) * wide + np.floor(lats / dy).astype(np.int64), keys)
         if near.any():
             at.update(zip(np.asarray(ids)[near].tolist(), zip(lons[near].tolist(), lats[near].tolist())))
-    out = []
-    for _, tags, refs in rd.read_ways(path, lambda t: kind(t) is not None):
-        what = kind(tags)
-        out += [at[a] + at[b] + (what,) for a, b in zip(refs, refs[1:]) if a in at and b in at]
+    # the outline of a large building or lake is often a relation, and its ways have no tags of their own
+    part_of = {}
+    areas = rd.read_relations(path, lambda t: t.get("type") == "multipolygon" and kind(t) in ("building", "water"))
+    for _, tags, members in areas:
+        part_of.update((ref, kind(tags)) for what, ref, _ in members if what == "way")
+    out, far = [], []
+    for wid, tags, refs in rd.read_ways(path, lambda t: kind(t) is not None, part_of):
+        what = kind(tags) or part_of[wid]
+        seen = [r in at for r in refs]
+        if what == "building" and not any(seen):
+            continue        # no wall of a building is so long that both of its ends are out of sight
+        for a, b, x, y in zip(refs, refs[1:], seen, seen[1:]):
+            if x and y:
+                out.append(at[a] + at[b] + (what,))
+            else:
+                far.append((a, b, what))
+    # a railway or a canal can pass close by between two nodes that are far away
+    ends = {r for a, b, _ in far for r in (a, b)} - set(at)
+    for ids, lons, lats in rd.read_nodes(path, ends) if ends else ():
+        at.update(zip(ids, zip(lons, lats)))
+    for a, b, what in far:
+        if a in at and b in at:
+            (x1, y1), (x2, y2) = at[a], at[b]
+            steps = int(max(abs(x1 - x2) / dx, abs(y1 - y2) / dy)) + 1
+            if any((math.floor((x1 + (x2 - x1) * k / steps) / dx), math.floor((y1 + (y2 - y1) * k / steps) / dy)) in cells
+                   for k in range(steps + 1)):
+                out.append((x1, y1, x2, y2, what))
     return out
 
 

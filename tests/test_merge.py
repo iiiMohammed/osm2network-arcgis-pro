@@ -918,3 +918,67 @@ def test_two_streets_that_point_at_one_loose_end_are_both_joined():
     assert [link[2] for link in rep["links"]] == [True, True] and rep["not_connected"] == 0
     end = next(w[2][-1] for w in ways if w[0] == 10)
     assert all(end in w[2] for w in ways if w[0] < 0)
+
+
+def test_a_street_that_ends_at_the_shape_point_of_another_new_street_stays_joined():
+    streets = [(10, ROAD, [(-200, 0), (0, 0)]), (11, ROAD, [(0, 0), (-250, -300)]), (12, ROAD, [(-200, 0), (-200, 300)])]
+    user = [([(-200, -6.9), (3.9, -6.9)], ROAD), ([(3.9, -6.9), (3.0, -4.4), (-25.2, 150)], ROAD),
+            ([(5.3, -4.4), (85.3, 71.6)], ROAD)]
+    ways, _, _, _, rep = run(streets, user, match_m=10.0)[1]
+    first, second = [set(w[2]) for w in ways if w[0] < 0]
+    assert first & second and rep["not_connected"] == 0
+
+
+def test_a_loose_end_that_another_street_joins_still_looks_for_its_own_street():
+    streets = [(10, ROAD, [(0, 0), (400, 0)]), (11, ROAD, [(0, 0), (0, -300)]), (12, ROAD, [(400, 0), (400, -300)])]
+    user = [([(100, 9), (100, 150)], ROAD), ([(104.24, 15.24), (240, 151)], ROAD)]
+    ways, _, _, _, rep = run(streets, user)[1]
+    assert sorted(link[0] for link in rep["links"] if link[2]) == [0, 1] and rep["not_connected"] == 0
+    osm_way, first, second = [set(w[2]) for w in ways if w[0] == 10 or w[0] < 0]
+    assert osm_way & first and first & second
+
+
+@pytest.mark.parametrize("closed", [{"motor_vehicle": "no"}, {"access": "no"}])
+def test_a_street_closed_to_cars_connects_nothing(closed):
+    streets = [(10, dict(ROAD, **closed), [(0, 0), (400, 0)]), (11, ROAD, [(0, 0), (0, -300)])]
+    rep = run(streets, [([(100, 8), (100, 150)], ROAD)])[1][4]
+    assert rep["links"] == [] and rep["not_connected"] == 1 and "near miss" in kinds(rep)
+
+
+def test_a_footbridge_takes_the_next_path_when_a_wall_hides_the_nearest():
+    path = {"highway": "footway"}
+    data = osm([(10, path, [(0, 0), (400, 0)]), (11, path, [(110, -50), (110, 50)])])
+    user = [([ll(104, 4), ll(104, 100)], dict(path, bridge="yes"))]
+    for walls, expected in (([], {10}), ([ll(50, 2) + ll(108, 2) + ("wall",)], {11})):
+        ways, _, _, _, rep = M.merge(*data, user, M.Options(align=False), quiet, lambda places, walls=walls: walls)
+        assert joined(ways, rep) == expected
+
+
+def osm_file(path, streets, relations=""):
+    nodes, text = {}, ""
+    for wid, tags, pts in streets:
+        text += '<way id="%d">%s%s</way>' % (
+            wid, "".join('<nd ref="%d"/>' % nodes.setdefault(p, len(nodes) + 1) for p in pts),
+            "".join('<tag k="%s" v="%s"/>' % kv for kv in tags.items()))
+    places = "".join('<node id="%d" lon="%.8f" lat="%.8f"/>' % ((k,) + ll(*p)) for p, k in nodes.items())
+    path.write_text("<osm version='0.6'>%s%s%s</osm>" % (places, text, relations))
+    return str(path)
+
+
+@pytest.mark.parametrize("half", [100, 450, 3000])
+def test_a_long_obstacle_is_seen_between_its_nodes(tmp_path, half):
+    rail = (50, {"railway": "rail"}, [(100 - half, 4), (100 + half, 4)])
+    far = (51, {"railway": "rail"}, [(-3000, 1500), (3000, 1500)])
+    path = osm_file(tmp_path / "rail.osm", [rail, far])
+    found = obstacles.read(path, [ll(100, 8)])
+    assert len(found) == 1 and obstacles.between(ll(100, 8), ll(100, 0), found) == "railway"
+
+
+@pytest.mark.parametrize("tags,kind", [({"building": "yes"}, "building"), ({"natural": "water"}, "water"),
+                                       ({"landuse": "grass"}, None)])
+def test_a_building_or_lake_that_is_a_relation_is_seen(tmp_path, tags, kind):
+    ring = (50, {}, [(80, 2), (120, 2), (120, 6), (80, 6), (80, 2)])
+    area = '<relation id="1"><member type="way" ref="50" role="outer"/><tag k="type" v="multipolygon"/>%s</relation>' % (
+        "".join('<tag k="%s" v="%s"/>' % kv for kv in tags.items()))
+    found = obstacles.read(osm_file(tmp_path / "area.osm", [ring], area), [ll(100, 8)])
+    assert obstacles.between(ll(100, 8), ll(100, 0), found) == kind

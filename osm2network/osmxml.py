@@ -7,12 +7,12 @@ import xml.etree.ElementTree as ET
 __all__ = ["read_ways", "read_nodes", "read_tagged_nodes", "read_relations"]
 
 
-def read_ways(path, keep):
-    """Yield (way_id, tags, refs) for ways where keep(tags) is true."""
+def read_ways(path, keep, ids=()):
+    """Yield (way_id, tags, refs) for ways where keep(tags) is true or whose id is in ids."""
     for _, el in ET.iterparse(path, events=("end",)):
         if el.tag == "way":
             tags = {t.get("k"): t.get("v") for t in el.iter("tag")}
-            if keep(tags):
+            if keep(tags) or int(el.get("id")) in ids:
                 refs = [int(n.get("ref")) for n in el.iter("nd")]
                 yield int(el.get("id")), tags, refs
             el.clear()
