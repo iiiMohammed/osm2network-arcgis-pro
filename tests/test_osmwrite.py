@@ -79,3 +79,16 @@ def test_input_is_never_overwritten(tmp_path):
         osmwrite.write(AMS, AMS, [], [], [])
     with pytest.raises(ValueError):
         osmwrite.write(AMS, str(tmp_path / "x.osm"), [], [], [])
+
+
+def test_input_is_not_overwritten_through_a_link(tmp_path):
+    real, link = tmp_path / "real", tmp_path / "link"
+    real.mkdir()
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("no links on this system")
+    (real / "a.osm").write_text("<osm/>")
+    with pytest.raises(ValueError, match="must not be the input"):
+        osmwrite.write(str(real / "a.osm"), str(link / "a.osm"), [], [], [])
+    assert not osmwrite.same_file(str(real / "a.osm"), str(real / "b.osm"))

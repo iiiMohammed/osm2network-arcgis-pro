@@ -4,6 +4,7 @@
 Python toolbox. Add it to a Pro project from the Catalog pane
 (Toolboxes > Add Toolbox) and run the tools from the Geoprocessing pane.
 """
+import datetime
 import importlib
 import os
 import sys
@@ -18,11 +19,11 @@ import osm2network  # noqa: E402
 from osm2network import publishing as pub, service_checks  # noqa: E402
 from osm2network import confidence, fieldmap, gaps, merge, obstacles, osmwrite, parcels, pathmatch  # noqa: E402
 from osm2network import arcgis_ops, edges, lines, od_matrix, parking, quality, routing_services, rules, stations  # noqa: E402
-from osm2network import template, traffic  # noqa: E402
+from osm2network import gps, template, traffic  # noqa: E402
 
 # Pick up code edits without restarting Pro (Refresh the toolbox in Catalog).
 for _m in (rules, edges, fieldmap, osmwrite, confidence, gaps, obstacles, parcels, pathmatch, merge, quality, stations, parking,
-           lines, traffic, template, routing_services, pub, service_checks, od_matrix, arcgis_ops):
+           lines, gps, traffic, template, routing_services, pub, service_checks, od_matrix, arcgis_ops):
     importlib.reload(_m)
 
 
@@ -109,6 +110,7 @@ class Toolbox(object):
         self.tools = [CreateOSMNetworkDataset, UpdateOSMNetworkDataset, CheckOSMNetwork, CheckOSMDataQuality,
                       MergeStreetsWithOSM, ImportOSMStations, ImportOSMTransitLines, OrderStopsAlongLines,
                       FindNearestStations, ImportParking, DriveParkAndWalk,
+                      CheckStreetsWithGPSTracks, ApplyGPSRepairs,
                       DownloadOSMExtract, ImportOSMRoads, AddOSMAttributeIndexes,
                       BuildOSMNetworkDataset, PublishOSMRoutingServices, SolveODCostMatrix]
 
@@ -172,6 +174,138 @@ class DriveParkAndWalk(object):
     def execute(self, parameters, messages):
         p = parameters
         arcgis_ops.park_and_walk(*[v.valueAsText for v in p[:5]], float(p[5].value or 10), int(p[6].value or 1))
+
+
+def _new_street_class_param():
+    p = _param("street_class", "Class of Missing Streets", "GPString", required=False)
+    p.filter.type = "ValueList"
+    p.filter.list = sorted(rules.OSRM_SPEEDS)
+    p.value = "residential"
+    return p
+
+
+def _repaired_osm_param(required):
+    p = _param("out_osm_file", "Output Repaired OSM File", "DEFile", direction="Output", required=required)
+    p.filter.list = ["pbf", "osm"]
+    return p
+
+
+def _check_osm_copy(source, target):
+    """Say on the output file why it cannot be a copy of the input file."""
+    a, b = source.valueAsText, target.valueAsText
+    if a and b:
+        if osmwrite.same_file(a, b):
+            target.setErrorMessage("Choose another file. The input file is never changed.")
+        elif a.lower().endswith(".pbf") != b.lower().endswith(".pbf"):
+            target.setErrorMessage("Use the type of the input file: .osm.pbf or .osm.")
+
+
+class CheckStreetsWithGPSTracks(object):
+    def __init__(self):
+        self.label = "Check Streets With GPS Tracks"
+        self.description = ("Compares the streets of an OSM file with recorded drives: your own GPX files or "
+                            "point layer, or the image positions of Mapillary with your own access token. "
+                            "Shows which streets drives confirm, proposes repairs, and repairs a copy of the file if you "
+                            "turn that on.")
+        self.category = "GPS Tracks"
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        osm = _osm_file_param()
+        gpx = _param("in_gpx", "Your GPS Tracks (GPX)", "DEFile", required=False)
+        gpx.multiValue = True
+        gpx.filter.list = ["gpx"]
+        points = _param("in_points", "Your Track Points (optional)", "GPFeatureLayer", required=False)
+        points.filter.list = ["Point"]
+        when = _param("time_field", "Time Field", "Field", required=False)
+        trip = _param("trip_field", "Trip Field (optional)", "Field", required=False)
+        vehicle = _param("vehicle_field", "Vehicle or Driver Field (optional)", "Field", required=False)
+        for field in (when, trip, vehicle):
+            field.parameterDependencies = [points.name]
+        token = _param("mapillary_token", "Mapillary Access Token (optional)", "GPStringHidden", required=False)
+        extent = _param("mapillary_extent", "Mapillary Extent (optional)", "GPExtent", required=False)
+        since = _param("oldest_date", "Oldest Track Date", "GPDate", required=False)
+        since.value = datetime.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0) - datetime.timedelta(730)
+        least = _param("min_drives", "Fewest Drives for a Repair", "GPLong", required=False)
+        least.filter.type = "Range"
+        least.filter.list = [2, 5]
+        least.value = 2
+        streets = _param("out_streets", "Output Driven Streets (optional)", "DEFeatureClass", direction="Output",
+                         required=False)
+        repairs = _param("out_repairs", "Output Proposed Repairs (optional)", "DEFeatureClass", direction="Output",
+                         required=False)
+        repair = _param("repair_streets", "Repair the Streets", "GPBoolean", required=False)
+        repair.value = False
+        out = _repaired_osm_param(False)
+        cls = _new_street_class_param()
+        out.enabled = cls.enabled = False
+        return [osm, gpx, points, when, trip, vehicle, token, extent, since, least, streets, repairs, repair, out, cls]
+
+    def updateParameters(self, parameters):
+        p = {q.name: q for q in parameters}
+        for name in ("time_field", "trip_field", "vehicle_field"):
+            p[name].enabled = bool(p["in_points"].value)
+        p["mapillary_extent"].enabled = bool(p["mapillary_token"].value)
+        p["out_osm_file"].enabled = p["street_class"].enabled = bool(p["repair_streets"].value)
+
+    def updateMessages(self, parameters):
+        p = {q.name: q for q in parameters}
+        own = p["in_gpx"].value or p["in_points"].value
+        if p["in_osm_file"].value and not own and not p["mapillary_token"].value:
+            p["in_gpx"].setErrorMessage("Give your own GPS tracks, a Mapillary access token, or both.")
+        if p["in_points"].value and not p["time_field"].value:
+            p["time_field"].setErrorMessage("Choose the field with the date and time of the points.")
+        if p["repair_streets"].value:
+            if not p["out_osm_file"].value:
+                p["out_osm_file"].setErrorMessage("Choose the file for the repaired copy, or turn off Repair the Streets.")
+            _check_osm_copy(p["in_osm_file"], p["out_osm_file"])
+            if not own and p["mapillary_token"].value:
+                p["repair_streets"].setWarningMessage(
+                    "Repairs need your own GPS tracks. Proposals that rest on Mapillary only are listed for "
+                    "correction in OpenStreetMap.")
+
+    def execute(self, parameters, messages):
+        p = {q.name: q for q in parameters}
+        box, extent, token = None, p["mapillary_extent"].value, (p["mapillary_token"].valueAsText or "").strip()
+        if token and extent:
+            if extent.spatialReference and extent.spatialReference.name not in ("", "Unknown"):
+                extent = extent.projectAs(arcpy.SpatialReference(4326))
+            box = (extent.XMin, extent.YMin, extent.XMax, extent.YMax)
+        points = None
+        if p["in_points"].value:
+            points = (p["in_points"].value,) + tuple(
+                p[name].valueAsText or None for name in ("time_field", "trip_field", "vehicle_field"))
+            if not points[1]:
+                raise arcpy.ExecuteError("Choose the field with the date and time of the track points.")
+        arcgis_ops.check_with_gps(
+            p["in_osm_file"].valueAsText, [str(f) for f in p["in_gpx"].values or []], token or None, box,
+            p["oldest_date"].value, p["out_streets"].valueAsText, p["out_repairs"].valueAsText,
+            p["out_osm_file"].valueAsText if p["repair_streets"].value else None,
+            p["street_class"].valueAsText or "residential", points, p["min_drives"].value or 2)
+
+
+class ApplyGPSRepairs(object):
+    def __init__(self):
+        self.label = "Apply GPS Repairs"
+        self.description = ("Writes a copy of an OSM file with the proposed repairs that you accept. Select or filter "
+                            "the proposals of Check Streets With GPS Tracks first.")
+        self.category = "GPS Tracks"
+        self.canRunInBackground = True
+
+    def getParameterInfo(self):
+        osm = _osm_file_param()
+        repairs = _param("in_repairs", "Proposed Repairs", "GPFeatureLayer")
+        repairs.filter.list = ["Polyline"]
+        out = _repaired_osm_param(True)
+        cls = _new_street_class_param()
+        return [osm, repairs, out, cls]
+
+    def updateMessages(self, parameters):
+        _check_osm_copy(parameters[0], parameters[2])
+
+    def execute(self, parameters, messages):
+        p = parameters
+        arcgis_ops.apply_gps_repairs(p[0].valueAsText, p[1].value, p[2].valueAsText, p[3].valueAsText or "residential")
 
 
 class DownloadOSMExtract(object):

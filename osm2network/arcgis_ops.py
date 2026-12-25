@@ -4,6 +4,7 @@ Each public function maps to one geoprocessing tool and can also be called
 from a Python window or a standalone script run with ArcGIS Pro's Python.
 """
 from contextlib import contextmanager, nullcontext
+import datetime
 import json
 import math
 import os
@@ -12,6 +13,8 @@ import shutil
 import tempfile
 import time
 import urllib.request
+from xml.etree import ElementTree
+import zlib
 
 import arcpy
 import numpy as np
@@ -26,6 +29,7 @@ from . import publishing as P
 from . import service_checks
 from . import routing_services as R
 from . import rules
+from . import gps
 from . import signposts as G
 from . import lines as L
 from . import stations as S
@@ -1858,6 +1862,185 @@ def import_parking(osm_file, out_parking, own=None, name_field=None, capacity_fi
                          % (lost, K.REACH_M))
     _msg("%d parking places written to %s" % (len(lots), out_parking))
     return len(lots)
+
+
+# ---------------------------------------------------------------------------
+# GPS tracks (see gps.py)
+# ---------------------------------------------------------------------------
+
+DRIVEN_FIELDS = [
+    ("status", "TEXT", 32, "What the drives show"),
+    ("drives", "LONG", None, "Drives in a permitted direction"),
+    ("against", "LONG", None, "Drives against the direction"),
+    ("own", "LONG", None, "Drives in your tracks"),
+    ("mapillary", "LONG", None, "Drives in Mapillary"),
+    ("last_drive", "DATE", None, "Day of the last drive"),
+    ("osm_id", "DOUBLE", None, "OSM way id"),
+    ("highway", "TEXT", 32, "Street class"),
+    ("name", "TEXT", 255, "Name"),
+]
+REPAIR_FIELDS = [
+    ("kind", "TEXT", 32, "Repair (wrong direction, missing link or missing street)"),
+    ("source", "TEXT", 16, "Tracks that support it (own or Mapillary)"),
+    ("sure", "SHORT", None, "Nothing speaks against it"),
+    ("note", "TEXT", 64, "What speaks against it"),
+    ("drives", "LONG", None, "Drives along the line"),
+    ("back", "LONG", None, "Drives the other way"),
+    ("last_drive", "DATE", None, "Day of the last drive"),
+    ("osm_id", "DOUBLE", None, "OSM way id"),
+    ("name", "TEXT", 255, "Name"),
+    ("edit_url", "TEXT", 255, "Place in the OpenStreetMap editor"),
+]
+MAPILLARY_CREDIT = "Positions of Mapillary images (https://www.mapillary.com), CC BY-SA 4.0"
+
+
+def _edit_url(osm_id, coords):
+    """The way in the OpenStreetMap editor, or the place when the street is not in OpenStreetMap."""
+    if osm_id and osm_id > 0:
+        return "https://www.openstreetmap.org/edit?way=%d" % osm_id
+    return "https://www.openstreetmap.org/edit#map=19/%.6f/%.6f" % coords[len(coords) // 2][::-1]
+
+
+def _write_lines(path, fields, rows, credit):
+    wgs84 = arcpy.SpatialReference(4326)
+    _new_points_or_lines(path, "POLYLINE", fields)
+    with arcpy.da.InsertCursor(path, [f[0] for f in fields] + ["SHAPE@"]) as cur:
+        for values, coords in rows:
+            values = [v[:f[2]] if isinstance(v, str) else v for v, f in zip(values, fields)]
+            cur.insertRow(values + [arcpy.Polyline(arcpy.Array([arcpy.Point(*c) for c in coords]), wgs84)])
+    if credit:
+        try:
+            about = arcpy.metadata.Metadata(path)
+            about.credits = credit
+            about.save()
+        except Exception:       # an enterprise geodatabase may refuse it; the message names the source too
+            arcpy.AddWarning("Name the source when you share %s: %s" % (path, credit))
+
+
+GPS_ERRORS = (ValueError, OSError, zlib.error, ElementTree.ParseError)
+
+
+def _file_error(e):
+    """The error of a file that is missing, cut off or not what it should be, as a tool error."""
+    if isinstance(e, (zlib.error, ElementTree.ParseError)):
+        return arcpy.ExecuteError("The OSM file is damaged or incomplete (%s). Download it again." % e)
+    return arcpy.ExecuteError(str(e))
+
+
+def check_with_gps(osm_file, gpx=(), token=None, box=None, since=None, out_streets=None, out_repairs=None, out_osm=None,
+                   highway="residential", points=None, least=gps.DRIVES):
+    """Compare the streets of an OSM file with drives, and with out_osm write a repaired copy.
+
+    gpx: GPX files. token: the user's own Mapillary client token. box: (west, south, east, north) for Mapillary.
+    points: (point layer, time field, trip field or None, vehicle field or None) of the user's own track points.
+    least: the number of drives that a proposal needs. since: datetime of the oldest track to use.
+    Only repairs that the user's own tracks support are applied. Returns the report.
+    """
+    if not (gpx or token or points):
+        raise arcpy.ExecuteError("Give your own GPS tracks, a Mapillary access token, or both.")
+    oldest = (since if since.tzinfo else since.replace(tzinfo=datetime.timezone.utc)).timestamp() if since else None
+
+    def tick(k, n):
+        if k % 20 == 0:
+            arcpy.SetProgressorLabel("Reading Mapillary: tile %d of %d" % (k + 1, n))
+    try:
+        tracks = []
+        if gpx:
+            _progress("Reading your GPS tracks")
+            tracks += gps.read_gpx(gpx, oldest, log=_msg)
+        if points:
+            _progress("Reading your track points")
+            tracks += gps.read_points(_point_rows(*points), oldest, log=_msg)
+        if token:
+            _progress("Reading the image positions of Mapillary")
+            tracks += gps.read_mapillary(box or gps.area(osm_file), token, oldest, log=_msg, tick=tick)
+            _msg(MAPILLARY_CREDIT)
+        _progress("Comparing the drives with the streets")
+        streets, repairs, rep = gps.check(osm_file, tracks, log=_msg, least=least)
+    except GPS_ERRORS as e:
+        raise _file_error(e) from None
+    if not rep["by_car"]:
+        arcpy.AddWarning("None of the %d recordings in the area is a drive by car. A recording needs times, and a tenth "
+                         "of it at 25 km/h or more." % rep["recordings"])
+    else:
+        _msg("%(drives)d drives, %(km).0f km by car: %(with_pct).1f%% on a street in its direction, %(against_pct).1f%% "
+             "against it, %(off_pct).1f%% away from every street" % rep)
+        _msg("Driven: %.0f of %.0f km of streets (%.1f%%). A street without a drive is not wrong, it is only not confirmed."
+             % (rep["driven_km"], rep["street_km"], 100 * rep["driven_km"] / rep["street_km"]))
+    credit = MAPILLARY_CREDIT if token else None
+    if out_streets:
+        _write_lines(out_streets, DRIVEN_FIELDS, [
+            ([r[k] for k in ("status", "drives", "against", "own", "mapillary", "last")]
+             + [float(r["osm_id"]), r["highway"], r["name"]], r["coords"]) for r in streets], credit)
+    if out_repairs:
+        _write_lines(out_repairs, REPAIR_FIELDS, [
+            ([r.kind, r.source, int(r.sure), r.note, r.drives, r.back, r.last, r.osm_id and float(r.osm_id), r.name,
+              _edit_url(r.osm_id, r.coords)], r.coords) for r in repairs], credit)
+    for kind in (gps.REVERSE, gps.LINK, gps.STREET):
+        got = [r for r in repairs if r.kind == kind]
+        _msg("Proposed, %s: %d lines, %d of them sure" % (kind, len(got), sum(r.sure for r in got)))
+    if out_osm:
+        rep["applied"] = _repair(osm_file, out_osm, [r for r in repairs if r.sure], highway)
+    return rep
+
+
+def _in_wgs84(layer):
+    """Cursor options that read a layer in WGS 84, also from another datum."""
+    wgs84 = arcpy.SpatialReference(4326)
+    about = arcpy.Describe(layer)
+    source = about.spatialReference
+    if source is None or source.name == "Unknown":
+        raise arcpy.ExecuteError("%s has no coordinate system. Run Define Projection first." % layer)
+    # an old datum has many transformations, each for its own region
+    change = arcpy.ListTransformations(source, wgs84, about.extent)
+    return {"spatial_reference": wgs84, "datum_transformation": change[0] if change else None}
+
+
+def _point_rows(layer, when, trip=None, vehicle=None):
+    """(time, longitude, latitude, trip, vehicle) of the points of a layer."""
+    extra = [f for f in (trip, vehicle) if f]
+    with arcpy.da.SearchCursor(layer, [when, "SHAPE@X", "SHAPE@Y"] + extra, **_in_wgs84(layer)) as cur:
+        for row in cur:
+            more = dict(zip(extra, row[3:]))
+            yield row[0], row[1], row[2], more.get(trip), more.get(vehicle)
+
+
+def _repair(osm_file, out_osm, repairs, highway):
+    own = [r for r in repairs if r.source == gps.OWN]
+    if len(own) < len(repairs):
+        arcpy.AddWarning("%d proposals rest on Mapillary only and were not applied: its terms do not allow use in "
+                         "connection with route guidance. They do allow editing OpenStreetMap: open edit_url, correct "
+                         "the street there, and use a newer OSM file." % (len(repairs) - len(own)))
+    _progress("Writing the repaired OSM file")
+    try:
+        done = gps.apply_repairs(osm_file, out_osm, own, highway, log=lambda *_: None, warn=arcpy.AddWarning)
+    except GPS_ERRORS as e:
+        raise _file_error(e) from None
+    _msg("Repaired: %s. Wrote %s. Use it as the OSM file of Create or Update OSM Network Dataset."
+         % (", ".join("%s %d" % kv for kv in sorted(done.items())) or "nothing", out_osm))
+    return done
+
+
+def apply_gps_repairs(osm_file, proposals, out_osm, highway="residential"):
+    """Write a copy of an OSM file with the proposals of a layer. A selection or definition query of the layer counts."""
+    names = ["kind", "source", "drives", "back", "osm_id", "name"]
+    if not has_fields(proposals, names):
+        raise arcpy.ExecuteError("Use the Output Proposed Repairs of Check Streets With GPS Tracks.")
+    found = []
+    with arcpy.da.SearchCursor(proposals, names + ["SHAPE@"], **_in_wgs84(proposals)) as cur:
+        for kind, source, drives, back, osm_id, name, shape in cur:
+            if shape is None:
+                continue
+            shape = shape.densify("ANGLE", 1.0, 0.1) if getattr(shape, "hasCurves", False) else shape
+            for part in shape:      # merged proposals have several parts
+                coords = [(p.X, p.Y) for p in part if p]
+                if len(coords) < 2:
+                    continue
+                found.append(gps.Repair(kind, source, coords, drives=drives or 0, back=back or 0, name=name, joins=1,
+                                        osm_id=None if osm_id is None else int(osm_id)))
+    if not found:
+        raise arcpy.ExecuteError("The layer has no proposals.")
+    return _repair(osm_file, out_osm, found, highway)
 
 
 PARK_FIELDS = [

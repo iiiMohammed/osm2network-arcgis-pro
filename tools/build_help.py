@@ -29,6 +29,7 @@ DATATYPES = {
     "DEFeatureClass": "Feature Class", "DENetworkDataset": "Network Dataset",
     "GPString": "String", "GPStringHidden": "String Hidden", "GPBoolean": "Boolean",
     "GPLong": "Long", "GPDouble": "Double", "GPFeatureLayer": "Feature Layer", "GPValueTable": "Value Table", "Field": "Field",
+    "GPExtent": "Extent", "GPDate": "Date",
     "GPSpatialReference": "Spatial Reference",
 }
 
