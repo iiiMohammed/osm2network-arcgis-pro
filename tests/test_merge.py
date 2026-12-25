@@ -673,6 +673,14 @@ def test_the_confidence_model_learns_which_signs_say_something():
     assert confidence.learn(levels[:0])[0] == confidence.PRIOR
 
 
+def test_a_long_line_on_a_street_is_surer_than_a_short_one_as_far_off():
+    streets = [(k, {"highway": "residential"}, [(0, 100 * k), (400, 100 * k)]) for k in range(1, 42)]
+    user = [([(0, 100 * k + 1), (400, 100 * k + 1)], {"highway": "residential"}) for k in range(1, 40)]
+    user += [([(0, 4007), (400, 4007)], {"highway": "residential"}), ([(200, 4107), (220, 4107)], {"highway": "residential"})]
+    sure = run(streets, user, match_m=10.0)[1][4]["confidence"]
+    assert sure[39] > sure[40]
+
+
 def test_a_street_beside_a_known_one_is_unsure_and_changes_no_name():
     # many lines teach the model what a match looks like; the last one is a new street drawn 9 m beside A
     streets = [(k, {"highway": "residential", "name": "S%d" % k}, [(0, 100 * k), (400, 100 * k)]) for k in range(1, 40)]
@@ -1116,6 +1124,49 @@ def test_the_last_metres_keep_the_direction_of_the_street(back):
 def test_the_last_metres_are_added_also_where_something_else_meets_the_street(street, extra):
     ways, rep, _ = short_side(street, extra=extra)
     assert joined(ways, rep) >= {2, 5} and 1 not in joined(ways, rep)
+
+
+@pytest.mark.parametrize("access,new", [("no", 1), ("yes", 0)])
+def test_a_way_closed_to_cars_does_not_count_as_the_last_metres(access, new):
+    one = {"highway": "primary", "oneway": "yes"}
+    streets = [(1, one, [(0, -8), (200, -8), (400, -8)]), (2, one, [(400, 8), (216, 8), (0, 8)]),
+               (5, ROAD, [(200, 300), (200, 16)]),
+               (6, {"highway": "service", "access": access}, [(200, 16), (216, 16), (216, 8)])]
+    user = [([(0, 0), (200, 0)], {"highway": "primary"}), ([(200, 0), (400, 0)], {"highway": "primary"}),
+            ([(200, 300), (200, 0)], ROAD)]
+    ways, _, _, _, rep = run(streets, user)[1]
+    assert rep["new"] == new and 1 not in joined(ways, rep)
+
+
+def test_a_new_street_that_joins_in_the_last_metres_keeps_its_junction():
+    one = {"highway": "primary", "oneway": "yes"}
+    streets = [(1, one, [(0, -8), (200, -8), (400, -8)]), (2, one, [(400, 8), (203, 8), (0, 8)]),
+               (5, ROAD, [(200, 300), (200, 20)])]
+    user = [([(0, 0), (200, 0)], {"highway": "primary"}), ([(200, 0), (400, 0)], {"highway": "primary"}),
+            ([(200, 300), (200, 12), (200, 0)], ROAD), ([(200, 12), (330, 60), (330, 200)], ROAD)]
+    ways = run(streets, user)[1][0]
+    new = [set(w[2]) for w in ways if w[0] < 0]
+    assert len(new) == 2 and new[0] & new[1]
+
+
+@pytest.mark.parametrize("whole", [False, True])
+@pytest.mark.parametrize("w", [8, 14])
+@pytest.mark.parametrize("line", [[(200, 300), (200, 0), (200, -300)], [(200, 300), (200, -300)]])
+def test_one_line_across_a_divided_road_crosses_it_also_where_osm_knows_one_side(whole, w, line):
+    one = {"highway": "primary", "oneway": "yes"}
+    streets = [(1, one, [(0, -w), (200, -w), (400, -w)]), (2, one, [(400, w), (200, w), (0, w)]),
+               (5, ROAD, [(200, 300), (200, w)])]
+    road = [[(0, 0), (200, 0), (400, 0)]] if whole else [[(0, 0), (200, 0)], [(200, 0), (400, 0)]]
+    ways, _, _, _, rep = run(streets, [(r, {"highway": "primary"}) for r in road] + [(line, ROAD)])[1]
+    assert joined(ways, rep) >= {1, 2}
+
+
+def test_a_layer_without_a_line_of_even_number_does_not_stop_the_merge():
+    # only the second line lies near a street, 2 m off, and is long enough to ask for a local shift
+    rep = M.merge(*osm([(10, ROAD, [(0, 0), (3000, 0)])]),
+                  [([ll(0, 5000), ll(3, 5000)], {"highway": "footway"}), ([ll(0, 2), ll(3000, 2)], ROAD)],
+                  M.Options(), quiet)[4]
+    assert rep["renamed"] == 0
 
 
 def test_the_last_metres_open_no_junction_on_a_trunk_road():

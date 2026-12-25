@@ -265,7 +265,7 @@ def _local_shift(samples, dirs, line, index, opt, ok):
 
     half = line % 2 == 0
     before = distance(None, ~half)
-    if before[0] < 0.7:
+    if before[0] < 0.7 or not half.any():
         return None
     after = distance(_fit_bend(samples[half], dirs[half], index, ok), ~half)
     if after[0] > 0.7 * before[0] or after[1] > 0.85 * before[1]:
@@ -1036,7 +1036,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
         """Do cars get from OSM segment seg near p to the road of segment g within the width of a divided road?"""
         near = index.around(*np.floor(p / CELL).astype(int).tolist(), 2)
         links = defaultdict(list)       # node -> [(neighbour, metres)]
-        for h in near[car[near]].tolist():
+        for h in (h for h in near[car[near]].tolist() if _drives(ways[own[h]][1])):
             for a, b in (sp[h], sp[h][::-1]):
                 links[int(a)].append((int(b), float(index.len[h])))
         goal = set(sp[own == own[g]].ravel().tolist())
@@ -1081,7 +1081,9 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
         path += [(cum[k], q[k], vs[k]) for k in mid]
         path += [(hi, _at(q, cum, hi), vs[-1] if hi == cum[-1] else None)]
         over = _bridge(tags)
-        if not over and not kind[n] and hi - lo <= opt.divided_major_m and (path[0][2] is None) != (path[-1][2] is None):
+        lone = not meet[piece] and all(used[vs[k]] < 2 for k in mid)        # no other new street joins in between
+        if not over and not kind[n] and lone and hi - lo <= opt.divided_major_m and (
+                (path[0][2] is None) != (path[-1][2] is None)):
             # the end of a known street: is it only the way from the side of a divided road to the user's one line?
             (pos, stop, _), (_, end, v) = path[::1 if path[0][2] is None else -1][::len(path) - 1]
             along = (end - stop) / max(float(np.hypot(*(end - stop))), 1e-9)
@@ -1154,6 +1156,9 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                     c for c in cuts if join[n][c[1]] and joinable[c[1]]
                     and (c[0] - lo if side == 0 else hi - c[0]) <=
                     (opt.divided_major_m if c[1] in halves else 15.0)]
+                if v is None and near:      # it goes on from its known part, which may have reached a street just before
+                    c = min(near) if side == 0 else max(near)
+                    near = [c] if abs(c[0] - item[0]) < index.nearest(item[1][None], SIDE_M, ok=join[n] & joinable)[1][0] else []
                 if near:
                     c = max(near) if side == 0 else min(near)
                     # a short line may be the link between the two sides itself: then it crosses nothing before its end
@@ -1245,7 +1250,8 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
             rep["new"] += 1
             rep["new_km"] += (hi - lo) / 1000
 
-    pairs = _confidence(followed, first_match, all_s, all_u, line_of, user, ways, own, index, car, max(spread, 3.0) / 3)
+    pairs = _confidence(followed, first_match, all_s, all_u, line_of, user, ways, own, index, car, max(spread, 3.0) / 3,
+                        opt.step_m)
     weak = _weak(pairs, parts, opt, rep)
     silent = centre | {n for n, u in enumerate(unknown) if u}       # their direction is not the user's word
     _one_way_ahead(added, ways, own, sp, ids, index, car, flow, node_xy, new_nodes, unknown, rep)
@@ -1886,7 +1892,7 @@ def _other_side(part, lo, hi, tags, ways, own, index, ok, flow, opt):
     return "-1" if along[0] > 0 else "yes"
 
 
-def _confidence(followed, direct, s, u, line_of, user, ways, own, index, car, sigma):
+def _confidence(followed, direct, s, u, line_of, user, ways, own, index, car, sigma, step_m):
     """[(user line, OSM way position, points, probability that the line is that street)] for the lines on a street.
 
     The model is learned from these pairs and, for a sample of the lines, the other streets beside them.
@@ -1924,11 +1930,14 @@ def _confidence(followed, direct, s, u, line_of, user, ways, own, index, car, si
             x, y = name(mine), name(theirs)
             c, e = step(mine), step(theirs)
             near = rival[rows[a:b]]
-            out.append((int(np.searchsorted((sigma, 2 * sigma, 3 * sigma), d)), int(np.searchsorted((5, 12), t)),
-                        int(np.searchsorted((0.05, 0.3), 1 - float(beside[rows[a:b]].mean()))),
+            far = int(np.searchsorted((sigma, 2 * sigma, 3 * sigma, 5 * sigma), d))
+            out.append((far, int(np.searchsorted((5, 12), t)),
+                        # a line that is far off is not beside the street either: that counts once
+                        -1 if far > 2 else int(np.searchsorted((0.05, 0.3), 1 - float(beside[rows[a:b]].mean()))),
                         -1 if not x or not y else 0 if x & y else 2 if x & around(n, w) else 1,
                         -1 if c is None or e is None else min(abs(c - e), 2),
-                        2 if (near == 2).mean() > 0.5 else 1 if (near > 0).mean() > 0.5 else 0))
+                        2 if (near == 2).mean() > 0.5 else 1 if (near > 0).mean() > 0.5 else 0,
+                        3 - int(np.searchsorted((25.0, 80.0, 200.0), (b - a) * step_m, "right"))))
             keys.append((n, w, b - a))
         return np.array(out, int).reshape(-1, len(confidence.SIGNS)), keys
 

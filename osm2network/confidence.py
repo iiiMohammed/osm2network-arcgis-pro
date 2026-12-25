@@ -10,12 +10,13 @@ import numpy as np
 
 # sign -> (m, u) per level, best level first: where the learning starts, and what stays when a layer is small
 START = {
-    "distance": ((0.68, 0.27, 0.04, 0.01), (0.05, 0.10, 0.15, 0.70)),       # in standard deviations of the drawing: 1, 2, 3
+    "distance": ((0.68, 0.26, 0.04, 0.015, 0.005), (0.05, 0.10, 0.10, 0.15, 0.60)),     # deviations of the drawing: 1, 2, 3, 5
     "angle": ((0.80, 0.17, 0.03), (0.45, 0.30, 0.25)),                      # degrees: 5, 12
     "along": ((0.90, 0.08, 0.02), (0.40, 0.30, 0.30)),                      # share of the line beside the street: 0.95, 0.7
     "name": ((0.90, 0.09, 0.01), (0.10, 0.60, 0.30)),                       # the same, another, that of a street close by
     "class": ((0.70, 0.22, 0.08), (0.35, 0.35, 0.30)),                      # the same, one step apart, more
     "alone": ((0.96, 0.03, 0.01), (0.30, 0.20, 0.50)),                      # no other line, this one is closer, the other is
+    "length": ((0.20, 0.25, 0.30, 0.25), (0.05, 0.10, 0.25, 0.60)),         # metres side by side: 200, 80, 25
 }
 SIGNS = tuple(START)
 PRIOR = 0.9

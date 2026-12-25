@@ -348,7 +348,7 @@ How it decides:
   street already stops in the middle of a divided road, and never meets
   a bridge, a tunnel, a motorway or a trunk road. The end of your own motorway or trunk road is only
   suggested too. A wall, building, railway or water that
-  OpenStreetMap has in between stops the join, and `reason` names it. Ends within 3 m of a street count as
+  OpenStreetMap has in between stops the join, and `reason` names it for gaps up to 10 m. Ends within 3 m of a street count as
   drawn on it and are always joined. Many walls are not in OpenStreetMap,
   so look at the joins before you rely on them.
 - **Your Land Parcels** makes this safer where you have them. Choose the field with the land use, and check
@@ -366,8 +366,8 @@ How it decides:
   too, so nothing is joined there without a land use. A passage without a path, in OpenStreetMap or in your
   layer, is listed as `passage without a path`; no path is added by itself. The parcels must lie in the
   right place on OpenStreetMap: the tool does not move them.
-- Every match with an OpenStreetMap street gets a probability from the distance, the angle, the name, the
-  class and your other lines. The tool learns from your layer what each sign is worth. Below 50% your name
+- Every match with an OpenStreetMap street gets a probability from the distance, the angle, the length, the
+  name, the class and your other lines. The tool learns from your layer what each sign is worth. Below 50% your name
   and speed are not used, and the place is in the review points.
 - One line in the middle of a divided road stands for both sides. The U-turns of OpenStreetMap stay. A new
   street that ends on that line is joined to the side it comes from, so that it opens no median, and the

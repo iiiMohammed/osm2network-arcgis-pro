@@ -325,7 +325,8 @@ TOOLS = {
             "passage stops cars only, and a street stops nobody. Across a parcel without a known use a join is only "
             "suggested. A passage without a path is in the review points.",
             "The tool works out how likely each match with an OpenStreetMap street is, from the distance, the angle, the "
-            "name, the class and your other lines. A match below 50% gives OpenStreetMap neither a name nor a speed, and "
+            "length, the name, the class and your other lines. A match below 50% gives OpenStreetMap neither a name "
+            "nor a speed, and "
             "is in the review points.",
             "When you choose your layer, the tool proposes which field holds the name, class, direction and speed "
             "limit, and what your values mean in OpenStreetMap. Check both tables before you run it. Values without "
