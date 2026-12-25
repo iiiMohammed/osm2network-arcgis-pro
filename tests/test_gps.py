@@ -945,12 +945,16 @@ def test_speeds_are_right_far_north_of_the_middle_of_the_file(tmp_path):
     assert x[1][0] - x[0][0] == pytest.approx(111.32 * math.cos(math.radians(70.5)), rel=0.01)
 
 
-def test_a_dead_end_behind_a_barrier_is_not_joined_to_the_street_that_was_passed_before(tmp_path):
-    route = [(110, 300), (900, 300), (900, 0), (550, 0), (550, 288), (549, 288), (549, 0), (110, 0)]
+@pytest.mark.parametrize("gap", [12, 2])
+def test_a_dead_end_behind_a_barrier_is_not_joined_to_the_street_that_was_passed_before(tmp_path, gap):
+    route = [(110, 300), (900, 300), (900, 0), (550, 0), (550, 300 - gap), (549, 300 - gap), (549, 0), (110, 0)]
     ways = {9: ([9, 29], {"highway": "residential"})}
     path = town(tmp_path / "a.osm", ways.items())
     _, repairs, _ = gps.check(path, [drive(route, d) for d in (0, 1, 2)], **quiet)
-    assert [(r.kind, r.joins) for r in repairs] == [(gps.STREET, 1)]
+    assert [(r.kind, r.joins, r.sure) for r in repairs] == [(gps.STREET, 1, True)]
+    ways = applied(tmp_path, path, *repairs).values()
+    made, = [set(w[2]) for w in ways if w[0] < 0]
+    assert len(made.intersection(*[{n for w in ways if w[0] > 0 for n in w[2]}])) == 1
 
 
 def test_the_one_way_part_of_a_street_with_one_end_is_not_sure(tmp_path):
@@ -980,3 +984,13 @@ def test_repairs_far_north_of_the_middle_of_the_file_join_up_to_ten_metres(tmp_p
     r = gps.Repair(gps.STREET, gps.OWN, [(46.0 + 9 / k, 70.505), (46.02 - 9 / k, 70.505)], drives=2, back=2)
     gps.apply_repairs(str(path), str(tmp_path / "b.osm"), [r], log=lambda *_: None, warn=told.append)
     assert not told
+
+
+@pytest.mark.parametrize("aside, note", [(0.0, None), (5.0, gps.CARRIAGEWAY)])
+def test_the_side_of_a_drive_is_right_on_a_long_straight_street(tmp_path, aside, note):
+    path = town(tmp_path / "a.osm", {9: ([50, 51], {"highway": "tertiary", "oneway": "yes"})}.items(),
+                {50: (100, 900), 51: (1100, 900)}.items())
+    wave = [(1090 - 12.5 * k, 900 + aside + (0.7 * (k % 3) - 0.7)) for k in range(78)]
+    tracks = [gps.Track(gps.OWN, None, [(1.79e9 + d * 86400 + k, *at(*p)) for k, p in enumerate(wave)]) for d in (0, 1)]
+    _, repairs, _ = gps.check(path, tracks, **quiet)
+    assert [(r.osm_id, r.note) for r in repairs if r.kind == gps.REVERSE] == [(9, note)]

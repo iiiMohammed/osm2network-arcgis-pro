@@ -606,8 +606,8 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
 
   | Fewest drives | Turned directions found | Wrong ones | Removed streets found | Lines more than 10 m off |
   |---|---|---|---|---|
-  | 2 | 112 | 8 | 109 | 18 of 193 |
-  | 3 | 53 | 4 | 55 | 11 of 102 |
+  | 2 | 112 | 8 | 109 | 17 of 192 |
+  | 3 | 53 | 4 | 54 | 12 of 102 |
   | 4 | 31 | 1 | 34 | 8 of 64 |
   | 5 | 23 | 1 | 22 | 7 of 45 |
 - **On a street.** A step is on a street within 18 m and 30 degrees, in a permitted direction. Only when
@@ -619,7 +619,7 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   up to 40 m away. Motorways, trunk roads and their links get no new junction.
 - **Missing street.** Two drives or more follow the same line for 60 m, mostly more than 20 m from every
   street. The line lies in the middle of the drives. An end joins the street there only when two drives go on
-  from one to the other, because the new street may pass over it or end at a barrier. It joins no motorway, trunk road, link of these, bridge or tunnel. Points more than 60 m apart do not count here or for links: the car may have turned
+  from one to the other, because the new street may pass over it or end at a barrier. Otherwise the line ends more than 10 m from it. It joins no motorway, trunk road, link of these, bridge or tunnel. Points more than 60 m apart do not count here or for links: the car may have turned
   between them.
 - **Sure or not.** `sure` is 0, and `note` says why, in these cases:
   - OSM has roadworks there, or all drives are of one Mapillary user.
@@ -633,8 +633,9 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
     whether it runs over or under it.
   - The one-way street is a motorway, trunk, primary or secondary road, the drives lie more than 3 m to one side of
     it, or a street closed to cars runs beside it. The drives may then have been on its other carriageway. A missing
-    carriageway about 5 m away can still go unnoticed.
-  - A street beside the new one was edited in OpenStreetMap after the last drive, so it may have been moved.
+    carriageway up to about 7 m away can still go unnoticed.
+  - A street beside the new one was edited in OpenStreetMap after the last drive, so it may have been moved. OSM
+    keeps the time of the points apart: a street that was only moved is not noticed.
   - Fewer than two of the drives reached 25 km/h there in a recording that has a twentieth of its steps at 40 km/h
     or more. They may have been walks or bicycle rides.
   - The new street meets no street, or only one at one end, unless three drives or more used it in both directions.

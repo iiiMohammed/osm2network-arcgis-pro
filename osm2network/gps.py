@@ -807,7 +807,8 @@ def _directions(net, st, ways, against, part, dist, mine, source, known, works, 
             spot = net.along[s] + part[k] * net.index.len[s]        # the middle of a step that may be longer than a cell
             dirs[net.way[e]].append(st.dir[k])
             off = net.index.s[s, :2] - st.mid[k]
-            aside[net.way[e]][d].append(st.dir[k][0] * off[1] - st.dir[k][1] * off[0])
+            ahead = net.index.dir[s] * (1 if net.index.dir[s] @ st.dir[k] > 0 else -1)     # steadier than the heading of a step
+            aside[net.way[e]][d].append(ahead[0] * off[1] - ahead[1] * off[0])
             for c in range(int(max(0.0, spot - st.len[k] / 2) // 25), int((spot + st.len[k] / 2) // 25) + 1):
                 cells[e, c].add(d)
             if st.fast[k]:
@@ -1197,6 +1198,8 @@ def _join(net, line, reached):
     for s, p in zip(seg, pos):
         spot = net.segs[s, :2] + (net.segs[s, 2:] - net.segs[s, :2]) * p
         spots.append(spot if s >= 0 and reached(s, spot) else None)
+    line = line if spots[0] is not None else _short_of(net, line[::-1])[::-1]
+    line = line if spots[1] is not None else _short_of(net, line)
     if spots[0] is not None and spots[1] is not None and math.dist(*spots) < STREET_M / 2:
         spots[1] = None     # a loop back to the same place
     if spots[0] is not None:
@@ -1204,6 +1207,17 @@ def _join(net, line, reached):
     if spots[1] is not None:
         line, joins = np.vstack([line, spots[1]]), joins + 1
     return line, joins, list(zip(seg.tolist(), pos.tolist()))
+
+
+def _short_of(net, line):
+    """The line without its last metres, if apply_repairs() would join its end to a street that no drive went on to."""
+    back = np.arange(0.0, min(3 * TOUCH_M, _length(line) / 2))
+    at = np.r_[0.0, np.cumsum(np.hypot(*np.diff(line, axis=0).T))]
+    points = np.column_stack([np.interp(at[-1] - back, at, line[:, i]) for i in (0, 1)])
+    free = np.flatnonzero(net.index.nearest(points, TOUCH_M + 1.0, ok=net.joinable)[0] < 0)
+    if not len(free) or not free[0]:
+        return line
+    return np.vstack([line[at < at[-1] - back[free[0]]], points[free[0]]])
 
 
 def _reached(net, st, on, dist, every, s, spot, used):
