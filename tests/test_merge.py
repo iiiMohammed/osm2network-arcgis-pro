@@ -1090,3 +1090,53 @@ def test_a_joined_street_leaves_no_second_review_point():
     rep = run(streets, [([(300, 60), (300, 92)], ROAD)])[1][4]
     assert any(link[2] for link in rep["links"])
     assert "OSM street ends near your street" not in kinds(rep)
+
+
+def short_side(street, cls="primary", extra=(), tags=ROAD, back=False):
+    """A divided road with one line of the user in its middle, and an OSM side street that stops short of it."""
+    one = {"highway": cls, "oneway": "yes"}
+    streets = [(1, one, [(0, -8), (200, -8), (400, -8)]), (2, one, [(400, 8), (203, 8), (0, 8)]), (5, tags, street), *extra]
+    line = [(200, 0), (200, 300)] if back else [(200, 300), (200, 0)]
+    user = [([(0, 0), (200, 0)], {"highway": cls}), ([(200, 0), (400, 0)], {"highway": cls}), (line, tags)]
+    data, (ways, ids, _, lats, rep) = run(streets, user)
+    return ways, rep, {int(i): round((y - LAT) * KY) for i, y in zip(ids, lats)}
+
+
+@pytest.mark.parametrize("back", [False, True])
+def test_the_last_metres_keep_the_direction_of_the_street(back):
+    street = [(200, 16), (200, 300)] if back else [(200, 300), (200, 16)]
+    ways, _, y = short_side(street, tags=dict(ROAD, oneway="yes"), back=back)
+    assert [[y[r] for r in w[2]] for w in ways if w[0] < 0] == [[8, 16] if back else [16, 8]]
+
+
+@pytest.mark.parametrize("street,extra", [
+    ([(200, 300), (200, 18)], [(6, {"highway": "footway"}, [(200, 18), (200, 9)])]),
+    ([(200, 300), (200, 20)], [(6, ROAD, [(0, 20), (200, 20), (400, 20)]), (7, ROAD, [(0, 20), (0, 8)])]),
+    ([(200, 300), (200, 18), (300, 60)], [])])
+def test_the_last_metres_are_added_also_where_something_else_meets_the_street(street, extra):
+    ways, rep, _ = short_side(street, extra=extra)
+    assert joined(ways, rep) >= {2, 5} and 1 not in joined(ways, rep)
+
+
+def test_the_last_metres_open_no_junction_on_a_trunk_road():
+    ways, rep, _ = short_side([(200, 300), (200, 18)], "trunk")
+    assert rep["new"] == 0 and "end not connected" in kinds(rep)
+
+
+def test_a_street_that_leaves_the_extract_does_not_stop_the_merge():
+    one = {"highway": "primary", "oneway": "yes"}
+    ways, ids, lon, lat = osm([(1, one, [(0, -8), (400, -8)]), (2, one, [(400, 8), (0, 8)]), (5, ROAD, [(200, 300), (200, 16)])])
+    ways[2][2].append(999)          # a node that is not in the file
+    user = [([ll(0, 0), ll(200, 0)], {"highway": "primary"}), ([ll(200, 0), ll(400, 0)], {"highway": "primary"}),
+            ([ll(200, 300), ll(200, 0)], ROAD)]
+    rep = M.merge(ways, ids, lon, lat, user, M.Options(align=False), quiet)[4]
+    assert rep["new"] == 1
+
+
+def test_a_new_district_larger_than_the_map_is_joined_at_its_only_access():
+    grid = [([(200, 6), (200, 150)], ROAD)]
+    for k in range(4):
+        grid += [([(200 + 100 * j, 150 + 100 * k) for j in range(4)], ROAD),
+                 ([(200 + 100 * k, 150 + 100 * j) for j in range(4)], ROAD)]
+    rep = run([(10, ROAD, [(0, 0), (200, 0), (400, 0)]), (11, ROAD, [(200, 0), (200, -200)])], grid)[1][4]
+    assert [link[2:4] for link in rep["links"]] == [(True, "not connected otherwise")]

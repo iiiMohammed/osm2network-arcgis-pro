@@ -1032,20 +1032,44 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                     return True
         return False
 
-    def short_of(n, pos, p, g):
-        """The dead end near p of the OSM street that user line n follows up to pos, if it does not reach street g."""
+    def reaches(seg, g, p):
+        """Do cars get from OSM segment seg near p to the road of segment g within the width of a divided road?"""
+        near = index.around(*np.floor(p / CELL).astype(int).tolist(), 2)
+        links = defaultdict(list)       # node -> [(neighbour, metres)]
+        for h in near[car[near]].tolist():
+            for a, b in (sp[h], sp[h][::-1]):
+                links[int(a)].append((int(b), float(index.len[h])))
+        goal = set(sp[own == own[g]].ravel().tolist())
+        seen, heap = set(), [(0.0, int(k)) for k in sp[seg]]
+        while heap:
+            d, k = heapq.heappop(heap)
+            if k in goal:
+                return True
+            if k not in seen:
+                seen.add(k)
+                for to, size in links.get(k, ()):
+                    if to not in seen and d + size <= opt.divided_m:
+                        heapq.heappush(heap, (d + size, to))
+        return False
+
+    def last_metres(n, pos, p, g):
+        """What to do between OSM street g, one side of a divided road, and the known part of user line n up to pos.
+
+        Nothing (None) when that street reaches the road, else the two nodes to link, or () if they must not be linked.
+        """
         row = followed[start[n]:start[n + 1]]
         on = np.flatnonzero(row >= 0)
         if not len(on):
+            return ()
+        known = int(row[on[np.abs(parts[n][0][on] - pos).argmin()]])
+        if reaches(known, g, p):
             return None
-        k = on[np.abs(parts[n][0][on] - pos).argmin()]
-        refs = ways[own[row[k]]][2]
-        if set(refs) & set(ways[own[g]][2]):
-            return None
-        tips = [int(np.searchsorted(ids, r)) for r in (refs[0], refs[-1])]
-        tips = [r for r in tips if count[r] == 1 and np.hypot(*(node_xy[r] - p)) <= opt.divided_m
-                and index.offset(node_xy[r][None], [g])[0] > opt.weld_m]
-        return min(tips, key=lambda r: np.hypot(*(node_xy[r] - p)), default=None)
+        _, _, t = index.nearest(p[None], SIDE_M, ok=np.arange(len(segs)) == g)
+        place = segs[g, :2] + t[0] * (segs[g, 2:] - segs[g, :2])
+        k, _, u = index.nearest(place[None], opt.divided_m, ok=own == own[known])
+        if k[0] < 0 or not joinable[k[0]] or not joinable[g]:
+            return ()
+        return attach(int(k[0]), float(u[0])), attach(g, float(t[0]))
 
     for piece, (n, lo, hi, cum) in enumerate(pieces):
         q, vs = lines[n], vid[n]
@@ -1063,12 +1087,12 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
             along = (end - stop) / max(float(np.hypot(*(end - stop))), 1e-9)
             g = int(index.nearest(stop[None], SIDE_M, np.array([[-along[1], along[0]]]), 45.0, car & (flow != 0))[0][0])
             if v in matched_at and g >= 0 and half(g, v):
-                rep["issues"].append(("ends in the median, joined to one side", n, None, stop))
-                tip = short_of(n, pos, stop, g)
-                if tip is not None:         # OSM draws that street, but not its last metres to the side
-                    _, _, t = index.nearest(node_xy[tip][None], 2 * opt.divided_m, ok=np.arange(len(segs)) == g)
+                link = last_metres(n, pos, stop, g)
+                rep["issues"].append(("end not connected" if link == () else "ends in the median, joined to one side",
+                                      n, None, stop))
+                if link and link[0] != link[1]:      # OSM draws that street, but not its last metres to the road
                     piece_of[-(len(added) + 1)] = piece
-                    added.append((-(len(added) + 1), tags, [int(ids[tip]), attach(g, float(t[0]))]))
+                    added.append((-(len(added) + 1), tags, list(link if path[0][2] is None else link[::-1])))
                     rep["new_ways"].append(n)
                     rep["new"] += 1
                     rep["new_km"] += (hi - lo) / 1000
@@ -2102,15 +2126,20 @@ class _Groups(object):
     """Which streets hang together for cars, directions apart."""
 
     def __init__(self, ways):
-        self.up, self.size, self.new = {}, Counter(), set()
+        self.up, self.new, size = {}, set(), Counter()
         for wid, tags, refs in ways:
             if _drives(tags):
                 for r in refs[1:]:
                     self.join(r, refs[0])
-                self.size[self.top(refs[0])] += len(refs)
                 if wid < 0:
-                    self.new.add(self.top(refs[0]))
-        self.main = max(self.size, key=self.size.get, default=None)
+                    self.new.add(refs[0])
+                else:
+                    size[refs[0]] += len(refs)
+        total = Counter()
+        for r, n in size.items():
+            total[self.top(r)] += n
+        self.new = {self.top(r) for r in self.new}
+        self.main = max(total, key=total.get, default=None)     # a place in the largest network of OSM
 
     def top(self, r):
         up = self.up
@@ -2123,7 +2152,6 @@ class _Groups(object):
         a, b = self.top(a), self.top(b)
         if a != b:
             self.up[a] = b
-            self.size[b] += self.size.pop(a, 0)
             if a in self.new:
                 self.new.add(b)
 
