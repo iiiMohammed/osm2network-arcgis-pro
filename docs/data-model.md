@@ -597,6 +597,8 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   A pause of half an hour ends a trip, and each trip is checked alone for whether it was by car.
   On a day with tracks that name no vehicle, such as GPX files, all your own tracks are one drive, because they
   may be the same drive twice.
+- **Large files.** Distances are true to scale where most of your drives are. Five degrees farther north or south they
+  are off by about 5% in Saudi Arabia and 15% in Norway. For drives in distant regions, run the tool once for each.
 - **How many drives.** A repair needs 2 drives, or up to 5 if you choose so with **Fewest Drives for a Repair**.
   The table shows what that changes, with 360 directions turned around and 360 streets removed in Riyadh.
   All of them had two Mapillary drives or more. More drives find less, and the share of wrong lines does not
@@ -604,7 +606,7 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
 
   | Fewest drives | Turned directions found | Wrong ones | Removed streets found | Lines more than 10 m off |
   |---|---|---|---|---|
-  | 2 | 111 | 8 | 109 | 18 of 193 |
+  | 2 | 112 | 8 | 109 | 18 of 193 |
   | 3 | 53 | 4 | 55 | 11 of 102 |
   | 4 | 31 | 1 | 34 | 8 of 64 |
   | 5 | 23 | 1 | 22 | 7 of 45 |
@@ -647,8 +649,8 @@ limits below are choices of this tool, not values of OpenStreetMap, Esri or Mapi
   leave the proposal out, where it runs over or under one.
 - **Direction of what is added.** A new street or link is open only in the directions that have enough drives, two
   or the number you chose, and that were driven all along it. A new
-  street with one end is open in both, because who drives in must come out. A one-way
-  part of up to about 45 m at its end can go unnoticed.
+  street with one end that was driven in both is open in both, because who drives in must come out. A one-way
+  part of up to about 35 m at its end can go unnoticed.
 - **Mapillary.** The tool reads the image positions of the
   [`mly1_public` vector tiles](https://www.mapillary.com/developer/api-documentation), which are the original
   GPS positions. The computed positions are map-matched, so they would not be independent of a map. No image is

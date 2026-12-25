@@ -354,7 +354,7 @@ def area(path):
 
 
 class _Plane(object):
-    """Metres around the middle of the file."""
+    """Metres around the middle of the points. Farther north or south, east-west distances are off."""
 
     def __init__(self, lons, lats):
         self.base = np.array([float(np.median(lons)), float(np.median(lats))])
@@ -379,11 +379,14 @@ def _flat(value):
 class _Streets(object):
     """The streets open to cars as directed segments."""
 
-    def __init__(self, path, log):
+    def __init__(self, path, tracks, log):
         ways, ids, lons, lats = E.read_osm(path, log=log)
         if not ways or not len(ids):
             raise ValueError("no routable roads found in " + path)
-        self.plane = _Plane(lons, lats)
+        # true to scale where the drives are: a country can reach far north and south of them
+        w, s, e, n = bounds(path) or (lons.min(), lats.min(), lons.max(), lats.max())
+        inside = [p[1:] for t in tracks for p in t.points if w <= p[1] <= e and s <= p[2] <= n]
+        self.plane = _Plane(*zip(*inside)) if inside else _Plane(lons, lats)
         self.box = bounds(path)
         if not self.box:
             # drives beside the outermost street are drives on it
@@ -713,7 +716,7 @@ def check(path, tracks, log=print, least=DRIVES):
     least: the number of drives that a proposal needs, 2 or more.
     Returns (streets, repairs, report). streets: one dict per piece of street between junctions with evidence.
     """
-    net = _Streets(path, log)
+    net = _Streets(path, tracks, log)
     st = _Steps(tracks, net.plane, net.box)
     report = {"recordings": len(tracks), "by_car": st.kept, "drives": len(st.drives), "km": float(st.len.sum() / 1000)}
     if not len(st.a):
@@ -1026,7 +1029,7 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
         points, dirs = st.mid[part], st.dir[part]
         free = np.ones(len(part), bool)
         for line in done:
-            free &= np.array([_to_line(p, line)[1] > SAME_M + 3 for p in points])
+            free &= np.array([not _along(p, d, line, cos) for p, d in zip(points, dirs)])
         shift, ahead, back, near = np.zeros(len(part)), [], [], []
         for q, (p, d) in enumerate(zip(points, dirs)):
             hit = index.around(*np.floor(p / 30.0).astype(int).tolist())
@@ -1055,10 +1058,6 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
         line = points[q] + np.column_stack([-dirs[q, 1], dirs[q, 0]]) * shift[q, None]
         fw = [d for d in set().union(*(ahead[i] for i in q)) if sum(d in ahead[i] for i in q) >= len(q) / 2]
         bw = [d for d in set().union(*(back[i] for i in q)) if sum(d in back[i] for i in q) >= len(q) / 2]
-        # a direction counts when it was driven all along: a part of the street may be one-way
-        whole = [_all_along([bool(set(who) & way[i]) for i in q], st.len[part[q]]) for who, way in ((fw, ahead), (bw, back))]
-        mixed = not any(whole)
-        fw, bw = (fw if whole[0] or mixed else []), (bw if whole[1] or mixed else [])
         if len(set(fw) | set(bw)) < least:
             continue
         used = np.array(sorted({k for i in q for k in near[i]}))
@@ -1068,7 +1067,14 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
         line = _simplify(line, 2.0)
         if _length(line) < STREET_M:
             continue
+        mixed = False
         if joins != 1:      # who drives into a dead end must come out
+            # a direction counts when enough drives went all along: a part of the street may be one-way
+            whole = [_all_along([len(way[i].intersection(who)) >= min(least, len(who)) for i in q], st.len[part[q]])
+                     for who, way in ((fw, ahead), (bw, back)) if who]
+            whole = [bool(who) and whole.pop(0) for who in (fw, bw)]
+            mixed = not any(whole)
+            fw, bw = (fw if whole[0] or mixed else []), (bw if whole[1] or mixed else [])
             fw, bw = _opened(fw, bw, least)
         note = None
         if works is not None and (works.nearest(points[q], AREA_M)[0] >= 0).mean() > 0.3:
@@ -1112,6 +1118,13 @@ def _missing(net, st, on, dist, far, mine, source, known, works, shut, ferries, 
     return out
 
 
+def _along(p, d, line, cos):
+    """Whether the line runs beside the point in this direction: it is the same street, not one that crosses."""
+    a, v = line[:-1], np.diff(line, axis=0)
+    t = np.clip(((p - a) * v).sum(1) / np.maximum((v * v).sum(1), 1e-9), 0, 1)
+    return bool(((np.hypot(*(a + v * t[:, None] - p).T) <= SAME_M + 3) & (np.abs(_unit(v) @ d) >= cos)).any())
+
+
 def _all_along(driven, length):
     """Whether no stretch of more than PIECE_M was left out."""
     hole = 0.0
@@ -1125,9 +1138,15 @@ def _all_along(driven, length):
 def _beyond(net, points):
     """Whether a point has all streets around it on one side: past the edge of the extract every street seems to be missing."""
     points = points[net.index.nearest(points, BESIDE_M)[0] < 0]
-    ends = np.vstack([net.segs[:, :2], (net.segs[:, :2] + net.segs[:, 2:]) / 2, net.segs[:, 2:]])
+    a, d = net.segs[:, :2], net.segs[:, 2:] - net.segs[:, :2]
+    m = np.maximum(np.hypot(*d.T), 1e-9)
     for p in points:
-        v = ends[np.hypot(*(ends - p).T) <= AROUND_M] - p
+        # the ends of the part of each street within the circle
+        t, off = ((p - a) * d).sum(1) / m, np.abs((p - a)[:, 0] * d[:, 1] - (p - a)[:, 1] * d[:, 0]) / m
+        half = np.sqrt(np.maximum(AROUND_M ** 2 - off ** 2, 0))
+        t0, t1 = np.maximum(t - half, 0), np.minimum(t + half, m)
+        k = np.flatnonzero((off < AROUND_M) & (t0 <= t1))
+        v = np.vstack([a[k] + d[k] * (x[k] / m[k])[:, None] for x in (t0, t1)]) - p
         angles = np.sort(np.arctan2(v[:, 1], v[:, 0]))
         if len(angles) < 3 or np.diff(np.r_[angles, angles[0] + 2 * np.pi]).max() >= np.pi:
             return True

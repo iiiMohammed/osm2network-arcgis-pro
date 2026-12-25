@@ -865,7 +865,8 @@ def test_a_direction_needs_as_many_drives_as_the_repair(tmp_path):
     north, south = [drive(ALONG, d) for d in range(3)], [drive(ALONG[::-1], d) for d in (3, 4, 5)]
 
     def new(tracks):
-        return [(r.drives, r.back, r.sure) for r in gps.check(path, tracks, **quiet)[1] if r.kind == gps.STREET]
+        found = [r for r in gps.check(path, tracks, **quiet)[1] if r.kind == gps.STREET]
+        return [(max(r.drives, r.back), min(r.drives, r.back), r.sure) for r in found]
     assert new(north + south[:1]) == [(3, 0, True)]
     assert new(north + south[:2]) == [(3, 2, True)]
     assert new(north[:1] + south[:1]) == [(1, 1, False)]
@@ -898,3 +899,47 @@ def test_the_time_parked_is_not_time_on_foot():
     t = [2.0 * k + (1500 if k > 4 else 0) for k in range(10)]
     pieces = [(k, k + 1, 1 if k < 5 else 2) for k in range(9) if k != 4]
     assert gps._without_walks(pieces, [5.0] * 8, t)[0] == pieces
+
+
+def test_two_missing_streets_that_cross_are_both_sure(tmp_path):
+    nodes = {60: (300, 400), 61: (300, 100), 62: (800, 400), 63: (800, 100), 64: (550, 500), 65: (100, 500), 66: (100, 400)}
+    ways = {9: ([3, 61, 60, 66], {"highway": "residential"}), 8: ([8, 63, 62], {"highway": "residential"}),
+            7: ([64, 65, 66], {"highway": "residential"})}
+    path = town(tmp_path / "a.osm", ways.items(), nodes.items())
+    east = [drive([(300, 110), (300, 200), (800, 200), (800, 390)], d) for d in (0, 1)]
+    north = [drive([(110, 0), (550, 0), (550, 500), (110, 500)], d) for d in (2, 3)]
+    _, repairs, _ = gps.check(path, east + north, **quiet)
+    assert sorted((r.kind, r.drives, r.note) for r in repairs) == [(gps.STREET, 2, None)] * len(repairs) and len(repairs) >= 2
+
+
+def test_every_part_of_a_direction_needs_enough_drives(tmp_path):
+    path = town(tmp_path / "a.osm", {9: ([50, 51], {"highway": "residential"})}.items(), {50: (550, 200), 51: (900, 200)}.items())
+    north = [drive(ALONG, 0), drive([(110, 0), (550, 0), (550, 200), (890, 200)], 1)]
+    south = [drive(ALONG[::-1], d) for d in (2, 3)]
+    _, repairs, _ = gps.check(path, north + south, **quiet)
+    new, = [r for r in repairs if r.kind == gps.STREET]
+    assert (new.drives, new.back, new.sure) == (2, 0, True) and new.coords[0][1] > new.coords[-1][1]
+
+
+def test_a_dead_end_driven_both_ways_is_open_both_ways(tmp_path):
+    into = [drive([(110, 0), (550, 0), (550, 170)], d) for d in (0, 1, 2)]
+    out = [drive([(550, 100), (550, 0), (110, 0)], d) for d in (3, 4)]
+    _, repairs, _ = gps.check(town(tmp_path / "a.osm"), into + out, **quiet)
+    assert [(r.kind, r.joins, r.drives, r.back) for r in repairs] == [(gps.STREET, 1, 3, 2)]
+
+
+def test_a_street_between_two_long_straight_roads_is_not_past_the_edge(tmp_path):
+    nodes = {70: (-3000, 900), 71: (3000, 900), 72: (-3000, 1600), 73: (3000, 1600)}
+    ways = {9: ([70, 71], {"highway": "tertiary"}), 8: ([72, 73], {"highway": "tertiary"})}
+    path = tmp_path / "a.osm"
+    route = [(-1900, 900), (-1500, 900), (-1500, 1600), (-1100, 1600)]
+    _, repairs, _ = gps.check(town(path, ways.items(), nodes.items()), [drive(route, d) for d in (0, 1)], **quiet)
+    assert [(r.kind, r.note) for r in repairs] == [(gps.STREET, None)]
+
+
+def test_speeds_are_right_far_north_of_the_middle_of_the_file(tmp_path):
+    path = town(tmp_path / "a.osm", {9: ([90, 91], {"highway": "residential"})}.items(),
+                {90 + i: (x, 5.2e6) for i, x in enumerate((0, 300))}.items())
+    net = gps._Streets(path, [gps.Track(gps.OWN, None, [(0, 46.0, 70.5), (1, 46.001, 70.5)])], **quiet)
+    x = net.plane.xy([(46.0, 70.5), (46.001, 70.5)])
+    assert x[1][0] - x[0][0] == pytest.approx(111.32 * math.cos(math.radians(70.5)), rel=0.01)
