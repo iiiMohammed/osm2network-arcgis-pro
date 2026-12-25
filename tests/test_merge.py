@@ -1352,6 +1352,40 @@ def test_a_line_beyond_the_far_side_of_a_divided_road_opens_no_median(off):
     assert joined(ways, rep) == {2, 6}
 
 
+DIVIDED = {"highway": "primary", "oneway": "yes"}
+
+
+@pytest.mark.parametrize("name", [None, "Alpha"])
+@pytest.mark.parametrize("apart", [35, 60])
+@pytest.mark.parametrize("off", [0, 1.5])
+def test_a_one_way_street_between_two_divided_roads_keeps_its_direction_and_junctions(off, apart, name):
+    tags = {"name": name} if name else {}
+    streets = [(1, dict(DIVIDED, **tags), [(-900, -7), (900, -7)]), (2, dict(DIVIDED, **tags), [(900, 7), (-900, 7)]),
+               (3, dict(DIVIDED, **tags), [(-900, apart - 7), (900, apart - 7)]),
+               (4, dict(DIVIDED, **tags), [(900, apart + 7), (-900, apart + 7)]),
+               (5, ROAD, [(-900, 14), (900, 14)])]
+    line = dict(tags, highway="primary")
+    ways, ids, lons, lats, rep = run(streets, [([(-900, off), (0, off), (900, off)], line),
+                                               ([(-900, apart), (0, apart), (900, apart)], line),
+                                               ([(0, off), (0, apart)], dict(ROAD, oneway="yes"))])[1]
+    at = {int(i): (y - LAT) * KY for i, y in zip(ids, lats)}
+    new = [w[2] for w in ways if w[0] < 0]
+    assert len(new) == 1 and joined(ways, rep) == {2, 3, 5} and at[new[0][0]] < at[new[0][-1]]
+
+
+@pytest.mark.parametrize("way", [1, -1])
+@pytest.mark.parametrize("beside", [20, 30, 45])
+@pytest.mark.parametrize("off,known", [(0, True), (0, False), (2, True), (2, False)])
+def test_a_side_of_the_next_road_is_not_the_side_of_this_one(off, known, beside, way):
+    streets = [(1, DIVIDED, [(-900, -7), (900, -7)]), (2, DIVIDED, [(900, 7), (-900, 7)]),
+               (4, DIVIDED, [(-900, beside), (900, beside)][::way]), (6, ROAD, [(-900, 140), (0, 140), (900, 140)])]
+    streets += [(5, ROAD, [(0, 140), (0, beside + 12)])] if known else []
+    ways, ids, lons, lats, rep = run(streets, [([(-900, off), (0, off), (900, off)], {"highway": "primary"}),
+                                               ([(-900, 140), (0, 140), (900, 140)], ROAD),
+                                               ([(0, 140), (0, off)], ROAD)])[1]
+    assert joined(ways, rep) - {5, 6} == {2, 4}
+
+
 def test_a_result_without_streets_for_cars_still_counts_the_unconnected_ones():
     streets = [(1, {"highway": "residential", "motor_vehicle": "no"}, [(-300, 0), (300, 0)])]
     assert run(streets, [([(0, 0), (0, 200)], {"highway": "footway"})])[1][4]["not_connected"] == 0

@@ -496,6 +496,9 @@ def _sides(s, u, index, ok, flow, taken, opt):
         for n in (1, -1):
             q = s + np.column_stack([-u[:, 1], u[:, 0]]) * n * reach / 2
             seg, _, _ = index.nearest(q, reach / 2, u, opt.angle, use & (flow != 0))
+            # the search looks in the middle of its reach: is there one of that kind nearer to the line?
+            close, _, _ = index.nearest((s + q) / 2, reach / 4, u, opt.angle, use & (flow != 0))
+            seg = np.where((close >= 0) & ((seg < 0) | (index.kind[close] == index.kind[seg])), close, seg)
             side[n] = seg, np.where(seg >= 0, (index.dir[seg] * u).sum(1) * flow[seg], 0)
         (a, x), (b, y) = side[1], side[-1]
         # in the middle: a line on one of the two sides, or beside both, is not their centreline
@@ -693,6 +696,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     # --- classify every user line piece by piece
     pieces, doubt, matched_at, votes = [], [], set(), defaultdict(Counter)
     centre, median = set(), set()       # user lines that stand for both sides of a road; their vertices
+    sides_at = defaultdict(set)         # such a vertex -> the OSM ways that are the two sides around there
     parts, taken = [_sample(q, opt.step_m) for q in lines], np.zeros(len(segs), bool)
     # all lines at once, streets and walking ways apart: one search per place instead of one per line
     count_of = [len(p[0]) for p in parts]
@@ -843,8 +847,12 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                 shut_ends.update((n, pos) for pos, k in ((lo, a), (hi, b - 1)) if closed[k])
                 matched_at.update(vid[n][k] for k in inside.tolist() if not closed[min(int(cum[k] / w), len(at) - 1)])
                 if two[a:b].any():
-                    median.update(vid[n][k] for k in inside.tolist()
-                                  if two[min(int(cum[k] / w), len(at) - 1)])
+                    for k in inside.tolist():
+                        i, far = min(int(cum[k] / w), len(at) - 1), int(2 * opt.divided_major_m / w) + 1
+                        if two[i]:
+                            median.add(vid[n][k])
+                            i = slice(max(0, i - far), i + far + 1)
+                            sides_at[vid[n][k]].update(own[np.r_[left[i][two[i]], right[i][two[i]]]].tolist())
                 open_at[start[n] + a:start[n] + b] = ~closed[a:b]
                 followed[start[n] + a:start[n] + b] = np.where(two[a:b] | closed[a:b], -1, seg[a:b])
                 for k in range(a, b):
@@ -865,9 +873,11 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
             matched_at.add(v)
             if all_two[i]:
                 median.add(v)
+                sides_at[v].update(own[[all_left[i], all_right[i]]].tolist())
             else:
                 meets[v][int(line_of[i])] = [int(followed[i])] if followed[i] >= 0 else []
     # --- connect new pieces
+    spot, halves_at = {v: q[k] for q, vs in zip(lines, vid) for k, v in enumerate(vs)}, {}
     new_nodes, ins = [], defaultdict(list)       # ins: way -> [(ref index + t, node id)]
     weld_node, on_way = {}, defaultdict(list)
     close = 1.0 if worst < 1.0 else opt.snap_m      # places this close on an OSM street are one junction
@@ -1018,6 +1028,40 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     def place(node):
         return new_nodes[-node - 1] if node < 0 else node_xy[np.searchsorted(ids, node)]
 
+    def followed_at(v):
+        """The OSM segments that the user's known streets follow at user vertex v."""
+        return {h for hs in meets.get(v, {}).values() for h in hs}
+
+    def other_half(v):
+        """The OSM ways that are the other side of the one-way street that the user's line follows at vertex v.
+
+        That is the nearest one that runs against it, and beyond the line where the line is clearly beside that street:
+        not a side of the next road.
+        """
+        if v is None:
+            return set()
+        if v not in halves_at:
+            p, best = spot[v], set()
+            near = index.around(*np.floor(p / CELL).astype(int).tolist(), 2)
+            near = near[car[near] & (flow[near] != 0)] if len(near) else near
+            t = np.clip(((p - segs[near, :2]) * index.dir[near]).sum(1), 0, index.len[near])
+            to = segs[near, :2] + index.dir[near] * t[:, None] - p
+            for h in (h for h in followed_at(v) if flow[h]):
+                a, (here,) = ways[own[h]][1], to[near == h] if (near == h).any() else np.zeros((1, 2))
+                against = (index.dir[near] * flow[near][:, None]) @ (index.dir[h] * flow[h]) < -0.8
+                same = np.array([ways[own[g]][1]["highway"] == a["highway"] and
+                                 norm_name(ways[own[g]][1].get("name")) == norm_name(a.get("name")) for g in near.tolist()], bool)
+                far = np.where(against & (np.hypot(*to.T) <= opt.divided_major_m), np.hypot(*(to - here).T), np.inf)
+                beyond = np.where((to @ here <= 0) | (np.hypot(*here) < 3.0), far, np.inf)
+                far = np.where(same, beyond if np.isfinite(beyond).any() else far, np.inf)
+                against &= same
+                if np.isfinite(far).any():
+                    g = near[far.argmin()]
+                    touch = set(sp[own == own[g]].ravel().tolist())     # and the ways that go on from it
+                    best |= {int(own[k]) for k in near[against].tolist() if own[k] == own[g] or touch & set(sp[k].tolist())}
+            halves_at[v] = best
+        return halves_at[v]
+
     def half(g, v):
         """Is OSM street g one side of a divided road that the user drew as one line, with v on that line?"""
         if not flow[g] or v is None:
@@ -1026,25 +1070,15 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
             return True
         if any(n not in centre and c * opt.step_m > 0.5 * index.len[g] for n, c in votes.get(g, {}).items()):
             return False        # the user has this side as well
-        for h in {h for hs in meets.get(v, {}).values() for h in hs}:
-            if flow[h] and (index.dir[g] * flow[g]) @ (index.dir[h] * flow[h]) < -0.8:
-                a, b = ways[own[g]][1], ways[own[h]][1]
-                if a["highway"] == b["highway"] and norm_name(a.get("name")) == norm_name(b.get("name")):
-                    return True
-        return False
+        return own[g] in other_half(v)
 
-    def near_side(found):
-        """The side that a street comes to first, of crossed one-way streets ordered from the user's one line outwards.
+    def near_side(found, v):
+        """The side that a street comes to first, of one-way streets it crosses, from place v on the one line outwards.
 
-        That is the innermost one: the others are service roads and ramps beside the road. If the line lies beyond the
-        far side, that side was crossed too, and the near side is the one that runs against it.
+        The others are service roads and ramps beside the road, or sides of the next road. Both sides are crossed when
+        the line lies beyond the far one.
         """
-        def road(g):
-            return ways[own[g]][1]["highway"], norm_name(ways[own[g]][1].get("name"))
-
-        g = found[0]
-        return next((h for h in found[1:] if road(h) == road(g) and
-                     (index.dir[g] * flow[g]) @ (index.dir[h] * flow[h]) < -0.8), g)
+        return next((g for g in found[::-1] if own[g] in sides_at.get(v, ())), found[0])
 
     def crossed_sides(a, p, v):
         """The one-way streets between a and p, a place v on the user's one line, from p outwards."""
@@ -1142,8 +1176,8 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                 if any(0 < (p - stop) @ along < (side - stop) @ along for p in inner):
                     g = -1
                 found = crossed_sides(stop, end, v) if g >= 0 and v in matched_at else []
-                ahead = near_side(found) if found else g
-                if own[ahead] != own[g] and near_side(found + [g]) != g and not reaches(known_at(n, pos), ahead, stop):
+                ahead = near_side(found, v) if found else g
+                if own[ahead] != own[g] and own[g] not in sides_at.get(v, ()) and not reaches(known_at(n, pos), ahead, stop):
                     g = -1      # a service road: the road is still ahead
             if v in matched_at and g >= 0 and half(g, v):
                 link = last_metres(n, pos, stop, g)
@@ -1222,9 +1256,15 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                 # a service road before the divided road is crossed on the way to its side
                 facing = sorted((c for c in near if c[1] in halves), reverse=side == 1)
                 if near:
+                    goal = {own[h] for h in followed_at(v)}     # the street that the user's line follows there
+                    # but not over a one-way street that may be the near side of a divided road
+                    if other_half(v) or not any(
+                            own[g] not in goal and flow[g] * flow[h] * (index.dir[g] @ index.dir[h]) < -0.8
+                            for _, g, _ in near for h in followed_at(v)):
+                        near = [c for c in near if own[c[1]] in goal] or near
                     c = max(near) if side == 0 else min(near)
                     if facing:
-                        g = near_side([c[1] for c in facing])
+                        g = near_side([c[1] for c in facing], v)
                         c = next(c for c in facing if c[1] == g)
                     # a short line may be the link between the two sides itself: then it crosses nothing before its end.
                     # The end of a known street is no such link
