@@ -606,6 +606,14 @@ def test_test_routes_are_not_saved_inside_the_network(ops):
     ops._check_output("x.gdb/OSM/nd", "y.gdb/Roads")        # a new class in another geodatabase
 
 
+def test_the_network_reached_through_another_connection_is_seen(ops):
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops.arcpy.Exists.side_effect = lambda path: path.replace("\\", "/") == "b.sde/gis.OSM/gis.nd"
+    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(catalogPath=path)
+    with pytest.raises(RuntimeError, match="outside the feature dataset"):
+        ops.save_test_routes("a.sde/gis.OSM/gis.nd", "b.sde/gis.OSM/Saved")
+
+
 def test_an_input_reached_through_another_connection_is_not_replaced(ops):
     ops.arcpy.CheckExtension.return_value = "Available"
     ops.arcpy.Exists.side_effect = lambda path: path.endswith("Saved") and "OSM" not in path

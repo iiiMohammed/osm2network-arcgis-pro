@@ -1417,9 +1417,10 @@ def _check_output(nd, path):
     folder, name = os.path.split(path)
     if os.path.isdir(folder) and not folder.lower().endswith(".gdb"):
         raise arcpy.ExecuteError("Save the result in a geodatabase. A shapefile cannot hold its field names: %s" % path)
-    network = os.path.dirname(arcpy.Describe(nd).catalogPath)
+    network, network_name = os.path.split(arcpy.Describe(nd).catalogPath)
     inside = os.path.join(network, name)
-    if _same_path(folder, network) or _would_replace(path, inside) and arcpy.Exists(inside):
+    beside = arcpy.Exists(os.path.join(folder, network_name))       # also through another path to the geodatabase
+    if beside or _same_path(folder, network) or _would_replace(path, inside) and arcpy.Exists(inside):
         raise arcpy.ExecuteError("Save the result outside the feature dataset of the network, which is replaced when "
                                  "the network is created again")
     if arcpy.Exists(path) and arcpy.Describe(path).dataType != "FeatureClass":
