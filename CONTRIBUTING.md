@@ -45,7 +45,7 @@ Comment on an issue to say you are working on it.
 | `tests/data/base_template_pro37.xml` | Network template exported by ArcGIS Pro 3.7, used by the template tests | no |
 | `tests/arcgis/smoke_test.py` | End-to-end test inside ArcGIS Pro: create, check and update | yes |
 | `tools/build_zip.py` | Builds the downloadable release ZIP | no |
-| `tools/check_public.py` | Checks files and commit messages for private details (run by CI) | no |
+| `tools/check_public.py` | Checks files, commit messages, and the pull request title and description for private details (run by CI) | no |
 | `tools/tool_help.py`, `tools/build_help.py` | Help text of every tool and parameter, and the script that writes it to the `OSM2Network*.pyt.xml` files that ArcGIS Pro shows in the tool dialog | no |
 | `docs/user-guide.md`, `docs/images/` | Step-by-step guide and its screenshots | no |
 
@@ -84,7 +84,7 @@ and try to break it, from the repository root. The small extracts in `tests/data
    - the same with `check ... --gate`, after it: a trip that moved must be one you meant to move
 3. Try to break it: a truncated `.pbf`, an extract with no roads, a one-way loop, a turn restriction with a missing member, a street with no name. Stopping with a clear error is fine, a silently wrong network is not.
 4. **Package**: `python tools/build_zip.py <temp>` and check that your file is in the ZIP.
-5. **Tools and `arcgis_ops.py`** need ArcGIS Pro with Network Analyst: run `tests/arcgis/smoke_test.py`, then the changed tool from its dialog. Without ArcGIS Pro, say plainly in the pull request that this was not done.
+5. **Tools and `arcgis_ops.py`** need ArcGIS Pro with Network Analyst: run `tests/arcgis/smoke_test.py`, then the changed tool from its dialog. Without ArcGIS Pro, say plainly in the pull request that this was not done. (This step as written: NOT RUN yet, it needs a free machine with ArcGIS Pro and Network Analyst.)
 6. Say what you ran and what it showed, including what you did not run. If it did not start, give the error. Passing tests alone are not a check.
 
 If a step here is wrong or missing, fix this section in the same change.
@@ -140,8 +140,8 @@ Run `python tools/build_zip.py` to build the same ZIP locally in `dist/`.
 
 Never commit or attach portal URLs, user names, host names, IP addresses, licence information or
 non-public data, including in screenshots, logs, commit messages and pull requests. CI runs
-`python tools/check_public.py` on the files and on the commit messages of every pull request;
-run it yourself before you push.
+`python tools/check_public.py` on the files, the commit messages, and the title and description
+of every pull request; run it yourself before you push. It does not read comments.
 
 Only add data that may be redistributed: code is Apache-2.0, and OpenStreetMap-derived data is
 ODbL (see [NOTICE](NOTICE)). Do not add figures copied from commercial services.

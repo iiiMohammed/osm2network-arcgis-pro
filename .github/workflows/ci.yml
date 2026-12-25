@@ -4,12 +4,15 @@ on:
   push:
     branches: [main]
   pull_request:
+    # "edited" checks the title and description again after a change
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # By number: after a merge, github.ref of a pull request is the base branch
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -43,7 +46,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Check files and commit messages for private details
+      - name: Check files, commit messages and the pull request text for private details
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
