@@ -890,21 +890,24 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                             votes[int(g)][n] += 1
             else:
                 pieces.append((n, lo, hi, cum))
-    # a diagonal between two divided roads has a one-way side of each beside it: these belong to the lines that follow
-    # them for longer, and the diagonal is the centreline of nothing
-    road_of = _roads(lines, vid, user)
-    by_road = {}
-    for i in np.flatnonzero(all_two).tolist():
-        for g in (int(all_left[i]), int(all_right[i])):
-            if g not in by_road:
-                by_road[g] = Counter()
-                for n, c in votes.get(g, {}).items():
-                    by_road[g][road_of[n]] += c
-            if by_road[g] and by_road[g][road_of[line_of[i]]] < max(by_road[g].values()):
-                all_two[i] = False
+    # a one-way street is a side of one divided road, so the centreline is always on the same hand of it. A diagonal between
+    # two divided roads has the side of each beside it, on the other hand than their own centrelines: it stands for no road
+    read = np.flatnonzero(all_two & open_at)
+    hands = []
+    for g in (all_left[read], all_right[read]):
+        rel = all_s[read] - segs[g, :2]
+        hands.append((own[g], index.dir[g, 0] * rel[:, 1] > index.dir[g, 1] * rel[:, 0]))
+    hand = Counter(p for w, h in hands for p in zip(w.tolist(), h.tolist()))
+    between = np.zeros(len(all_s), bool)
+    for w, h in hands:
+        between[read[[hand[p] < hand[p[0], not p[1]] for p in zip(w.tolist(), h.tolist())]]] = True
+    all_two &= ~between
     for v, i, around in in_median:
         if all_two[i]:
             median.add(v)
+            # the road ends where the line goes on between two roads
+            cut = np.flatnonzero(between[around]) + around.start
+            around = slice(max(cut[cut < i], default=around.start), min(cut[cut > i], default=around.stop))
             sides_at[v].update(own[np.r_[all_left[around][all_two[around]], all_right[around][all_two[around]]]].tolist())
     # a street that ends just beside a known street of the user belongs to it, as it does where they share a vertex
     degree = Counter(v for vs in vid for v in (vs[0], vs[-1]))
@@ -923,6 +926,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                 meets[v][int(line_of[i])] = [int(followed[i])] if followed[i] >= 0 else []
     # --- connect new pieces
     spot, halves_at = {v: q[k] for q, vs in zip(lines, vid) for k, v in enumerate(vs)}, {}
+    road_of = _roads(lines, vid, user)
     new_nodes, ins = [], defaultdict(list)       # ins: way -> [(ref index + t, node id)]
     weld_node, on_way = {}, defaultdict(list)
     close = 1.0 if worst < 1.0 else opt.snap_m      # places this close on an OSM street are one junction

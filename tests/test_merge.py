@@ -1423,6 +1423,19 @@ def test_a_diagonal_between_two_divided_roads_does_not_take_their_sides():
     assert {w[0] for w in ways if w[0] > 0 and new & set(w[2])} == {2, 3}
 
 
+@pytest.mark.parametrize("name", ["Main", None, "Other"])
+def test_a_divided_road_in_pieces_with_other_names_keeps_its_median_closed(name):
+    main, one = {"highway": "primary"}, {"highway": "primary", "oneway": "yes"}
+    streets = [(1, one, [(-600, -10), (600, -10)]), (2, one, [(600, 10), (-600, 10)]), (3, ROAD, [(100, 100), (400, 100)])]
+    named = [dict(main, name="Main")] * 3 + [dict(main, name=name) if name else main] * 2 + [dict(main, name="Main")]
+    at = [-600, -400, -200, 0, 100, 200, 600]
+    lines = [([(a, 0), (b, 0)], t) for a, b, t in zip(at, at[1:], named)] + [([(100, 0), (242.8, 100)], ROAD)]
+    ways, _, _, _, rep = run(streets, lines)[1]
+    new = {r for w in ways if w[0] < 0 for r in w[2]}
+    assert {w[0] for w in ways if w[0] > 0 and new & set(w[2])} == {2, 3}
+    assert "ends in the median, joined to one side" in {i[0] for i in rep["issues"]}
+
+
 def test_a_street_that_ends_beside_a_known_bridge_is_not_joined_to_the_ground():
     streets = [(1, {"highway": "primary", "bridge": "yes", "layer": "1"}, [(-300, 0), (300, 0)]),
                (2, ROAD, [(-300, -3), (300, -3)])]
