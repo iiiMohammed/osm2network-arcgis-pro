@@ -24,9 +24,9 @@ WORDS = {
     "street": {"street", "streets", "road", "roads", "row", "highway", "شارع", "شوارع", "طريق", "طرق"},
     "passage": {"passage", "alley", "walkway", "pedestrian", "footpath", "path", "ممر", "ممرات", "مشاه"},
     "park": {"park", "parks", "garden", "gardens", "playground", "حديقه", "حدائق", "منتزه", "متنزه"},
-    "plot": {"plot", "building", "residential", "commercial", "industrial", "retail", "office", "offices", "house", "villa",
-             "apartment", "apartments", "school", "mosque", "hospital", "سكني", "سكنيه", "تجاري", "تجاريه", "صناعي", "مبنى",
-             "مسكن", "فيلا", "عماره", "مدرسه", "مسجد", "مستشفى", "مكتبي"}}
+    "plot": {"plot", "building", "residential", "commercial", "industrial", "retail", "office", "offices", "house",
+             "houses", "housing", "villa", "villas", "apartment", "apartments", "school", "mosque", "hospital", "سكني",
+             "سكنيه", "تجاري", "تجاريه", "صناعي", "مبنى", "مسكن", "فيلا", "عماره", "مدرسه", "مسجد", "مستشفى", "مكتبي"}}
 NOISE_M = 1.0           # a parcel that covers less of the way than this is drawing noise
 PATH_M = 5.0            # a path this close to a place in the passage is the path of that passage
 MIN_PASSAGE_M = 10.0    # a shorter passage needs no path of its own

@@ -797,7 +797,8 @@ def test_the_part_of_a_way_in_a_parcel_does_not_count_its_holes():
 
 @pytest.mark.parametrize("value,use", [("سكني", "Building plot"), ("حديقة", "Park"), ("ممر مشاة", "Passage for walking"),
                                        ("الشارع", "Street"), ("Residential", "Building plot"), ("Car park", "Unknown"),
-                                       ("سكني تجاري", "Building plot"), ("شارع سكني", "Unknown"), ("X7", "Unknown")])
+                                       ("سكني تجاري", "Building plot"), ("شارع سكني", "Unknown"), ("X7", "Unknown"),
+                                       ("Row houses", "Unknown")])
 def test_the_use_of_a_parcel_is_proposed_from_its_words(value, use):
     assert parcels.guess(value) == use
 
@@ -1259,6 +1260,57 @@ def test_a_street_across_known_streets_has_one_node_at_each_place(off):
     new = [w[2] for w in ways if w[0] < 0]
     assert len(new) == 1 and joined(ways, rep) == {1, 2, 3} and len(set(new[0])) == len(new[0])
     assert min(math.dist(at[a], at[b]) for a, b in zip(new[0], new[0][1:])) > 50
+
+
+@pytest.mark.parametrize("slant", [0, .25])
+def test_loose_ends_on_both_sides_of_a_street_share_one_node(slant):
+    # two nodes at one place would cut that street in two
+    ways, ids, lons, lats, rep = run([(1, ROAD, [(-300, 0), (300, 0)])],
+                                     [([(slant * y, y), (slant * 30 * y, 30 * y)], ROAD) for y in (5, -7)])[1]
+    assert [z[2] for z in rep["links"]] == [True, True]
+    assert joined(ways, rep) == {1}
+    way = next(w[2] for w in ways if w[0] == 1)
+    assert len(way) == 3 and all(way[1] in w[2] for w in ways if w[0] < 0)
+
+
+def test_a_loose_end_is_not_joined_across_a_street_to_an_end_just_behind_it():
+    ways, ids, lons, lats, rep = run([(1, ROAD, [(-300, 0), (300, 0)]), (2, ROAD, [(0, -.8), (0, -200)])],
+                                     [([(0, 5), (0, 200)], ROAD)])[1]
+    assert joined(ways, rep) == {1}
+
+
+@pytest.mark.parametrize("deg,dx,h", [(31, 6, 60), (31, 9, 80), (32, 9, 60), (32, 9, 35)])
+def test_a_long_street_that_meets_the_one_line_at_a_slant_is_kept(deg, dx, h):
+    s, one = h / math.tan(math.radians(deg)), {"highway": "primary", "oneway": "yes"}
+    _, (ways, _, _, _, rep) = run(
+        [(1, one, [(-900, -8), (900, -8)]), (2, one, [(900, 8), (-900, 8)]),
+         (5, ROAD, [(s + dx, h + 200), (s + dx, h)])],
+        [([(-900, 0), (0, 0)], {"highway": "primary"}), ([(0, 0), (900, 0)], {"highway": "primary"}),
+         ([(s, h + 200), (s, h), (0, 0)], ROAD)])
+    assert rep["new"] == 1 and joined(ways, rep) == {2, 5}
+
+
+@pytest.mark.parametrize("off", [0, 2])
+def test_a_street_that_comes_back_to_a_junction_goes_through_it_twice(off):
+    j = (0, off)
+    known = [(1, ROAD, [(-400, 0), (0, 0), (400, 0)]), (6, ROAD, [(-400, 300), (400, 300)])]
+    loop = [j, (100, 60), (180, 100), (100, 140), j, (-60, 150), (-60, 300 + off)]
+    ways, ids, lons, lats, rep = run(known, [([(-400, off), j, (400, off)], ROAD),
+                                             ([(-400, 300 + off), (400, 300 + off)], ROAD), (loop, ROAD)])[1]
+    new = [w[2] for w in ways if w[0] < 0]
+    assert len(new) == 1 and new[0].count(new[0][0]) == 2 and joined(ways, rep) == {1, 6}
+
+
+@pytest.mark.parametrize("short", [.5, 2, 5])
+@pytest.mark.parametrize("vertex", [False, True])
+def test_a_street_across_a_divided_road_to_a_known_street_joins_both_sides(short, vertex):
+    one = {"highway": "primary", "oneway": "yes"}
+    ways, ids, lons, lats, rep = run(
+        [(1, one, [(-400, -5), (400, -5)]), (2, one, [(400, 5), (-400, 5)]),
+         (5, ROAD, [(0, -300), (0, -5 - short)]), (6, ROAD, [(-400, 120), (400, 120)])],
+        [([(-400, 0), (0, 0), (400, 0)], {"highway": "primary"}), ([(-400, 120), (0, 120), (400, 120)], ROAD),
+         ([(0, -300)] + [(0, 0)] * vertex + [(0, 120)], ROAD)])[1]
+    assert joined(ways, rep) == {1, 2, 5, 6}
 
 
 def test_a_layer_without_a_line_of_even_number_does_not_stop_the_merge():
