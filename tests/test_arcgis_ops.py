@@ -79,6 +79,7 @@ def test_rebuild_checks_sources_before_schema_changes(ops, monkeypatch, busy, en
     traffic = os.path.join(gdb, ops.T.TRAFFIC_JOIN_TABLE)
     target = traffic if busy == "traffic" else busy
     api.TestSchemaLock.side_effect = lambda path: path != target
+    api.Exists.side_effect = lambda path: "_Edits" not in path and "_Original" not in path
     monkeypatch.setattr(ops, "_line_source", lambda _: sources[0])
     monkeypatch.setattr(ops, "extra_names", lambda _: sources[1:])
     monkeypatch.setattr(ops, "_is_enterprise", lambda _: enterprise)
@@ -1262,3 +1263,51 @@ def test_the_editor_link_opens_the_way_or_the_place(ops):
     assert ops._edit_url(12, line).endswith("edit?way=12")
     for no_way in (None, -4):
         assert ops._edit_url(no_way, line).endswith("edit#map=19/24.200000/46.200000")
+
+
+def test_edits_are_saved_before_anything_is_deleted(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    steps = MagicMock()
+    ops.arcpy.management.Delete = steps.delete
+    monkeypatch.setattr(ops, "_save_edits", steps.save)
+    monkeypatch.setattr(ops, "_save_originals", steps.originals)
+    _import(ops, monkeypatch)
+    assert [c[0] for c in steps.method_calls] == ["save", "delete", "delete", "originals"]
+    steps.save.side_effect = RuntimeError("disk full")
+    steps.delete.reset_mock()
+    with pytest.raises(RuntimeError, match="disk full"):
+        _import(ops, monkeypatch)
+    steps.delete.assert_not_called()
+
+
+def test_the_copies_go_with_the_roads_and_a_layer_of_the_user_does_not(ops, monkeypatch):
+    copy = ("osm_id", ops.ORIGINAL_MARK)
+    monkeypatch.setattr(ops, "_save_edits", MagicMock())
+    _dataset(ops, monkeypatch, {"Mine": ("name",), "Roads_Original": copy})
+    assert "x.gdb/OSM/Roads_Original" in _import(ops, monkeypatch)[0]
+
+
+@pytest.mark.parametrize("name", ["Roads_Edits", "Roads_Original", "Roads_Turns_Original"])
+def test_other_data_with_a_name_for_the_edits_stops_the_tool(ops, monkeypatch, name):
+    _dataset(ops, monkeypatch, root=[name])
+    with pytest.raises(RuntimeError, match=name):
+        _import(ops, monkeypatch)
+    with pytest.raises(RuntimeError, match=name):
+        ops._check_edit_names("x.gdb/OSM/Roads")
+    ops.arcpy.management.Delete.assert_not_called()
+
+
+def test_a_network_without_copies_gets_its_old_layers_saved(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    ops.arcpy.management.GetCount.return_value = ["3"]
+    ops._save_edits("x.gdb/OSM/Roads")
+    copies = [c.args for c in ops.arcpy.management.CopyFeatures.call_args_list]
+    assert [source for source, _ in copies] == ["x.gdb/OSM/Roads", "x.gdb/OSM/Roads_Barriers", "x.gdb/OSM/Roads_Turns"]
+    assert all(target.startswith("x.gdb/Roads") and "_Before_" in target for _, target in copies)
+    assert "cannot tell" in ops.arcpy.AddWarning.call_args.args[0]
+
+
+def test_an_incomplete_copy_stops_the_tool(ops):
+    ops.arcpy.management.GetCount.side_effect = [["3"], ["2"]]
+    with pytest.raises(RuntimeError, match="2 of 3"):
+        ops._copy_layer("a", "b")

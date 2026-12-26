@@ -446,7 +446,7 @@ Upgrading a current network retains its choice of connectivity. Refreshing an ol
 keeps its original costs and schema. Build on pre-0.7 roads also retains legacy behavior.
 
 Before replacing any roads, [export a segment snapshot](data-model.md#segment-history)
-if the network supports it. Save local edits separately. Compare public entrances, stop
+if the network supports it. Compare public entrances, stop
 locations and both reachable and prohibited movements after any change. Confirm
 the service still references the same source, stop affected readers for exclusive
 maintenance, keep the data store registered and use the recovery copy if validation fails.
@@ -459,7 +459,7 @@ A copied service needs its own data update.
 | **Create upgraded copy** | You want to compare results before switching over | Writes the upgraded network in a separate geodatabase and leaves the original in place |
 
 All three actions load roads, barriers and turn restrictions from the extract into the
-destination. Local edits to those rows will be lost there. Save any edits you need separately.
+destination. Local edits to those rows are not in the new roads: see [Your own edits](#your-own-edits).
 For [historical traffic](traffic-profiles.md#updating-roads-and-profiles), keep the destination in
 a file geodatabase.
 
@@ -581,6 +581,25 @@ areas.
 
 **4. Build OSM Network Dataset** can also save the network template XML (*Save Template As*). You
 can review it, or reuse it with Esri's **Create Network Dataset From Template** tool.
+
+## Your own edits
+
+The toolbox writes `Roads`, `Roads_Barriers` and `Roads_Turns` again each time you create the network with **Overwrite
+Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geodatabase it first saves what you edited there:
+
+- Beside each layer is a copy of what the toolbox wrote, for example `Roads_Original`. The network does not use the copies.
+  Do not edit or delete them.
+- Before the roads are replaced, the tool compares them with the copy and adds each edit to `Roads_Edits` at the root of the
+  geodatabase: `change` is `value`, `shape`, `added` or `deleted`, `field` names the edited field, and `original` and `mine`
+  hold both values. New and deleted streets have all their values in one text. Edits of earlier runs stay in the layer.
+- An edited barrier or turn layer is saved whole, with `_Edited_` and the time in its name.
+- A street that ArcGIS Pro only cut in two, where you [snapped a new street to
+  it](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/network-dataset-street-editing.html), is not an edit.
+
+The edits are not put back into the new roads: do that yourself from `Roads_Edits`. A network from an earlier version has no
+copies, so nobody can tell its edits from OpenStreetMap values. The first time, the tool saves its old layers whole, with
+`_Before_` and the time in their names. **Create upgraded copy** leaves the edits in the original network. In an enterprise geodatabase
+edits are not saved: copy the layers yourself first.
 
 ## Output names
 

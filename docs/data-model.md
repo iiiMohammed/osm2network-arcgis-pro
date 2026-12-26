@@ -8,10 +8,12 @@
 ├── OSM_DailyProfiles        hourly speed factors by day (with historical traffic)
 ├── OSM_Roads_DailyProfiles  road directions linked to profiles (with historical traffic)
 ├── Roads_Signposts_Streets  road edges of each exit sign (file geodatabase)
+├── Roads_Edits              your edits from before the last replacements (file geodatabase, when there are any)
 └── OSM                      feature dataset (projected coordinate system)
     ├── Roads                line feature class, one feature per edge
     ├── Roads_Barriers       point feature class, barrier nodes on the roads (junction source)
     ├── Roads_Turns          turn feature class, restricted turns (turn source)
+    ├── Roads_Original       copy of Roads as the toolbox wrote it; also for barriers and turns (file geodatabase)
     ├── Roads_Signposts      line feature class, exit signs for directions (file geodatabase)
     └── OSM_ND               network dataset
 ```

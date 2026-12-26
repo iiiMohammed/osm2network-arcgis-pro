@@ -1,0 +1,200 @@
+"""Find what a user changed by hand in a layer of the toolbox, against the copy that was saved when it was written.
+
+A row is (key, geometry as WKB, values). The key holds the OSM identifiers of a road segment and not its ObjectID. ArcGIS
+Pro can split a street when a new one is snapped to it, and copies all values to both parts, so several rows can have one
+key: https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/network-dataset-street-editing.html
+"""
+import json
+import math
+import struct
+from collections import defaultdict
+from itertools import zip_longest
+from typing import NamedTuple, Optional
+
+# In meters, ten times the default XY tolerance of a geodatabase. A split point is not exactly on the line, because
+# coordinates are stored in steps of the XY resolution.
+# https://pro.arcgis.com/en/pro-app/latest/help/data/geodatabases/overview/the-properties-of-a-spatial-reference.htm
+TOLERANCE = 0.01
+VALUE, SHAPE, ADDED, DELETED = "value", "shape", "added", "deleted"
+
+
+class Change(NamedTuple):
+    kind: str
+    key: tuple
+    field: Optional[str]
+    original: Optional[str]
+    mine: Optional[str]
+    shape: Optional[bytes]
+
+
+def _values(values):
+    """Clearing a text in the attribute table can leave an empty text where the toolbox writes none."""
+    return tuple(None if v == "" else v for v in values)
+
+
+def leftovers(old, new):
+    """(old rows, new rows) without the ones that are the same in both. Both must come in nearly the same order.
+
+    Only rows without their equal so far are held in memory, so a large layer with few changes stays cheap.
+    """
+    waiting = defaultdict(list), defaultdict(list)
+    for pair in zip_longest(old, new):
+        rows = [row and (row[0], row[1], _values(row[2])) for row in pair]
+        if rows[0] == rows[1]:
+            continue
+        for side, row in enumerate(rows):
+            if row is None:
+                continue
+            others = waiting[1 - side].get(row[0], [])
+            if row in others:
+                others.remove(row)
+                if not others:
+                    del waiting[1 - side][row[0]]
+            else:
+                waiting[side][row[0]].append(row)
+    return tuple([row for rows in side.values() for row in rows] for side in waiting)
+
+
+def parts(wkb):
+    """[[(x, y), ...], ...] of a WKB line. Z and M values are left out."""
+    if not wkb:
+        return []
+    data, at = bytes(wkb), 0
+
+    def read(form):
+        nonlocal at
+        out = struct.unpack_from(order + form, data, at)
+        at += struct.calcsize(order + form)
+        return out
+
+    def line():
+        nonlocal at, order
+        order = "<" if data[at] else ">"
+        at += 1
+        kind = read("I")[0]
+        # ISO adds 1000 for Z, 2000 for M and 3000 for both; the older form sets the two highest bits
+        size = 2 + (0, 1, 1, 2)[(kind & 0xFFFF) // 1000 % 4] + (kind >> 31) + (kind >> 30 & 1)
+        kind = (kind & 0xFFFF) % 1000
+        count = read("I")[0]
+        if kind == 5:
+            return [p for _ in range(count) for p in line()]
+        if kind != 2:
+            raise ValueError("Not a line (WKB type %d)" % kind)
+        flat = read("%dd" % (count * size))
+        return [[flat[i:i + 2] for i in range(0, len(flat), size)]]
+
+    order = "<"
+    return line()
+
+
+def _length(line):
+    return sum(math.dist(a, b) for a, b in zip(line, line[1:]))
+
+
+def _same_line(a, b):
+    a, b = parts(a), parts(b)
+    return len(a) == len(b) and all(
+        len(p) == len(q) and all(math.dist(v, w) <= TOLERANCE for v, w in zip(p, q)) for p, q in zip(a, b))
+
+
+def _position(point, line, start=0.0):
+    """Distance along the line of the first place at or after start where it passes the point, or None."""
+    done = 0.0
+    for a, b in zip(line, line[1:]):
+        size = math.dist(a, b)
+        if size and done + size >= start - TOLERANCE:
+            t = ((point[0] - a[0]) * (b[0] - a[0]) + (point[1] - a[1]) * (b[1] - a[1])) / size / size
+            t = min(max(t, 0.0), 1.0)
+            near = a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])
+            if math.dist(point, near) <= TOLERANCE and done + t * size >= start - TOLERANCE:
+                return done + t * size
+        done += size
+    return None
+
+
+def _stretch(piece, whole):
+    """(from, to) along the whole line that the piece covers in the same direction, or None."""
+    piece, whole = parts(piece), parts(whole)
+    if len(piece) != 1 or len(whole) != 1:
+        return None
+    begin = at = _position(piece[0][0], whole[0])
+    for a, b in zip(piece[0], piece[0][1:]):
+        if at is None:
+            return None
+        end = _position(b, whole[0], at)
+        middle = _position(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), whole[0], at)
+        if end is None or middle is None or middle > end + TOLERANCE:
+            return None
+        at = end
+    if at is None or abs(at - begin - _length(piece[0])) > TOLERANCE * len(piece[0]):
+        return None
+    return begin, at
+
+
+def _split_of(row, rows):
+    """The rows that together are exactly the given row, cut at new points."""
+    found = sorted(((stretch, i) for i, new in enumerate(rows) for stretch in [_stretch(new[1], row[1])] if stretch))
+    pieces, at = [], 0.0
+    for (begin, end), i in found:
+        if abs(begin - at) <= 2 * TOLERANCE:
+            pieces.append(rows[i])
+            at = end
+    whole = sum(map(_length, parts(row[1])))
+    return pieces if len(pieces) > 1 and abs(at - whole) <= 2 * TOLERANCE else []
+
+
+def text(value):
+    if value is None:
+        return None
+    if isinstance(value, float) and value.is_integer() and abs(value) < 2 ** 53:
+        return str(int(value))
+    return str(value)
+
+
+def _full(row, fields):
+    """All values of a street in one text."""
+    return json.dumps({f: v if isinstance(v, (int, float, str)) else str(v) for f, v in zip(fields, row[2]) if v is not None},
+                      ensure_ascii=False)
+
+
+def _values_changed(old, new, fields):
+    for field, was, now in zip(fields, old[2], new[2]):
+        if was != now:
+            yield Change(VALUE, old[0], field, text(was), text(now), new[1])
+
+
+def find(old, new, fields):
+    """Every change between the saved rows and the current ones, as a list of Change.
+
+    A street that was only cut into pieces has not changed. One whose line was turned around has, because one-way
+    streets follow the direction of the line.
+    """
+    old, new = leftovers(old, new)
+    now = defaultdict(list)
+    for row in new:
+        now[row[0]].append(row)
+    was = defaultdict(list)
+    for row in old:
+        was[row[0]].append(row)
+    out = []
+    for key, rows in was.items():
+        found, left = now.pop(key, []), []
+        for row in rows:
+            same = next((i for i, r in enumerate(found) if r[1] == row[1]), None)
+            if same is None:
+                same = next((i for i, r in enumerate(found) if _same_line(r[1], row[1])), None)
+            pieces = [found[same]] if same is not None else _split_of(row, found)
+            if not pieces:
+                left.append(row)
+                continue
+            for piece in pieces:
+                out += _values_changed(row, piece, fields)
+                del found[next(i for i, r in enumerate(found) if r is piece)]
+        if len(left) == len(found) == 1:
+            out.append(Change(SHAPE, key, None, None, None, found[0][1]))
+            out += _values_changed(left[0], found[0], fields)
+        else:
+            out += [Change(DELETED, key, None, _full(row, fields), None, row[1]) for row in left]
+            now[key] = found
+    out += [Change(ADDED, key, None, None, _full(row, fields), row[1]) for key, rows in now.items() for row in rows]
+    return out

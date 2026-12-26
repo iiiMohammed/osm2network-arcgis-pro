@@ -7,6 +7,9 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Create**, **Import** and **Update** save the edits that you made by hand in the roads before they replace them. Your
+  changed values, moved lines, new and deleted streets are in the layer `Roads_Edits`. They are not put back into the new
+  roads yet. See [Your own edits](docs/user-guide.md#your-own-edits). File geodatabases only.
 - **Save Test Routes** and **Compare Test Routes** solve the same trips before and after an update. They show
   which trips broke, became slower or faster, take another way or end at another street, and the places that
   explain it. A script can stop before a bad network is published.
