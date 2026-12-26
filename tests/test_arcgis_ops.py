@@ -200,6 +200,17 @@ def test_enterprise_upgrade_requires_owner_and_default(ops, monkeypatch):
         ops._check_upgrade_owner("gis.sde", "roads")
 
 
+def test_a_table_of_the_user_stops_an_import_before_overwrite(ops, monkeypatch):
+    monkeypatch.setattr(ops, "_read_all", MagicMock(return_value=([],) * 7))
+    monkeypatch.setattr(ops, "_make_edges", MagicMock(return_value=[]))
+    monkeypatch.setattr(ops.E, "build_turns", MagicMock(return_value=[]))
+    ops.arcpy.Exists.return_value = True
+    ops.arcpy.ListFields.return_value = [SimpleNamespace(name="mine")]
+    with pytest.raises(RuntimeError, match="not a table of this toolbox"):
+        ops.import_osm("roads.osm", "project.gdb", spatial_ref=SimpleNamespace(name="UTM"), overwrite=True)
+    ops.arcpy.management.Delete.assert_not_called()
+
+
 def test_oversized_turn_stops_before_overwrite(ops, monkeypatch):
     monkeypatch.setattr(ops, "_read_all", MagicMock(return_value=([],) * 7))
     monkeypatch.setattr(ops, "_make_edges", MagicMock(return_value=[]))
@@ -790,6 +801,17 @@ def test_a_failed_download_leaves_other_files_alone(ops, tmp_path):
     assert out.read_bytes() == b"all" and other.read_text() == "mine"
 
 
+def test_a_download_never_removes_the_file_of_another_program(ops, tmp_path, monkeypatch):
+    other = tmp_path / "b.osm.part"
+    ops.urllib = MagicMock()
+    ops.urllib.request.urlopen.return_value.__exit__.return_value = False
+    other.write_text("mine")        # made after the free name was chosen
+    monkeypatch.setattr(ops.osmwrite, "partial_name", lambda _: str(other))
+    with pytest.raises(FileExistsError):
+        ops.download_extract("https://example.com/b.osm", str(tmp_path / "b.osm"))
+    assert other.read_text() == "mine"
+
+
 def test_a_network_never_takes_the_place_of_other_data(ops):
     _files(ops, "x.gdb/OSM/Mine")
     ops._has_routing_fields = lambda *_: True
@@ -816,7 +838,7 @@ def test_time_zones_of_another_network_stop_the_tool_first(ops):
         ops._check_time_zone_table("x.gdb", "UTC")
 
 
-def test_a_file_of_a_failed_run_is_removed(ops, tmp_path):
+def test_a_file_of_a_failed_run_is_removed(ops, tmp_path, monkeypatch):
     """Left behind, it would refuse the same run again."""
     osm = str(ROOT / "tests" / "data" / "quality.osm")
     report = str(tmp_path / "report.md")
@@ -825,6 +847,13 @@ def test_a_file_of_a_failed_run_is_removed(ops, tmp_path):
     for _ in range(2):
         with pytest.raises(RuntimeError, match="disk full"):
             ops.quality_report(osm, "x.gdb/issues", report)
+    assert not os.path.exists(report)
+    from osm2network import quality
+    with monkeypatch.context() as patch:
+        patch.setattr(quality, "to_markdown", lambda *_: "\ud800")      # cannot be written
+        for _ in range(2):
+            with pytest.raises(UnicodeEncodeError):
+                ops.quality_report(osm, None, report)
     assert not os.path.exists(report)
 
     merged = tmp_path / "merged.osm"

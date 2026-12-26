@@ -590,7 +590,7 @@ ArcGIS Pro deletes an existing output before a tool starts, so a run that fails 
 nor the new result. Do not let another program make a layer with the same name at the moment a tool starts: ArcGIS Pro
 can delete it before the tool can refuse. The networks have their own options: **Overwrite Existing Feature Dataset**
 and **Update OSM Network Dataset**. The first deletes everything in the feature dataset, so keep your own layers
-elsewhere.
+elsewhere. **Build OSM Network Dataset** replaces a network dataset of the same name.
 
 ## Troubleshooting
 

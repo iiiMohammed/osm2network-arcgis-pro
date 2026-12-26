@@ -70,21 +70,20 @@ def download_extract(url, out_file):
     _check_outputs(files=[out_file])
     _progress("Downloading " + url)
     req = urllib.request.Request(url, headers={"User-Agent": "osm2network-arcgis-pro"})
-    tmp = osmwrite.partial_name(out_file)
     t = time.time()
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "xb") as f:
-            total = 0
-            while True:
-                chunk = r.read(1 << 20)
-                if not chunk:
-                    break
-                f.write(chunk)
-                total += len(chunk)
-        os.replace(tmp, out_file)
-    finally:
-        if os.path.exists(tmp):
-            os.remove(tmp)
+    with urllib.request.urlopen(req, timeout=60) as r:
+        tmp = osmwrite.partial_name(out_file)
+        open(tmp, "xb").close()     # from here on the file is ours to remove
+        with _undo_on_error(file=tmp):
+            with open(tmp, "wb") as f:
+                total = 0
+                while True:
+                    chunk = r.read(1 << 20)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    total += len(chunk)
+            os.replace(tmp, out_file)
     _msg("Saved %s (%.1f MB in %.0f s)" % (out_file, total / 1e6, time.time() - t))
     return out_file
 
@@ -493,13 +492,16 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
     _ensure_gdb(gdb)
     fds = os.path.join(gdb, fds_name)
     roads = os.path.join(fds, roads_name)
+    signpost_fc, signpost_table = signpost_names(roads)
+    own_table = arcpy.Exists(signpost_table) and has_fields(signpost_table, [f[0] for f in G.STREET_FIELDS])
     if arcpy.Exists(fds):
         if not overwrite:
             raise arcpy.ExecuteError("%s already exists. Turn on Overwrite or choose another name." % fds)
+        if arcpy.Exists(signpost_table) and not own_table:
+            raise arcpy.ExecuteError("%s is not a table of this toolbox. Rename it or use another geodatabase."
+                                     % signpost_table)
         arcpy.management.Delete(fds)
-    signpost_fc, signpost_table = signpost_names(roads)
-    if (arcpy.Exists(signpost_table) and not arcpy.Exists(signpost_fc)
-            and has_fields(signpost_table, [f[0] for f in G.STREET_FIELDS])):
+    if own_table and not arcpy.Exists(signpost_fc):
         # the table is outside the feature dataset, so it stays when that is deleted
         arcpy.management.Delete(signpost_table)
     for name in [roads_name] + [os.path.basename(p) for p in extra_names(roads_name)
@@ -3023,8 +3025,10 @@ def quality_report(osm_file, out_issues=None, out_report=None):
          % (t["pairs"], t["flagged"], t["ratio"], t["suspect_ways"]))
     _msg("Issues: " + ", ".join("%s %d" % kv for kv in sorted(summary["issue_counts"].items())))
     if out_report:
-        with open(out_report, "x", encoding="utf-8") as f:
-            f.write(Q.to_markdown(summary, "OSM data quality: " + os.path.basename(osm_file)))
+        text = Q.to_markdown(summary, "OSM data quality: " + os.path.basename(osm_file))
+        open(out_report, "x").close()       # from here on the file is ours to remove
+        with _undo_on_error(file=out_report), open(out_report, "w", encoding="utf-8") as f:
+            f.write(text)
         _msg("Report written to " + out_report)
     if out_issues:
         with _undo_on_error(file=out_report):
