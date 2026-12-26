@@ -6,6 +6,7 @@ from a Python window or a standalone script run with ArcGIS Pro's Python.
 from contextlib import contextmanager, nullcontext
 import datetime
 import json
+import math
 import os
 import random
 import re
@@ -22,6 +23,7 @@ import numpy as np
 from . import edges as E
 from . import fieldmap as F
 from . import merge as M
+from . import parcels as PC
 from . import parking as K
 from . import od_matrix
 from . import publishing as P
@@ -1681,22 +1683,124 @@ def suggest_streets(streets, fields=None, limit=20000):
     return F.to_tables(mapping, labels)
 
 
-def _read_streets(streets, source, used, mapping, default_class, box, user, oids):
-    """Fill user with (coords, tags) and oids with the object id of each line part in the box, and list lost values."""
-    wgs84 = arcpy.SpatialReference(4326)
-    change = arcpy.ListTransformations(source, wgs84)
+def suggest_parcel_uses(layer, field):
+    """[[value, use]] for the land use mapping: every value of the field, with the use that its words name."""
+    return [[v, PC.guess(v)] for v in sorted(set(_parcel_codes(layer, field).values()))]
+
+
+def _parcel_codes(layer, field):
+    """{value in the table: the same as text, or its description} for the land use field of the parcels."""
+    field = next((f.name for f in arcpy.ListFields(layer) if f.name.lower() == field.lower()), field)
+    label = _labels(layer, [field]).get(field, {})
+    with arcpy.da.SearchCursor(layer, [field]) as cur:
+        codes = {row[0] for row in cur}
+    return {c: F._text(label.get(c, c)) or F._text(c) for c in codes if F._text(c) is not None}
+
+
+class _LayerParcels(PC.Parcels):
+    """Parcels read from a layer, only where they are needed: a city has a million of them."""
+
+    def __init__(self, layer, field=None, uses=None):
+        self.source = arcpy.Describe(layer).spatialReference
+        if self.source is None or self.source.name == "Unknown":
+            raise arcpy.ExecuteError("Your parcels have no coordinate system. Run Define Projection first.")
+        self.field = next((f.name for f in arcpy.ListFields(layer) if field and f.name.lower() == field.lower()), None)
+        if field and not self.field:
+            raise arcpy.ExecuteError("Your parcels have no field %s." % field)
+        chosen, codes = {str(v): u for v, u in uses or []}, _parcel_codes(layer, self.field) if self.field else {}
+        wrong = sorted(set(chosen.values()) - set(PC.USES))
+        if wrong:
+            raise arcpy.ExecuteError("%s is not a use. Choose from: %s" % (wrong[0], ", ".join(PC.USES)))
+        self.use = {c: PC.USES[chosen.get(str(c), chosen.get(text, PC.guess(text)))] for c, text in codes.items()}
+        self.layer = layer
+        self.asked = self.found = 0       # places asked for, and parcels found near them
+        self.all_rows = False             # an older release without a spatial filter gives all rows at once
+
+    def near(self, places):
+        """The parcels within some 50 m of the places, read square by square; the layer itself is not touched."""
+        at = np.asarray(places, float).reshape(-1, 2)
+        dy = 1 / 110.574                                        # degrees of 1 km
+        dx = dy / max(math.cos(math.radians(float(np.abs(at[:, 1]).max()))), 0.01) if len(at) else dy
+        pad, wide = 0.06 * np.array([dx, dy]), 0.25 * np.array([dx, dy])    # datum transformations differ by some metres
+        square = np.floor(at / (dx, dy)).astype(int)
+        out = {}
+        for key in np.unique(square, axis=0):
+            spots = at[(square == key).all(1)]
+            for oid, part, rings, use in self._read((*(spots.min(0) - wide), *(spots.max(0) + wide))):
+                if self.all_rows:
+                    spots = at
+                low, high = np.min(rings[0], axis=0) - pad, np.max(rings[0], axis=0) + pad
+                if ((spots >= low) & (spots <= high)).all(1).any():
+                    out[oid, part] = (rings, use)
+            if self.all_rows:
+                break
+        self.asked += len(at)
+        self.found += len(out)
+        return list(out.values())
+
+    def passages(self, box):
+        codes = [c for c, use in self.use.items() if use == "passage"]
+        if not codes:
+            return []
+        name = arcpy.AddFieldDelimiters(self.layer, self.field)
+        where = "%s IN (%s)" % (name, ", ".join("'%s'" % c.replace("'", "''") if isinstance(c, str) else str(c) for c in codes))
+        w, s, e, n = box
+        return [rings for _, _, rings, _ in self._read(box, where) if any(w <= x <= e and s <= y <= n for x, y in rings[0])]
+
+    def _read(self, box, where=None):
+        """(object id, part, rings, use) of the parcels in a box (west, south, east, north), and perhaps of others."""
+        wgs84 = arcpy.SpatialReference(4326)
+        change = arcpy.ListTransformations(self.source, wgs84)
+        names = ["OID@", "SHAPE@"] + ([self.field] if self.field else [])
+        cursor, filtered = _rows_in(self.layer, names, _box_polygon(box, self.source), where_clause=where,
+                                    spatial_reference=wgs84, datum_transformation=change[0] if change else None)
+        self.all_rows = not filtered
+        with cursor as cur:
+            for row in cur:
+                if row[1] is None:
+                    continue
+                shape = row[1].densify("ANGLE", 1.0, 0.1) if getattr(row[1], "hasCurves", False) else row[1]
+                for k, part in enumerate(shape):
+                    rings = [[]]
+                    for p in part:          # a hole follows an empty point
+                        if p:
+                            rings[-1].append((p.X, p.Y))
+                        else:
+                            rings.append([])
+                    rings = [r for r in rings if len(r) > 2]
+                    if rings:
+                        yield row[0], k, rings, self.use.get(row[2]) if self.field else None
+
+
+def _box_polygon(box, source):
+    """The box (west, south, east, north) in degrees as a polygon in the coordinate system of a layer."""
     w, s, e, n = box
     step = [k / 10.0 for k in range(11)]
     ring = ([(w + (e - w) * k, s) for k in step] + [(e, s + (n - s) * k) for k in step]
             + [(e - (e - w) * k, n) for k in step] + [(w, n - (n - s) * k) for k in step])
-    area = arcpy.Polygon(arcpy.Array([arcpy.Point(*p) for p in ring]), wgs84).projectAs(source)
+    wgs84 = arcpy.SpatialReference(4326)
+    area = arcpy.Polygon(arcpy.Array([arcpy.Point(*p) for p in ring]), wgs84)
+    # projectAs changes the datum only with a named transformation: the one of the cursor, where it works this way round
+    there, back = arcpy.ListTransformations(source, wgs84), arcpy.ListTransformations(wgs84, source)
+    name = there[0] if there and there[0] in back else back[0] if back else None
+    return area.projectAs(source, name) if name else area.projectAs(source)
+
+
+def _rows_in(layer, names, area, **options):
+    """(cursor, True) over the rows of a layer that meet an area, or (cursor over all rows, False) in older releases."""
+    try:
+        return arcpy.da.SearchCursor(layer, names, spatial_filter=area, **options), True
+    except TypeError:
+        return arcpy.da.SearchCursor(layer, names, **options), False
+
+
+def _read_streets(streets, source, used, mapping, default_class, box, user, oids):
+    """Fill user with (coords, tags) and oids with the object id of each line part in the box, and list lost values."""
+    wgs84 = arcpy.SpatialReference(4326)
+    change = arcpy.ListTransformations(source, wgs84)
     names, rows = ["OID@", "SHAPE@"] + used, []
     options = {"spatial_reference": wgs84, "datum_transformation": change[0] if change else None}
-    try:
-        cursor = arcpy.da.SearchCursor(streets, names, spatial_filter=area, **options)
-    except TypeError:       # older releases have no spatial filter
-        cursor = arcpy.da.SearchCursor(streets, names, **options)
-    with cursor as cur:
+    with _rows_in(streets, names, _box_polygon(box, source), **options)[0] as cur:
         for row in cur:
             if row[1] is None:
                 continue
@@ -1713,7 +1817,8 @@ def _read_streets(streets, source, used, mapping, default_class, box, user, oids
 
 
 def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None, default_class="residential",
-                  names="user", out_streets=None, out_review=None):
+                  names="user", out_streets=None, out_review=None, join="needed", out_links=None,
+                  parcels=None, parcel_use_field=None, parcel_uses=None):
     """Write a copy of an OSM file that also has the user's streets. Returns the merge report."""
     if field_table is None:
         field_table, value_table = suggest_streets(streets)
@@ -1732,6 +1837,7 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
     if source is None or source.name == "Unknown":
         raise arcpy.ExecuteError("Your streets have no coordinate system. Run Define Projection first.")
     user, oids = [], []
+    land = _LayerParcels(parcels, parcel_use_field, parcel_uses) if parcels else None
 
     def read(box):
         _progress("Reading your streets")
@@ -1741,7 +1847,8 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
 
     _progress("Reading OSM ways and nodes")
     try:
-        rep, added, issues = M.merge_file(osm_file, out_osm, read, M.Options(names=names), log=_msg)
+        rep, added, issues = M.merge_file(osm_file, out_osm, read, M.Options(names=names, join=join), log=_msg,
+                                         parcels=land)
     except ValueError as e:
         raise arcpy.ExecuteError(str(e)) from None
     given = {k for k, _ in mapping["fields"].items()}
@@ -1760,7 +1867,26 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
                          "streets and were not used.")
     if rep["not_connected"]:
         arcpy.AddWarning("%d new streets are not connected to the network. See the review points." % rep["not_connected"])
+    made = sum(link[2] for link in rep["links"])
+    if rep["links"]:
+        _msg("Loose ends of new streets that point at another street: %d joined, %d only suggested"
+             % (made, len(rep["links"]) - made))
+    if "passages" in rep:
+        _msg("Your parcels have %d passages for walking, %d of them without a path. See the review points."
+             % (rep["passages"], rep["passages_without_path"]))
+    if land and land.asked and not land.found:
+        arcpy.AddWarning("None of your parcels lies near a loose end of your new streets, so they stopped no join. Check that "
+                         "the parcels cover the same area.")
+    if land and (rep.get("bent") or max(map(abs, rep.get("shift_m") or (0, 0))) > 2):
+        arcpy.AddWarning("Your streets were moved to fit OpenStreetMap, but your parcels were not. If both come from the "
+                         "same source, check the links of the loose ends.")
     wgs84 = arcpy.SpatialReference(4326)
+    if out_links:
+        _new_points_or_lines(out_links, "POLYLINE", _LINK_FIELDS)
+        with arcpy.da.InsertCursor(out_links, [f[0] for f in _LINK_FIELDS] + ["SHAPE@"]) as cur:
+            for n, gap, joined, why, a, b in rep["links"]:
+                line = arcpy.Polyline(arcpy.Array([arcpy.Point(*a), arcpy.Point(*b)]), wgs84)
+                cur.insertRow((None if n is None else oids[n], "joined" if joined else "suggested", round(gap, 1), why, line))
     if out_streets:
         _new_points_or_lines(out_streets, "POLYLINE", _STREET_FIELDS)
         with arcpy.da.InsertCursor(out_streets, [f[0] for f in _STREET_FIELDS] + ["SHAPE@"]) as cur:
@@ -1779,6 +1905,8 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
 
 _STREET_FIELDS = [("line_oid", "LONG", None, "Your line (object ID)"), ("highway", "TEXT", 30, "OSM class"),
                   ("name", "TEXT", 255, "Name"), ("oneway", "TEXT", 10, "One-way")]
+_LINK_FIELDS = [("line_oid", "LONG", None, "Your line (object ID)"), ("status", "TEXT", 10, "Joined or suggested"),
+                ("gap_m", "DOUBLE", None, "Gap (m)"), ("reason", "TEXT", 40, "Reason")]
 _REVIEW_FIELDS = [("priority", "SHORT", None, "Priority (1 first)"), ("issue", "TEXT", 80, "Issue"),
                   ("line_oid", "LONG", None, "Your line (object ID)"), ("detail", "TEXT", 50, "Meters or OSM way"),
                   ("advice", "TEXT", 255, "What to do")]

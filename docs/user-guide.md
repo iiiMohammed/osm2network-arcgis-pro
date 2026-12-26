@@ -361,7 +361,38 @@ How it decides:
   OpenStreetMap.
 - A street only in your layer is added and joined to the streets it meets, but never to the middle
   of a bridge, a tunnel, a motorway or a trunk road.
-- One line in the middle of a divided road stands for both sides. The U-turns of OpenStreetMap stay.
+- A new street that stops short of the street it points at is joined to it, up to 10 m away, when no car
+  could reach it otherwise or when it is one-way: a one-way street cannot end nowhere. Any other loose
+  end may be a real dead end, with a wall or a gate, so the link is only suggested. **Output Links of
+  Loose Ends** draws every link with its `status`, `gap_m` and `reason`. If you know that your layer stops
+  short of its junctions, choose `Join all`. A link never crosses a street or a median, also when your
+  street already stops in the middle of a divided road, and never meets
+  a bridge, a tunnel, a motorway or a trunk road. The end of your own motorway or trunk road is only
+  suggested too. A wall, building, railway or water that
+  OpenStreetMap has in between stops the join, and `reason` names it for gaps up to 10 m. Ends within 3 m of a street count as
+  drawn on it and are always joined. Many walls are not in OpenStreetMap,
+  so look at the joins before you rely on them.
+- **Your Land Parcels** makes this safer where you have them. Choose the field with the land use, and check
+  the use that the tool proposes for each value:
+
+  | Use | Join for cars | Join for walking |
+  |---|---|---|
+  | Building plot | no | no |
+  | Park | no | yes |
+  | Passage for walking | no | yes |
+  | Street | yes | yes |
+  | Unknown | only suggested | only suggested |
+
+  Without a land use field every parcel is `Unknown`. In many layers the land of a street is a parcel
+  too, so nothing is joined there without a land use. A passage without a path, in OpenStreetMap or in your
+  layer, is listed as `passage without a path`; no path is added by itself. The parcels must lie in the
+  right place on OpenStreetMap: the tool does not move them.
+- Every match with an OpenStreetMap street gets a probability from the distance, the angle, the length, the
+  name, the class and your other lines. The tool learns from your layer what each sign is worth. Below 50% your name
+  and speed are not used. A line with such a match on more than half of its known part is in the review points.
+- One line in the middle of a divided road stands for both sides. The U-turns of OpenStreetMap stay. A new
+  street that ends on that line is joined to the side it comes from, so that it opens no median, and the
+  place is listed for review. At junctions of several one-way roads, check the new streets yourself.
 - A street of yours that OpenStreetMap has as a pedestrian street, or that lies right on a footpath or
   cycle path, is not added. It would let cars through. The place is in the review points.
 - Without a direction field, a new street is open in both directions.

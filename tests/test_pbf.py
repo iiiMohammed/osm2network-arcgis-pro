@@ -89,3 +89,10 @@ def test_amsterdam_largest_connected_network():
         # way 616339759 is one-way for bicycles only (oneway:bicycle=yes)
         "bike: kept 17117 edges in the largest connected network, closed 1836 outside it",
     ]
+
+
+def test_ways_can_be_asked_for_by_id():
+    for reader, path in ((pbf, os.path.join(HERE, "data", "amsterdam-centre-roads.osm.pbf")),
+                         (osmxml, os.path.join(HERE, "data", "tiny.osm"))):
+        first = next(iter(reader.read_ways(path, bool)))
+        assert list(reader.read_ways(path, lambda t: False, {first[0]})) == [first]

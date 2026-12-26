@@ -181,8 +181,8 @@ def _primitive_blocks(path):
 # public API
 # ---------------------------------------------------------------------------
 
-def read_ways(path, keep):
-    """Yield (way_id, tags, refs) for ways where keep(tags) is true.
+def read_ways(path, keep, ids=()):
+    """Yield (way_id, tags, refs) for ways where keep(tags) is true or whose id is in ids.
 
     tags is a dict of str -> str, refs a list of node ids.
     """
@@ -202,10 +202,10 @@ def read_ways(path, keep):
                         vals = _packed_uint(v)
                     elif f2 == 8:
                         refs = v
-                if not keys:
+                if not keys and wid not in ids:
                     continue
-                tags = {strings[k]: strings[v] for k, v in zip(keys, vals)}
-                if keep(tags):
+                tags = {strings[k]: strings[v] for k, v in zip(keys, vals)} if keys else {}
+                if wid in ids or keep(tags):
                     yield wid, tags, _packed_sint_delta(refs) if refs is not None else []
 
 

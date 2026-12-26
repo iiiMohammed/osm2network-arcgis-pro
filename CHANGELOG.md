@@ -15,7 +15,12 @@ All notable changes are listed here. The format follows
   OpenStreetMap, does not add streets twice, and writes the places to check as points. A
   [worked example](docs/merge-your-streets.md) with open data shows every step. Map a field to `average_speed` to
   drive a street at your own speed with every speed profile. Footbridges, crossings and footpaths of
-  your layer are added for walking and joined to the paths and streets around them.
+  your layer are added for walking and joined to the paths and streets around them. A new street
+  that stops short of the street it points at is joined to it where the network needs it, unless
+  OpenStreetMap has a wall, building, railway or water in between, and the other loose ends are suggested in
+  a layer of links. Land parcels with their use can keep joins off plots, parks and passages, and show
+  passages where a path may be missing. Every match gets a probability. An unsure one
+  changes no name or speed and is listed for review.
 - **Import Parking** writes the parking places of OpenStreetMap and of your own layer as points on
   the road where a car reaches them. **Drive, Park and Walk** finds for each trip the place with the
   shortest drive and walk together and saves both routes.
