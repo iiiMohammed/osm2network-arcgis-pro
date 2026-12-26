@@ -1315,10 +1315,10 @@ def _parcel_codes(layer, field):
 class _LayerParcels(PC.Parcels):
     """Parcels read from a layer, only where they are needed: a city has a million of them."""
 
-    def __init__(self, layer, field=None, uses=None):
+    def __init__(self, layer, field=None, uses=None, name="parcels"):
         self.source = arcpy.Describe(layer).spatialReference
         if self.source is None or self.source.name == "Unknown":
-            raise arcpy.ExecuteError("Your parcels have no coordinate system. Run Define Projection first.")
+            raise arcpy.ExecuteError("Your %s have no coordinate system. Run Define Projection first." % name)
         self.field = next((f.name for f in arcpy.ListFields(layer) if field and f.name.lower() == field.lower()), None)
         if field and not self.field:
             raise arcpy.ExecuteError("Your parcels have no field %s." % field)
@@ -1329,6 +1329,7 @@ class _LayerParcels(PC.Parcels):
         self.use = {c: PC.USES[chosen.get(str(c), chosen.get(text, PC.guess(text)))] for c, text in codes.items()}
         self.layer = layer
         self.asked = self.found = 0       # places asked for, and parcels found near them
+        self.kept = None
         self.all_rows = False             # an older release without a spatial filter gives all rows at once
 
     def near(self, places):
@@ -1361,6 +1362,15 @@ class _LayerParcels(PC.Parcels):
         where = "%s IN (%s)" % (name, ", ".join("'%s'" % c.replace("'", "''") if isinstance(c, str) else str(c) for c in codes))
         w, s, e, n = box
         return [rings for _, _, rings, _ in self._read(box, where) if any(w <= x <= e and s <= y <= n for x, y in rings[0])]
+
+    def areas(self, box, use):
+        if self.field and use not in self.use.values():
+            return []
+        if self.all_rows:       # an older release: read the layer once
+            if self.kept is None:
+                self.kept = PC.Parcels([(rings, u) for _, _, rings, u in self._read(box)])
+            return self.kept.areas(box, use)
+        return [rings for _, _, rings, u in self._read(box) if u == use]
 
     def _read(self, box, where=None):
         """(object id, part, rings, use) of the parcels in a box (west, south, east, north), and perhaps of others."""
@@ -1433,7 +1443,7 @@ def _read_streets(streets, source, used, mapping, default_class, box, user, oids
 
 def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None, default_class="residential",
                   names="user", out_streets=None, out_review=None, join="needed", out_links=None,
-                  parcels=None, parcel_use_field=None, parcel_uses=None):
+                  parcels=None, parcel_use_field=None, parcel_uses=None, shift=False, sidewalks=None):
     """Write a copy of an OSM file that also has the user's streets. Returns the merge report."""
     if field_table is None:
         field_table, value_table = suggest_streets(streets)
@@ -1453,6 +1463,7 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
         raise arcpy.ExecuteError("Your streets have no coordinate system. Run Define Projection first.")
     user, oids = [], []
     land = _LayerParcels(parcels, parcel_use_field, parcel_uses) if parcels else None
+    paved = _LayerParcels(sidewalks, name="sidewalks") if sidewalks and shift else None
 
     def read(box):
         _progress("Reading your streets")
@@ -1462,8 +1473,8 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
 
     _progress("Reading OSM ways and nodes")
     try:
-        rep, added, issues = M.merge_file(osm_file, out_osm, read, M.Options(names=names, join=join), log=_msg,
-                                         parcels=land)
+        rep, added, issues = M.merge_file(osm_file, out_osm, read, M.Options(names=names, join=join, shift=bool(shift)), log=_msg,
+                                         parcels=land, sidewalks=paved)
     except ValueError as e:
         raise arcpy.ExecuteError(str(e)) from None
     given = {k for k, _ in mapping["fields"].items()}
@@ -1486,6 +1497,9 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
     if rep["links"]:
         _msg("Loose ends of new streets that point at another street: %d joined, %d only suggested"
              % (made, len(rep["links"]) - made))
+    if "shifted" in rep:
+        _msg("%d of your streets ran over building plots or sidewalks and were moved into the free strip between them. "
+             "See the review points." % rep["shifted"])
     if "passages" in rep:
         _msg("Your parcels have %d passages for walking, %d of them without a path. See the review points."
              % (rep["passages"], rep["passages_without_path"]))

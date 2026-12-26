@@ -1598,3 +1598,40 @@ def test_a_street_that_crosses_a_one_way_street_keeps_a_longer_first_step_betwee
         kept, _ = M._off_one_ways([(-1, ROAD, refs)], {}, ways, [np.array([(1.0, 80.0), (0, 0), (-1, -9)])],
                                       np.array(sorted(at)), lambda n: np.array(at[n], float), M.Options(), rep)
         assert [w[2] for w in kept] == [refs] and rep["new"] == 1 and not rep["issues"]
+
+
+def plots_beside(x1, x2, wide=12.0):
+    """Building plots on both sides of a street along y = 100 (metres)."""
+    from osm2network.parcels import Parcels
+    half = wide / 2
+    return Parcels([([[ll(x, y) for x, y in ((x1, a), (x2, a), (x2, b), (x1, b))]], "plot")
+                    for a, b in ((100 + half, 150), (50, 100 - half))])
+
+
+def test_streets_drawn_over_plots_move_off_them_only_when_asked():
+    user = [([ll(210, 108), ll(400, 108)], {"highway": "residential"}), ([ll(0, 1), ll(400, 1)], {"highway": "residential"})]
+    data = osm(GRID)
+    ys = {}
+    for on in (False, True):
+        ways, ids, _, lats, rep = M.merge(*data, user, M.Options(align=False, shift=on), log=quiet,
+                                          parcels=plots_beside(210, 410))
+        where = dict(zip(ids, lats))
+        ys[on] = [(where[r] - ll(0, 0)[1]) / (ll(0, 1)[1] - ll(0, 0)[1]) for w in ways if w[0] < 0 for r in w[2]]
+        found = [i for i in rep["issues"] if i[0] == "moved off plots or sidewalks"]
+        assert [i[1] for i in found] == ([0] if on else []) and rep.get("shifted") == (1 if on else None)
+        assert not on or 7 < found[0][2] < 9
+    assert max(ys[False]) == pytest.approx(108, abs=0.5) and max(ys[True]) == pytest.approx(100, abs=1)
+
+
+def test_a_street_that_osm_has_and_a_bridge_do_not_move():
+    data = osm(GRID + [(12, {"highway": "residential"}, [(210, 108), (400, 108)])])
+    line = [ll(210, 108), ll(400, 108)]
+    for ways, tags in ((data, {"highway": "residential"}), (osm(GRID), {"highway": "residential", "bridge": "yes"}),
+                       (osm(GRID), {"highway": "footway"})):
+        rep = M.merge(*ways, [(line, tags)], M.Options(align=False, shift=True), log=quiet, parcels=plots_beside(210, 410))[4]
+        assert rep["shifted"] == 0 and "moved off plots or sidewalks" not in kinds(rep)
+
+
+def test_shift_without_parcels_changes_nothing():
+    user = [([(210, 108), (400, 108)], {"highway": "residential"})]
+    assert run(GRID, user, shift=True)[1][0] == run(GRID, user)[1][0]

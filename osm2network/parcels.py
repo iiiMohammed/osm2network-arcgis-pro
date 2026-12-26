@@ -48,6 +48,7 @@ class Parcels(object):
 
     def __init__(self, items=()):
         self.items = list(items)
+        self._boxes = {}        # use -> its parcels and their boxes, for areas()
 
     def near(self, places):
         """The parcels that may lie within some 50 m of one of the places [(lon, lat)]."""
@@ -56,6 +57,15 @@ class Parcels(object):
     def passages(self, box):
         """[rings] of the passages in the box (west, south, east, north)."""
         return [rings for rings, use in self.items if use == "passage"]
+
+    def areas(self, box, use):
+        """[rings] of the parcels with this use that may reach into the box (west, south, east, north)."""
+        if use not in self._boxes:
+            found = [rings for rings, u in self.items if u == use]
+            self._boxes[use] = found, np.array([(*np.min(r[0], axis=0), *np.max(r[0], axis=0)) for r in found]).reshape(-1, 4)
+        w, s, e, n = box
+        found, b = self._boxes[use]
+        return [found[k] for k in np.flatnonzero((b[:, 0] <= e) & (b[:, 2] >= w) & (b[:, 1] <= n) & (b[:, 3] >= s)).tolist()]
 
 
 def inside(points, rings):

@@ -17,13 +17,13 @@ if _HERE not in sys.path:
 
 import osm2network  # noqa: E402
 from osm2network import publishing as pub, service_checks  # noqa: E402
-from osm2network import confidence, fieldmap, gaps, merge, obstacles, osmwrite, parcels, pathmatch  # noqa: E402
+from osm2network import confidence, fieldmap, gaps, merge, obstacles, osmwrite, parcels, pathmatch, shift  # noqa: E402
 from osm2network import arcgis_ops, edges, lines, od_matrix, parking, quality, routing_services, rules, stations  # noqa: E402
 from osm2network import gps, template, traffic  # noqa: E402
 
 # Pick up code edits without restarting Pro (Refresh the toolbox in Catalog).
-for _m in (rules, edges, fieldmap, osmwrite, confidence, gaps, obstacles, parcels, pathmatch, merge, quality, stations, parking,
-           lines, gps, traffic, template, routing_services, pub, service_checks, od_matrix, arcgis_ops):
+for _m in (rules, edges, fieldmap, osmwrite, confidence, gaps, obstacles, parcels, pathmatch, shift, merge, quality, stations,
+           parking, lines, gps, traffic, template, routing_services, pub, service_checks, od_matrix, arcgis_ops):
     importlib.reload(_m)
 
 
@@ -790,10 +790,15 @@ class MergeStreetsWithOSM(object):
         uses.columns = [["GPString", "Your Value"], ["GPString", "Use"]]
         uses.filters[1].type = "ValueList"
         uses.filters[1].list = list(parcels.USES)
-        return [osm, streets, out, fields, values, cls, names, new, review, join, links, land, use, uses]
+        move = _param("shift_streets", "Move Streets off Plots and Sidewalks", "GPBoolean", required=False)
+        move.value = False
+        walks = _param("in_sidewalks", "Your Sidewalks (optional)", "GPFeatureLayer", required=False)
+        walks.filter.list = ["Polygon"]
+        return [osm, streets, out, fields, values, cls, names, new, review, join, links, land, use, uses, move, walks]
 
     def updateParameters(self, parameters):
         land, use, uses = parameters[11:14]
+        parameters[15].enabled = bool(parameters[14].value)
         if land.value and use.valueAsText and any(p.altered and not p.hasBeenValidated for p in (land, use)):
             try:
                 got = arcgis_ops.suggest_parcel_uses(land.value, use.valueAsText)
@@ -846,6 +851,10 @@ class MergeStreetsWithOSM(object):
         if parameters[11].value and not parameters[12].valueAsText:
             parameters[12].setWarningMessage("Without a land use, a loose end is never joined across a parcel. It is only "
                                              "suggested.")
+        plots = parameters[11].value and "Building plot" in [u for _, u in parameters[13].values or []]
+        if parameters[14].value and not parameters[15].value and not plots:
+            parameters[14].setWarningMessage("Nothing will be moved. Add land parcels with a land use of Building plot, or "
+                                             "your sidewalks.")
 
     @staticmethod
     def _tables(p):
@@ -859,7 +868,8 @@ class MergeStreetsWithOSM(object):
                                  p[5].valueAsText or "residential", self.NAMES.get(p[6].valueAsText, "user"),
                                  p[7].valueAsText, p[8].valueAsText, self.JOIN.get(p[9].valueAsText, "needed"),
                                  p[10].valueAsText, p[11].value, p[12].valueAsText,
-                                 [[str(v), str(u or "Unknown")] for v, u in p[13].values or [] if v])
+                                 [[str(v), str(u or "Unknown")] for v, u in p[13].values or [] if v],
+                                 bool(p[14].value), p[15].value)
 
 
 class ImportOSMStations(object):
