@@ -98,10 +98,27 @@ def test_dialog_never_writes_over_the_input(dialog):
     p[1].value, p[3].values = "layer", [["name", SimpleNamespace(value="N")], [None, None]]
     tool.execute(p, None)
     ops.merge_streets.assert_called_once_with("a.osm.pbf", "layer", "b.osm.pbf", [["name", "N"]], None, "residential",
-                                              "user", None, None, "needed", None, None, None, [])
+                                              "user", None, None, "needed", None, None, None, [], False, None)
     p[9].value, p[10].value = "Join all", "g.gdb/links"
     tool.execute(p, None)
     assert ops.merge_streets.call_args.args[9:11] == ("all", "g.gdb/links")
+
+
+def test_dialog_says_when_there_is_nothing_to_move_streets_off(dialog):
+    tool, p, ops = dialog
+    p[14].setWarningMessage = MagicMock()
+    for move, plots, walks, warned in ((False, False, None, False), (True, False, None, True), (True, True, None, False),
+                                       (True, False, "walks", False)):
+        p[14].value, p[15].value = move, walks
+        p[11].value = "parcels" if plots else None
+        p[13].values = [["1", "Building plot"]]
+        p[14].setWarningMessage.reset_mock()
+        tool.updateParameters(p)
+        p[13].values = [["1", "Building plot"]]
+        tool.updateMessages(p)
+        assert p[14].setWarningMessage.called is warned and p[15].enabled is move
+    tool.execute(p, None)
+    assert ops.merge_streets.call_args.args[14:] == (True, "walks")
 
 
 @pytest.fixture
@@ -190,7 +207,7 @@ def test_dialog_proposes_the_land_use_and_keeps_the_choices_of_the_user(dialog):
     p[0].value, p[1].value, p[2].value = "a.osm", "layer", "b.osm"
     p[1].hasBeenValidated = True
     tool.execute(p, None)
-    assert ops.merge_streets.call_args.args[11:] == ("parcels", "LANDUSE", p[13].values)
+    assert ops.merge_streets.call_args.args[11:] == ("parcels", "LANDUSE", p[13].values, False, None)
 
 
 def test_dialog_starts_the_land_use_again_for_another_field(dialog):
@@ -259,7 +276,7 @@ def test_links_of_loose_ends_are_written(ops, monkeypatch):
              (None, 12.0, False, "may be a dead end", (4.8, 52.3), (4.8, 52.4))]
     rep = {"links": links, "driving_speeds": 0, "speeds": 0, "outside": 0, "not_connected": 0}
 
-    def merge_file(osm, out, read, options, log, parcels):
+    def merge_file(osm, out, read, options, log, parcels, sidewalks):
         assert options.join == "all"
         read((0, 0, 1, 1))
         return rep, [], []
@@ -320,7 +337,7 @@ def test_only_parcels_near_the_loose_ends_are_read_and_each_once(ops, old_releas
 def test_parcels_that_lie_nowhere_near_are_named(ops, monkeypatch, found, warned):
     rep = {"links": [], "driving_speeds": 0, "speeds": 0, "outside": 0, "not_connected": 0}
 
-    def merge_file(osm, out, read, options, log, parcels):
+    def merge_file(osm, out, read, options, log, parcels, sidewalks):
         read((0, 0, 1, 1))
         parcels.asked, parcels.found = 5, found
         return rep, [], []
@@ -338,7 +355,7 @@ def test_parcels_that_lie_nowhere_near_are_named(ops, monkeypatch, found, warned
 def test_parcels_that_stay_behind_are_named(ops, monkeypatch, moved, warned):
     rep = {"links": [], "driving_speeds": 0, "speeds": 0, "outside": 0, "not_connected": 0, "shift_m": (0.1, 0.1), **moved}
 
-    def merge_file(osm, out, read, options, log, parcels):
+    def merge_file(osm, out, read, options, log, parcels, sidewalks):
         read((0, 0, 1, 1))
         return rep, [], []
 
@@ -375,3 +392,29 @@ def test_gps_repairs_offer_only_classes_for_cars(monkeypatch, name):
         params = runpy.run_path(str(ROOT / "OSM2Network.pyt"))[name]().getParameterInfo()
     classes = next(p for p in params if p.name == "street_class").filter.list
     assert "residential" in classes and all(rules.modes({"highway": c})[0] for c in classes)
+
+
+@pytest.mark.parametrize("old_release", [False, True])
+def test_sidewalks_are_read_around_the_streets_only_when_streets_may_move(ops, monkeypatch, old_release):
+    rep = {"links": [], "driving_speeds": 0, "speeds": 0, "outside": 0, "not_connected": 0, "shifted": 2}
+    seen, reads = [], []
+
+    def merge_file(osm, out, read, options, log, parcels, sidewalks):
+        read((0, 0, 1, 1))
+        seen.append((options.shift, parcels, sidewalks))
+        return rep, [], []
+
+    monkeypatch.setattr(ops.M, "merge_file", merge_file)
+    monkeypatch.setattr(ops, "_read_streets", lambda *a: a[-1].append(1))
+    api = ops.arcpy
+    api.ListFields.return_value = [SimpleNamespace(name="N", type="String", domain="")]
+    api.da.ListSubtypes.return_value = {}
+    ops.merge_streets("a.osm", "layer", "b.osm", [["name", "N"]], sidewalks="walks")
+    ops.merge_streets("a.osm", "layer", "b.osm", [["name", "N"]], shift=True, sidewalks="walks")
+    assert seen[0] == (False, None, None) and seen[1][:2] == (True, None)
+    land, ring = seen[1][2], [(0, 0), (1, 0), (1, 1)]
+    land.all_rows = old_release
+    monkeypatch.setattr(land, "_read", lambda box, where=None: reads.append(box) or [(1, 0, [ring], None)])
+    assert land.areas((0, 0, 1, 1), None) == land.areas((0.5, 0.5, 2, 2), None) == [[ring]]
+    assert len(reads) == (1 if old_release else 2)
+    assert not old_release or land.areas((5, 5, 6, 6), None) == []
