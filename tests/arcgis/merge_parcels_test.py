@@ -15,6 +15,7 @@ import sys
 import arcpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fresh import fresh  # noqa: E402
 from merge_test import REPO, WGS84, write_osm  # noqa: E402
 
 UTM = arcpy.SpatialReference(32639)
@@ -66,7 +67,7 @@ def main(work):
     ok = True
     for case, extra in (("uses", {"parcel_use_field": "LANDUSE"}), ("no use", {})):
         links, review = os.path.join(gdb, "Links_" + case.replace(" ", "")), os.path.join(gdb, "Review_" + case.replace(" ", ""))
-        ran = arcpy.osm2network.MergeStreetsWithOSM(osm, lines, os.path.join(work, "merged.osm"), out_review=review,
+        ran = arcpy.osm2network.MergeStreetsWithOSM(osm, lines, fresh(work, "merged.osm"), out_review=review,
                                                     out_links=links, in_parcels=layer, **extra)
         with arcpy.da.SearchCursor(links, ["line_oid", "status", "reason"]) as cur:
             got = {oid: (status, reason) for oid, status, reason in cur}
@@ -89,7 +90,7 @@ def main(work):
     every = rows()
     arcpy.management.SelectLayerByAttribute(layer, "NEW_SELECTION", "LANDUSE = 2")
     chosen = rows()
-    arcpy.osm2network.MergeStreetsWithOSM(osm, lines, os.path.join(work, "merged.osm"), in_parcels=layer,
+    arcpy.osm2network.MergeStreetsWithOSM(osm, lines, fresh(work, "merged.osm"), in_parcels=layer,
                                           parcel_use_field="LANDUSE")
     result["query_kept"] = (arcpy.Describe(layer).whereClause == "LANDUSE < 9" and len(every) == len(USES) + 1
                             and len(chosen) == 1 and rows() == chosen)

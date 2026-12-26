@@ -18,6 +18,7 @@ import time
 import arcpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fresh import fresh  # noqa: E402
 from stations_test import REPO, WGS84, at, new_gdb  # noqa: E402
 from osm2network import gps  # noqa: E402
 
@@ -125,7 +126,7 @@ def town(work):
             "missing link|own|1|2|0", "missing street|own|1|2|0", "wrong direction|own|1|2|0"])
 
     trips = [[(1000, 300), (200, 300)], [(450, 0), (450, 300)], [(800, 200), (800, 0)]]
-    fixed = os.path.join(work, "gpstown-fixed.osm")
+    fixed = fresh(work, "gpstown-fixed.osm")
     tb.CheckStreetsWithGPSTracks(osm, ";".join(gpx), repair_streets=True, out_osm_file=fixed)
     print(arcpy.GetMessages())
     before, after = meters(work, "gpsbefore", osm, trips), meters(work, "gpsafter", fixed, trips)
@@ -134,7 +135,7 @@ def town(work):
                    "got": {"before": before, "after": after}, "expected": "after: 800, 400, 200"})
 
     layer = arcpy.management.MakeFeatureLayer(repairs, "accepted", "kind = 'wrong direction'")[0]
-    some = os.path.join(work, "gpstown-some.osm")
+    some = fresh(work, "gpstown-some.osm")
     tb.ApplyGPSRepairs(osm, layer, some)
     print(arcpy.GetMessages())
     with open(some, encoding="utf-8") as f:

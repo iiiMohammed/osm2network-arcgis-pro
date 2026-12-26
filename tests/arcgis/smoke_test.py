@@ -19,6 +19,7 @@ from xml.sax.saxutils import quoteattr
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
+from fresh import fresh  # noqa: E402
 from osm2network import edges as E  # noqa: E402
 
 
@@ -108,7 +109,7 @@ def main(osm_file, work, profile="Generic"):
     roads2 = os.path.join(gdb2, "OSM", "Roads")
     assert car_speeds(roads2) == expected, "Import and Create disagree on car speeds"
     arcpy.osm2network.AddOSMAttributeIndexes(roads2)
-    tmpl = os.path.join(work, "osm_network_template.xml")
+    tmpl = fresh(work, "osm_network_template.xml")
     arcpy.osm2network.BuildOSMNetworkDataset(roads2, "OSM_ND", tmpl)
     assert os.path.exists(tmpl)
     result["step_by_step"] = "ok"

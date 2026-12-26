@@ -36,7 +36,8 @@ class Parameter(SimpleNamespace):
 @pytest.fixture
 def dialog(monkeypatch):
     ops = SimpleNamespace(suggest_streets=Mock(return_value=([["highway", "CLASS"]], [["highway", "A", "primary"]])),
-                          has_fields=lambda layer, fields: "GONE" not in fields, merge_streets=Mock())
+                          has_fields=lambda layer, fields: "GONE" not in fields, merge_streets=Mock(),
+                          output_problems=lambda *_, **kw: {})
     with monkeypatch.context() as patch:
         patch.setitem(sys.modules, "arcpy", SimpleNamespace(Parameter=Parameter))
         patch.setattr(osm2network, "arcgis_ops", ops, raising=False)
@@ -183,6 +184,7 @@ def test_streets_with_coded_values_reach_the_output_file(ops, tmp_path):
     assert ["highway", "Local street", "residential"] in values and ["highway", "Unknown", F.IGNORE] in values
 
     out = str(tmp_path / "out.osm.pbf")
+    api.Exists.return_value = False
     rep = ops.merge_streets(AMS, "layer", out, [["highway", "ROADCLASS"], ["name", "STREETNAME"]],
                             [["highway", "Local street", "secondary"], ["highway", "Unknown", F.IGNORE]],
                             out_streets="g.gdb/new", out_review="g.gdb/review")
@@ -192,7 +194,7 @@ def test_streets_with_coded_values_reach_the_output_file(ops, tmp_path):
     warnings = " ".join(str(c.args[0]) for c in api.AddWarning.call_args_list)
     assert "ROADCLASS = 9" in warnings and "ROADCLASS = 3" not in warnings
     with pytest.raises(api.ExecuteError, match="no field OTHER"):
-        ops.merge_streets(AMS, "layer", out, [["name", "OTHER"]])
+        ops.merge_streets(AMS, "layer", str(tmp_path / "other.osm.pbf"), [["name", "OTHER"]])
 
 
 def test_dialog_proposes_the_land_use_and_keeps_the_choices_of_the_user(dialog):
@@ -286,6 +288,7 @@ def test_links_of_loose_ends_are_written(ops, monkeypatch):
     ops.arcpy.ListFields.return_value = [SimpleNamespace(name="N", type="String", domain="")]
     ops.arcpy.da.ListSubtypes.return_value = {}
     rows = ops.arcpy.da.InsertCursor.return_value.__enter__.return_value.insertRow
+    ops.arcpy.Exists.return_value = False
     ops.merge_streets("a.osm", "layer", "b.osm", [["name", "N"]], join="all", out_links="g.gdb/links")
     assert [c.args[0][:4] for c in rows.call_args_list] == [(77, "joined", 8.0, "not connected otherwise"),
                                                             (None, "suggested", 12.0, "may be a dead end")]

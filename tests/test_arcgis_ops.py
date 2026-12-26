@@ -354,6 +354,7 @@ def _nearest(ops, routes, count=1, types=("Metro",), matrix=(), extra=(), restri
         solver.solve.return_value.searchCursor.return_value.__enter__.return_value = rows
         solvers.append(solver)
     ops._gap = lambda *_: 0.0
+    api.Exists.return_value = False
     result = ops.nearest_stations("nd", "origins", "stations", "gdb/out", count=count, types=types, max_minutes=max_minutes)
     cursor = api.da.InsertCursor.return_value.__enter__.return_value
     return solvers, [c.args[0] for c in cursor.insertRow.call_args_list], result
@@ -403,6 +404,7 @@ def _order(ops, line_rows, stop_rows, **kw):
     cursors = [MagicMock(), MagicMock()]
     cursors[0].__enter__.return_value, cursors[1].__enter__.return_value = line_rows, stop_rows
     ops.arcpy.da.SearchCursor.side_effect = cursors
+    ops.arcpy.Exists.return_value = False
     ops.order_line_stops("lines", ["no", "dir"], "stops", ["no", "dir"], "gdb/out", "name", **kw)
     cursor = ops.arcpy.da.InsertCursor.return_value.__enter__.return_value
     return [c.args[0] for c in cursor.insertRow.call_args_list]
@@ -466,6 +468,7 @@ def test_park_and_walk_takes_the_fastest_place_and_a_real_walk_within_the_limit(
         getattr(api.nax, name).side_effect = made
         solvers += made
     ops._gap = lambda *_: 0.0
+    api.Exists.return_value = False
     ops._lonlat = lambda shape: (0.0 if shape != "p4" else 1.0, 0.0)
     assert ops.park_and_walk("nd", "origins", "goals", "lots", "gdb/out", 10.0, 1) == (1, 2)
     cursor = api.da.InsertCursor.return_value.__enter__.return_value
@@ -659,7 +662,7 @@ def _files(ops, *existing):
 ])
 def test_test_routes_refuse_an_output(ops, path, text):
     _files(ops, "x.gdb/Trips", "x.gdb/OSM", "x.gdb/OSM/nd")
-    assert text in ops.output_problem(path)
+    assert text in ops.output_problem(path, geodatabase_only=True)
     with pytest.raises(RuntimeError, match=text):
         ops.save_test_routes("x.gdb/OSM/nd", path)
     for outputs in ((path, "x.gdb/B"), ("x.gdb/A", path)):
@@ -677,9 +680,71 @@ def test_test_routes_accept_a_new_output(ops):
 
 def test_the_two_outputs_need_their_own_names(ops):
     _files(ops)
-    for a, b in (("x.gdb/out", "x.gdb/Out"), ("x.gdb/gis.Result", "x.gdb/Tests/Result")):
-        with pytest.raises(RuntimeError, match="two feature classes"):
+    for a, b in (("x.gdb/out", "x.gdb/Out"), ("x.gdb/Tests/Result", "x.gdb/Result/"), ("x.gdb/A", "y/../x.gdb/A")):
+        with pytest.raises(RuntimeError, match="is used twice"):
             ops.compare_test_routes("x.gdb/OSM/nd", "x.gdb/saved", a, b)
+
+
+def test_one_name_in_two_places_of_a_database_is_one_output(ops):
+    key = ops._output_key
+    assert key("x.sde/gis.owner.Result") == key("x.sde/gis.owner.Net/gis.owner.Result") == key("X.sde/result")
+    assert key("x.gdb/A") != key("x.gdb/B") and key("x.gdb/A") != key("y.gdb/A") and key("a/A.shp") != key("b/A.shp")
+
+
+def test_other_tools_refuse_only_what_exists(ops, tmp_path):
+    _files(ops, "x.gdb/Trips", "x.gdb/OSM/nd")
+    assert "x.gdb/Trips exists" in ops.output_problem("x.gdb/Trips")
+    assert "x.gdb/OSM/nd exists" in ops.output_problem("x.gdb/nd")
+    assert "gone.gdb does not exist" in ops.output_problem("gone.gdb/New")
+    for path in ("x.gdb/New", "x.gdb/OSM/New", "folder/New.shp", "x.gpkg/New", "memory/New"):
+        assert ops.output_problem(path) is None
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    (folder / "Old.shp").write_text("")
+    assert "Old.shp exists" in ops.output_problem(str(folder / "Old"))      # Pro adds the extension
+    old, new = tmp_path / "old.osm", str(tmp_path / "new.osm")
+    old.write_text("old")
+    assert list(ops.output_problems(["x.gdb/New", None], [str(old), new, None])) == [str(old)]
+
+
+def test_no_function_works_over_an_old_output(ops, tmp_path):
+    """Called from Python there is no validation, so the functions refuse too, before they read anything."""
+    _files(ops, "x.gdb/old")
+    ops.arcpy.da.SearchCursor.side_effect = AssertionError("read")
+    fc, new, path = "x.gdb/old", "x.gdb/new", tmp_path / "old.osm"
+    path.write_text("old")
+    file, free = str(path), str(tmp_path / "free.osm")
+    for run in (lambda: ops.check_network("nd", out_routes=fc),
+                lambda: ops.merge_streets("a.osm", "l", file),
+                lambda: ops.merge_streets("a.osm", "l", free, out_streets=fc),
+                lambda: ops.merge_streets("a.osm", "l", free, out_review=fc),
+                lambda: ops.merge_streets("a.osm", "l", free, out_links=fc),
+                lambda: ops.import_stations("a.osm", fc),
+                lambda: ops.import_lines("a.osm", fc, new),
+                lambda: ops.import_lines("a.osm", new, fc),
+                lambda: ops.order_line_stops("l", ["a"], "s", ["a"], fc),
+                lambda: ops.nearest_stations("nd", "o", "s", fc),
+                lambda: ops.import_parking("a.osm", fc),
+                lambda: ops.check_with_gps("a.osm", ["a.gpx"], out_streets=fc),
+                lambda: ops.check_with_gps("a.osm", ["a.gpx"], out_repairs=fc),
+                lambda: ops.check_with_gps("a.osm", ["a.gpx"], out_osm=file),
+                lambda: ops.apply_gps_repairs("a.osm", "l", file),
+                lambda: ops.park_and_walk("nd", "o", "d", "p", fc),
+                lambda: ops.quality_report("a.osm", fc),
+                lambda: ops.quality_report("a.osm", None, file),
+                lambda: ops.solve_od_matrix("nd", "o", "d", fc),
+                lambda: ops.create_network("x.gdb/OSM/Roads", template_out=file),
+                lambda: ops.download_extract("https://example.com/a.osm", file)):
+        with pytest.raises(RuntimeError, match="never replaces data"):
+            run()
+    assert path.read_text() == "old" and not ops.arcpy.management.Delete.called
+
+
+def test_several_outputs_are_written_together_or_not_at_all(ops):
+    ops._write_features = MagicMock(side_effect=[None, None, RuntimeError("disk full")])
+    with pytest.raises(RuntimeError, match="disk full"):
+        ops._write_together(("a", 1), ("b", 2), ("c", 3))
+    assert [c.args for c in ops.arcpy.management.Delete.call_args_list] == [("a",), ("b",)]
 
 
 def test_a_network_that_cannot_be_used_is_named(ops):
@@ -696,9 +761,11 @@ def test_nothing_is_left_of_an_output_that_fails(ops):
         yield (1,)
         raise ValueError("no more")
     fields = [("n", "LONG", None, "N")]
+    ops.arcpy.da.InsertCursor.return_value.__exit__.return_value = False
     with pytest.raises(ValueError):
         ops._write_features("x.gdb/out", "POLYLINE", fields, "sr", rows())
-    assert not ops.arcpy.management.CreateFeatureclass.called and not ops.arcpy.management.Delete.called
+    ops.arcpy.management.Delete.assert_called_once_with("x.gdb/out")
+    ops.arcpy.management.Delete.reset_mock()
     ops.arcpy.management.CreateFeatureclass.side_effect = RuntimeError("exists")
     with pytest.raises(RuntimeError):
         ops._write_features("x.gdb/out", "POLYLINE", fields, "sr", [(1,)])

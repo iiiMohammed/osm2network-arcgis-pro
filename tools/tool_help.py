@@ -205,7 +205,7 @@ TOOLS = {
             "seed": ("The random seed that picks the start and end points. The same seed gives the "
                      "same points. Default: 42.", None),
             "out_routes": ("A feature class to save the solved routes to. Leave it empty to only "
-                           "report the counts.", None),
+                           "report the counts. It must be a new name.", None),
         },
         "examples": [(
             "CheckOSMNetwork example (stand-alone script)",
@@ -326,7 +326,7 @@ TOOLS = {
                         "are used.", None),
             "destinations": ("The points to travel to. If the layer has a selection, only the selected "
                              "points are used.", None),
-            "out_table": ("The table to write, for example in a file geodatabase.", None),
+            "out_table": ("The table to write, for example in a file geodatabase. It must be a new name.", None),
             "travel_mode": ("The name of a travel mode of the network, for example Driving or Walking. "
                             "Default: Driving.", None),
             "processes": ("How many processes to use (1 to 32). The tool never starts more than there are "
@@ -368,8 +368,8 @@ TOOLS = {
         "params": {
             "in_osm_file": _OSM_FILE,
             "out_issues": ("A point feature class for the problems found. Leave it empty to only "
-                           "write the report to the messages.", None),
-            "out_report": ("A Markdown (.md) or text (.txt) file to save the report to.", None),
+                           "write the report to the messages. It must be a new name.", None),
+            "out_report": ("A Markdown (.md) or text (.txt) file to save the report to. It must be a new name.", None),
         },
         "examples": [(
             "CheckOSMDataQuality example (stand-alone script)",
@@ -433,8 +433,8 @@ TOOLS = {
             "in_osm_file": _OSM_FILE,
             "in_streets": ("Your street layer: a line feature class or shapefile in any coordinate system. Lines "
                            "more than 3 km from every street of the OSM file are left out.", None),
-            "out_osm_file": ("The merged copy to write, of the same type as the input: .osm.pbf or .osm. The input "
-                             "file is never changed.", None),
+            "out_osm_file": ("The merged copy to write: a new file of the same type as the input, .osm.pbf or .osm. The "
+                             "input file is never changed.", None),
             "field_map": ("Which of your fields holds the value of an OSM key. For example highway: your street "
                           "class, name:ar: the Arabic name. Remove a row to ignore that field.",
                           "A list of [OSM key, field name]. When it is left out, the tool uses its own proposal."),
@@ -448,16 +448,16 @@ TOOLS = {
             "street_names": ("Use my names (the default): your names replace the names in OpenStreetMap. Keep OSM "
                              "names: your names only fill in where OpenStreetMap has none.", None),
             "out_streets": ("A line feature class (WGS 84) for the streets that were added, to look at them on the "
-                            "map. An existing one is replaced.", None),
+                            "map. It must be a new name.", None),
             "out_review": ("A point feature class (WGS 84) for the places to check, with a priority and what to do. "
-                           "An existing one is replaced.", None),
+                           "It must be a new name.", None),
             "loose_ends": ("What to do with the end of a new street that points at another street up to 10 m away. Join "
                            "where the network needs it (the default): when no car could reach the street otherwise, or "
                            "when it is one-way. Join all: also ends that may be real dead ends, for a layer that you know "
                            "stops short of its junctions. Do not join: only suggest.", None),
             "out_links": ("A line feature class (WGS 84) with the link from each loose end to the street ahead, up to 25 m. "
-                          "status says whether it was joined or is only suggested, and reason says why. An existing one "
-                          "is replaced.", None),
+                          "status says whether it was joined or is only suggested, and reason says why. "
+                          "It must be a new name.", None),
             "in_parcels": ("Polygons of land parcels. A loose end is not joined to a street across a parcel that cars, or "
                            "walkers for a footpath, cannot cross. The parcels must line up with OpenStreetMap: the tool does "
                            "not move them.", None),
@@ -505,7 +505,7 @@ TOOLS = {
         "tags": ["public transport", "metro", "train", "bus", "station", "OpenStreetMap"],
         "params": {
             "in_osm_file": _OSM_FILE,
-            "out_stations": ("The point feature class to write (WGS 84). An existing one is replaced.", None),
+            "out_stations": ("The point feature class to write (WGS 84). It must be a new name.", None),
             "station_types": _TYPES,
         },
         "examples": [(
@@ -534,9 +534,8 @@ TOOLS = {
         "tags": ["public transport", "metro", "train", "bus", "line", "route", "OpenStreetMap"],
         "params": {
             "in_osm_file": _OSM_FILE,
-            "out_lines": ("The line feature class to write (WGS 84). An existing one is replaced.", None),
-            "out_line_stops": ("The point feature class for the stops of each line (WGS 84). An existing one is "
-                               "replaced.", None),
+            "out_lines": ("The line feature class to write (WGS 84). It must be a new name.", None),
+            "out_line_stops": ("The point feature class for the stops of each line (WGS 84). It must be a new name.", None),
             "station_types": _TYPES,
         },
         "examples": [(
@@ -568,8 +567,8 @@ TOOLS = {
             "in_stops": ("The stops. Each names one line.", None),
             "stop_line_fields": ("The fields of the stops with the same values as Line Fields, in the same order.",
                                  None),
-            "out_line_stops": ("The point feature class to write (WGS 84), with one point per line and stop. An "
-                               "existing one is replaced.", None),
+            "out_line_stops": ("The point feature class to write (WGS 84), with one point per line and stop. "
+                               "It must be a new name.", None),
             "stop_name_field": ("The field with the stop name, to copy to the result.", None),
             "driving_side": ("The side of the road that buses drive on, where the stops are. Default: Right.",
                              'String. "Right" (default) or "Left".'),
@@ -606,7 +605,7 @@ TOOLS = {
             "in_origins": ("The points to start from, such as homes, schools or districts. Selected features "
                            "or a layer filter limit the points used.", None),
             "in_stations": ("The points written by Import OSM Stations.", None),
-            "out_routes": ("The line feature class to write. An existing one is replaced. origin_id holds the "
+            "out_routes": ("The line feature class to write. It must be a new name. origin_id holds the "
                            "ObjectID of the origin and rank is 1 for the nearest station.", None),
             "travel_mode": ("How people get to the station: Walking (default), Driving or Cycling.",
                             'String. "Walking" (default), "Driving" or "Cycling".'),
@@ -643,7 +642,7 @@ TOOLS = {
         "tags": ["parking", "car park", "park and ride", "OpenStreetMap", "own data"],
         "params": {
             "in_osm_file": _OSM_FILE,
-            "out_parking": ("The point feature class to write (WGS 84). An existing one is replaced.", None),
+            "out_parking": ("The point feature class to write (WGS 84). It must be a new name.", None),
             "in_parking": ("Your parking places as points, lines or areas, in any coordinate system. For a car park "
                            "with one way in, a point at the entrance is best.", None),
             "name_field": ("The field of your layer with the name of the parking place.", None),
@@ -680,7 +679,7 @@ TOOLS = {
                            "used.", None),
             "in_destinations": ("The points where the trips end, such as shops, clinics or offices.", None),
             "in_parking": ("The points written by Import Parking.", None),
-            "out_routes": ("The line feature class to write. An existing one is replaced. origin_id and dest_id hold "
+            "out_routes": ("The line feature class to write. It must be a new name. origin_id and dest_id hold "
                            "the ObjectID of the origin and the destination, and rank is 1 for the fastest place.", None),
             "max_walk": ("Leave out parking places that are a longer walk from the destination than this many minutes. "
                          "Default: 10.", None),
@@ -750,13 +749,13 @@ TOOLS = {
             "min_drives": ("How many drives a repair needs, from 2 (default) to 5. They must be of one source: your own "
                            "tracks and Mapillary are counted apart.", None),
             "out_streets": ("The driven streets as lines, with the number of drives in and against the permitted direction "
-                            "and the day of the last one.", None),
+                            "and the day of the last one. It must be a new name.", None),
             "out_repairs": ("The proposed repairs as lines, drawn in the driven direction. sure = 1 means that nothing "
-                            "speaks against the proposal; note tells what does.", None),
+                            "speaks against the proposal; note tells what does. It must be a new name.", None),
             "repair_streets": ("Write a copy of the OSM file with the sure proposals that your own tracks support.",
                                "Boolean. True writes the repaired copy to out_osm_file. False (default) only checks."),
-            "out_osm_file": ("The repaired copy, of the same type as the input file. Use it to create or update the network "
-                             "dataset.", None),
+            "out_osm_file": ("The repaired copy: a new file of the same type as the input file. Use it to create or update "
+                             "the network dataset.", None),
             "street_class": ("The road class of missing streets and links. It sets their default speed.", None),
         },
         "examples": [(
@@ -784,8 +783,8 @@ TOOLS = {
         "params": {
             "in_osm_file": _OSM_FILE,
             "in_repairs": ("The proposed repairs. Selected features or a layer filter limit the proposals used.", None),
-            "out_osm_file": ("The repaired copy, of the same type as the input file. Use it to create or update the network "
-                             "dataset.", None),
+            "out_osm_file": ("The repaired copy: a new file of the same type as the input file. Use it to create or update "
+                             "the network dataset.", None),
             "street_class": ("The road class of missing streets and links. It sets their default speed.", None),
         },
         "examples": [(
@@ -811,7 +810,7 @@ TOOLS = {
         "tags": ["download", "Geofabrik", "extract", "OpenStreetMap"],
         "params": {
             "url": ("The address of the extract. It must start with https:// or http://.", None),
-            "out_file": ("Where to save the downloaded file (.osm.pbf).", None),
+            "out_file": ("Where to save the downloaded file (.osm.pbf). It must be a new name.", None),
         },
         "examples": [(
             "DownloadOSMExtract example (stand-alone script)",
@@ -890,7 +889,7 @@ TOOLS = {
             "in_roads": ("The road feature class written by Import OSM Roads. The network dataset is "
                          "created in its feature dataset.", None),
             "network_name": _ND_NAME,
-            "out_template": ("An XML file to save the network dataset template to. Optional.", None),
+            "out_template": ("An XML file to save the network dataset template to. Optional. It must be a new name.", None),
             "time_zone": _TZ,
             "out_network": ("The network dataset that was created and built.", None),
             "traffic_profiles": _TRAFFIC,
