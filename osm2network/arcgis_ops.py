@@ -695,18 +695,19 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
                      signposts=_signpost_sources(roads) if _has_signposts(roads) else None)
         _msg("Driving side: %s (turn delays)" % (driving_side or "Right"))
 
-        _progress("Creating the network dataset from the template")
-        arcpy.na.CreateNetworkDatasetFromTemplate(out_xml, fds)
-        if traffic:
-            _fill_traffic_join(nd, roads)
-        _progress("Building the network dataset")
-        t = time.time()
-        arcpy.na.BuildNetwork(nd)
-        if _is_enterprise(fds):
-            _register_as_versioned(fds)
-        if turn_source and _has_rows(turns):
-            # a second, full build: only needed when there are turns to link
-            _relink_turns(nd, turns)
+        with _undo_on_error(file=template_out):
+            _progress("Creating the network dataset from the template")
+            arcpy.na.CreateNetworkDatasetFromTemplate(out_xml, fds)
+            if traffic:
+                _fill_traffic_join(nd, roads)
+            _progress("Building the network dataset")
+            t = time.time()
+            arcpy.na.BuildNetwork(nd)
+            if _is_enterprise(fds):
+                _register_as_versioned(fds)
+            if turn_source and _has_rows(turns):
+                # a second, full build: only needed when there are turns to link
+                _relink_turns(nd, turns)
         _msg("Built %s in %.1f s" % (nd, time.time() - t))
         modes = list(arcpy.nax.GetTravelModes(nd).keys())
         _msg("Travel modes: " + ", ".join(modes))
@@ -1448,14 +1449,12 @@ def output_problem(path, validating=False, geodatabase_only=False):
 
 def _output_key(path):
     """The same for two outputs that would be one item: a name is unique in a geodatabase, also between datasets."""
-    path = path.rstrip("\\/")
+    path = os.path.realpath(path.rstrip("\\/"))
     found = _DATABASE.fullmatch(path)
-    if not found:
-        return os.path.normcase(os.path.realpath(path)).lower()
-    base, name = found[1], re.split(r"[\\/]", found[2])[-1]
-    if base.lower().endswith(".sde"):
-        name = name.split(".")[-1]
-    return os.path.normcase(os.path.realpath(base)).lower(), name.lower()
+    if not found:       # New and New.shp are one shapefile
+        return re.sub(r"\.(shp|dbf)$", "", path.lower())
+    base, name = found[1].lower(), re.split(r"[\\/]", found[2])[-1].lower()
+    return base, name.split(".")[-1] if base.endswith(".sde") else name
 
 
 def output_problems(paths, files=(), validating=False, geodatabase_only=False):
@@ -1503,17 +1502,26 @@ def _write_features(path, shape_type, fields, spatial_ref, rows, shape="SHAPE@",
         raise
 
 
-def _write_together(*outputs):
-    """Write several feature classes (arguments of _write_features), or none: a part would refuse the same run again."""
-    made = []
+@contextmanager
+def _undo_on_error(layers=(), file=None):
+    """Remove what this run has written when a later step fails: left behind, it would refuse the same run again."""
     try:
+        yield
+    except Exception:
+        for path in layers:
+            arcpy.management.Delete(path)
+        if file and os.path.exists(file):
+            os.remove(file)
+        raise
+
+
+def _write_together(*outputs):
+    """Write several feature classes (arguments of _write_features), or none."""
+    made = []
+    with _undo_on_error(made):
         for output in outputs:
             _write_features(*output)
             made.append(output[0])
-    except Exception:
-        for path in made:
-            arcpy.management.Delete(path)
-        raise
 
 
 def _solve_by_mode(nd, modes, trips):
@@ -1959,9 +1967,10 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
            for n, tags, coords in added)
     review = ((priority, kind, None if n is None else oids[n], None if detail is None else str(detail),
                M.ADVICE.get(kind), place) for kind, priority, n, detail, place in issues)
-    _write_together(*[out for out in ((out_links, "POLYLINE", _LINK_FIELDS, wgs84, links),
-                                      (out_streets, "POLYLINE", _STREET_FIELDS, wgs84, new),
-                                      (out_review, "POINT", _REVIEW_FIELDS, wgs84, review, "SHAPE@XY")) if out[0]])
+    with _undo_on_error(file=out_osm):
+        _write_together(*[out for out in ((out_links, "POLYLINE", _LINK_FIELDS, wgs84, links),
+                                          (out_streets, "POLYLINE", _STREET_FIELDS, wgs84, new),
+                                          (out_review, "POINT", _REVIEW_FIELDS, wgs84, review, "SHAPE@XY")) if out[0]])
     _msg("Wrote %s. Use it as the OSM file of Create or Update OSM Network Dataset." % out_osm)
     return rep
 
@@ -2416,7 +2425,8 @@ def check_with_gps(osm_file, gpx=(), token=None, box=None, since=None, out_stree
         got = [r for r in repairs if r.kind == kind]
         _msg("Proposed, %s: %d lines, %d of them sure" % (kind, len(got), sum(r.sure for r in got)))
     if out_osm:
-        rep["applied"] = _repair(osm_file, out_osm, [r for r in repairs if r.sure], highway)
+        with _undo_on_error([out[0] for out in made]):
+            rep["applied"] = _repair(osm_file, out_osm, [r for r in repairs if r.sure], highway)
     return rep
 
 
@@ -2967,12 +2977,13 @@ def quality_report(osm_file, out_issues=None, out_report=None):
             f.write(Q.to_markdown(summary, "OSM data quality: " + os.path.basename(osm_file)))
         _msg("Report written to " + out_report)
     if out_issues:
-        _write_features(out_issues, "POINT", [
-            ("issue", "TEXT", 32, "Issue"), ("osm_id", "DOUBLE", None, "OSM id (way, or relation for restriction_invalid)"),
-            ("highway", "TEXT", 32, "Highway class (restriction value for restriction_invalid)"),
-            ("detail", "TEXT", 255, "Detail")], arcpy.SpatialReference(4326), (
-                (i["issue"], float(i["osm_id"]), i["highway"], i["detail"][:255], (i["lon"], i["lat"])) for i in issues),
-            "SHAPE@XY")
+        with _undo_on_error(file=out_report):
+            _write_features(out_issues, "POINT", [
+                ("issue", "TEXT", 32, "Issue"), ("osm_id", "DOUBLE", None, "OSM id (way, or relation for restriction_invalid)"),
+                ("highway", "TEXT", 32, "Highway class (restriction value for restriction_invalid)"),
+                ("detail", "TEXT", 255, "Detail")], arcpy.SpatialReference(4326), (
+                    (i["issue"], float(i["osm_id"]), i["highway"], i["detail"][:255], (i["lon"], i["lat"])) for i in issues),
+                "SHAPE@XY")
         _msg("%d issues written to %s" % (len(issues), out_issues))
     return summary
 

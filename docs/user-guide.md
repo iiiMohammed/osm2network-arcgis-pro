@@ -584,7 +584,7 @@ can review it, or reuse it with Esri's **Create Network Dataset From Template** 
 
 ## Output names
 
-A tool with an output layer, table or file never replaces data, also when overwriting is allowed in the
+A tool where you name an output layer, table or file never replaces data, also when overwriting is allowed in the
 geoprocessing options. Choose a new name for each run, or delete the old result first. With overwriting allowed,
 ArcGIS Pro deletes an existing output before a tool starts, so a run that fails would leave you with neither the old
 nor the new result. Do not let another program make a layer with the same name at the moment a tool starts: ArcGIS Pro

@@ -422,9 +422,10 @@ TOOLS = {
             "limit, and what your values mean in OpenStreetMap. Check both tables before you run it. Values without "
             "an OSM value are listed as warnings.",
             "Look at the review points with priority 1 first: streets that are not connected, ends that nearly meet "
-            "another street and gaps in one of the two sources. Fix them in your layer and run the tool again.",
-            "When you update OpenStreetMap data, run this tool again on the new file with the same layer. The ids of "
-            "added streets are negative and can change from run to run.",
+            "another street and gaps in one of the two sources. Fix them in your layer and run the tool again "
+            "with new output names.",
+            "When you update OpenStreetMap data, run this tool again on the new file with the same layer and a "
+            "new output name. The ids of added streets are negative and can change from run to run.",
             "The result is a derived work of OpenStreetMap. If you publish it, the Open Database License (ODbL) "
             "applies to it. Do not upload the file to OpenStreetMap.",
         ],

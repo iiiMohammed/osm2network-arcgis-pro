@@ -50,7 +50,7 @@ All notable changes are listed here. The format follows
 - `tools/gps_check.py` compares the travel times of both speed profiles with your own GPX tracks.
 
 ### Changed
-- Tools with an output layer, table or file never replace data, also when overwriting is allowed in ArcGIS Pro. They
+- Tools where you name an output layer, table or file never replace data, also when overwriting is allowed in ArcGIS Pro. They
   stop before they start and ask for a new name. Scripts and models that write to the same name each time must delete
   the old result first or use a new name. Two outputs of one run need their own names.
 - **Saudi Arabia** car speeds no longer drop in cities. The profile uses the OpenStreetMapSpeeds

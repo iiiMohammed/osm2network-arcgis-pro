@@ -2,11 +2,14 @@
 import importlib.util
 import json
 import os
+from pathlib import Path
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
@@ -689,6 +692,7 @@ def test_one_name_in_two_places_of_a_database_is_one_output(ops):
     key = ops._output_key
     assert key("x.sde/gis.owner.Result") == key("x.sde/gis.owner.Net/gis.owner.Result") == key("X.sde/result")
     assert key("x.gdb/A") != key("x.gdb/B") and key("x.gdb/A") != key("y.gdb/A") and key("a/A.shp") != key("b/A.shp")
+    assert key("a/A") == key("a/A.shp") and key("x.gdb/../a.shp") == key("a.shp")
 
 
 def test_other_tools_refuse_only_what_exists(ops, tmp_path):
@@ -745,6 +749,41 @@ def test_several_outputs_are_written_together_or_not_at_all(ops):
     with pytest.raises(RuntimeError, match="disk full"):
         ops._write_together(("a", 1), ("b", 2), ("c", 3))
     assert [c.args for c in ops.arcpy.management.Delete.call_args_list] == [("a",), ("b",)]
+
+
+def test_a_file_of_a_failed_run_is_removed(ops, tmp_path):
+    """Left behind, it would refuse the same run again."""
+    osm = str(ROOT / "tests" / "data" / "quality.osm")
+    report = str(tmp_path / "report.md")
+    _files(ops)
+    ops._write_features = MagicMock(side_effect=RuntimeError("disk full"))
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="disk full"):
+            ops.quality_report(osm, "x.gdb/issues", report)
+    assert not os.path.exists(report)
+
+    merged = tmp_path / "merged.osm"
+    rep = {"links": [], "driving_speeds": 0, "speeds": 0, "outside": 0, "not_connected": 0}
+    ops.M = SimpleNamespace(merge_file=lambda *_, **kw: merged.write_text("new") and (rep, [], []), Options=MagicMock(),
+                            ADVICE={})
+    ops.arcpy.Describe.side_effect = None
+    ops.arcpy.ListFields.return_value = [SimpleNamespace(name="N", type="String", domain="")]
+    ops.arcpy.da.ListSubtypes.return_value = {}
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="disk full"):
+            ops.merge_streets("a.osm", "layer", str(merged), [["name", "N"]], out_review="x.gdb/review")
+    assert not merged.exists()
+
+
+def test_layers_of_a_failed_repair_are_removed(ops):
+    _files(ops)
+    rep = dict.fromkeys(("recordings", "drives", "km", "with_pct", "against_pct", "off_pct", "driven_km", "street_km"), 1)
+    ops.gps = SimpleNamespace(DRIVES=2, read_gpx=lambda *_, **kw: [], check=lambda *_, **kw: ([], [], dict(rep, by_car=1)),
+                              REVERSE="r", LINK="l", STREET="s")
+    ops._repair = MagicMock(side_effect=RuntimeError("damaged"))
+    with pytest.raises(RuntimeError, match="damaged"):
+        ops.check_with_gps("a.osm", ["a.gpx"], out_streets="x.gdb/streets", out_osm="b.osm")
+    ops.arcpy.management.Delete.assert_called_once_with("x.gdb/streets")
 
 
 def test_a_network_that_cannot_be_used_is_named(ops):
