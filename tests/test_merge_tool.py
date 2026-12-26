@@ -185,6 +185,7 @@ def test_streets_with_coded_values_reach_the_output_file(ops, tmp_path):
 
     out = str(tmp_path / "out.osm.pbf")
     api.Exists.return_value = False
+    api.Describe.return_value.dataType = "FeatureDataset"
     rep = ops.merge_streets(AMS, "layer", out, [["highway", "ROADCLASS"], ["name", "STREETNAME"]],
                             [["highway", "Local street", "secondary"], ["highway", "Unknown", F.IGNORE]],
                             out_streets="g.gdb/new", out_review="g.gdb/review")
@@ -289,6 +290,7 @@ def test_links_of_loose_ends_are_written(ops, monkeypatch):
     ops.arcpy.da.ListSubtypes.return_value = {}
     rows = ops.arcpy.da.InsertCursor.return_value.__enter__.return_value.insertRow
     ops.arcpy.Exists.return_value = False
+    ops.arcpy.Describe.return_value.dataType = "FeatureDataset"
     ops.merge_streets("a.osm", "layer", "b.osm", [["name", "N"]], join="all", out_links="g.gdb/links")
     assert [c.args[0][:4] for c in rows.call_args_list] == [(77, "joined", 8.0, "not connected otherwise"),
                                                             (None, "suggested", 12.0, "may be a dead end")]

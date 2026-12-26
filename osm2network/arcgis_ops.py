@@ -1432,10 +1432,27 @@ _EXISTS = "%s exists. This tool never replaces data: choose a new name, or delet
 _DATABASE = re.compile(r"(.*\.(?:gdb|sde|geodatabase|gpkg))[\\/](.+)", re.IGNORECASE)
 
 
+# The files of one shapefile or dBASE table. Pro writes and deletes them together, also when the .shp is missing.
+_SHAPEFILE_PARTS = re.compile(r"(shp|dbf|shx|prj|cpg|sbn|sbx|fbn|fbx|ain|aih|ixs|mxs|qix|(.+\.)?atx|(shp\.|dbf\.)?xml)",
+                              re.IGNORECASE)
+
+
+def _shapefile_part(path):
+    """An existing file that belongs to a shapefile or dBASE table, or None. Its name may lack the extension."""
+    folder, name = os.path.split(re.sub(r"\.(shp|dbf)$", "", path, flags=re.IGNORECASE))
+    start = name.lower() + "."
+    for found in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+        if found.lower().startswith(start) and _SHAPEFILE_PARTS.fullmatch(found[len(start):]):
+            return os.path.join(folder, found)
+    return None
+
+
 def output_problem(path, validating=False, geodatabase_only=False):
     """Why a tool cannot write a feature class or table to a path, or None.
 
-    validating: a geodatabase that does not exist yet is no problem, as an earlier step of a model can make it.
+    validating: a geodatabase that does not exist yet is no problem, as an earlier step of a model can make it. A
+    network dataset with this name in another feature dataset is left to the run: Pro does not find it by this path, so
+    it deletes nothing, and to look into every feature dataset makes the dialog slow.
     geodatabase_only: the result belongs in a geodatabase, outside the feature dataset of a network.
 
     The tools never replace data. With arcpy.env.overwriteOutput, ArcGIS Pro deletes an existing output after the
@@ -1462,13 +1479,17 @@ def output_problem(path, validating=False, geodatabase_only=False):
         if not database:
             return "Save the result in a geodatabase. A shapefile or GeoPackage does not work here: %s" % path
     if not database:        # a name without its extension becomes a shapefile, whose attributes are a dBASE table
-        stem = re.sub(r"\.(shp|dbf)$", "", path, flags=re.IGNORECASE)
-        return next((_EXISTS % (stem + end) for end in (".shp", ".dbf") if os.path.exists(stem + end)), None)
+        if re.search(r"\.gdb([\\/]|$)", os.path.realpath(folder), re.IGNORECASE):
+            return "%s leads into a geodatabase but is not one. Use the path of the geodatabase itself." % folder
+        part = _shapefile_part(path)
+        return _EXISTS % part if part else None
     # A name is unique in the whole geodatabase. Pro finds a feature class of a feature dataset without the name of the
     # dataset, but not a network dataset or a topology.
     base = os.path.dirname(folder) if in_dataset else folder
-    with arcpy.EnvManager(workspace=base):
-        places = [base] + [os.path.join(base, d) for d in arcpy.ListDatasets("", "Feature") or []]
+    places = [base] if in_dataset else []       # the path itself was looked up above
+    if not validating:
+        with arcpy.EnvManager(workspace=base):
+            places += [os.path.join(base, d) for d in arcpy.ListDatasets("", "Feature") or []]
     for place in places:
         if arcpy.Exists(os.path.join(place, name)):
             return _EXISTS % os.path.join(place, name)

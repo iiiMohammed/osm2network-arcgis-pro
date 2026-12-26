@@ -589,7 +589,8 @@ geoprocessing options. Choose a new name for each run, or delete the old result 
 ArcGIS Pro deletes an existing output before a tool starts, so a run that fails would leave you with neither the old
 nor the new result. Do not let another program make a layer with the same name at the moment a tool starts: ArcGIS Pro
 can delete it before the tool can refuse. The networks have their own options: **Overwrite Existing Feature Dataset**
-and **Update OSM Network Dataset**.
+and **Update OSM Network Dataset**. The first deletes everything in the feature dataset, so keep your own layers
+elsewhere.
 
 ## Troubleshooting
 

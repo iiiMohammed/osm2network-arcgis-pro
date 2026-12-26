@@ -39,7 +39,7 @@ def make(gdb, name, kind=POINT, folder=None):
 
 
 def state(path):
-    if os.path.splitext(path)[1] in (".osm", ".md", ".xml", ".shp"):
+    if os.path.splitext(path)[1] in (".osm", ".md", ".xml", ".shp", ".prj", ".cpg", ".shx"):
         if not os.path.exists(path):
             return None
         with open(path, "rb") as f:
@@ -69,6 +69,7 @@ def main(work):
     nd, roads = os.path.join(net, "OSM", "OSM_ND"), os.path.join(net, "OSM", "Roads")
     arcpy.management.CreateFeatureDataset(gdb, "Sub", WGS84)
     new, merged = os.path.join(gdb, "New"), os.path.join(work, "never.osm")
+    os.makedirs(os.path.join(work, "Folder"), exist_ok=True)
     result, failed = {"arcgis_pro": arcpy.GetInstallInfo()["Version"], "cases": {}}, []
 
     def points(name="P"):
@@ -146,6 +147,12 @@ def main(work):
             arcpy.management.CopyFeatures(make(gdb, "Old"), shape)
         attempt("shapefile", shape, old_results["ImportOSMStations"], shape)
         attempt("shapefile without its extension", shape, old_results["ImportOSMStations"], shape[:-4])
+        for name in ("Part1.prj", "Part2.cpg", "Part3.shx", "Part4.shp.xml"):    # a file of the user, without its shapefile
+            part = os.path.join(work, name)
+            with open(part, "w") as f:
+                f.write("mine")
+            attempt("shapefile beside " + name, part, old_results["ImportOSMStations"],
+                    os.path.join(work, name.split(".")[0] + ".shp"))
         for label, (kind, run) in own_inputs.items():
             mine = make(gdb, "Mine", kind)
             for how, target in (("..", dots(mine)), ("exact", mine), ("other case", os.path.join(gdb, "mINE")),
@@ -165,7 +172,8 @@ def main(work):
             attempt("file: " + label, old, run, old)
         mine = os.path.join(work, "Input.osm")
         shutil.copy(osm, mine)
-        for how, target in (("other case", os.path.join(work, "INPUT.OSM")), ("..", os.path.join(gdb, "..", "Input.osm"))):
+        for how, target in (("other case", os.path.join(work, "INPUT.OSM")),
+                            ("..", os.path.join(work, "Folder", "..", "Input.osm"))):
             attempt("input file by %s: MergeStreetsWithOSM" % how, mine, tb.MergeStreetsWithOSM, mine, lines(), target)
             attempt("input file by %s: ApplyGPSRepairs" % how, mine, tb.ApplyGPSRepairs, mine, lines(), target)
         for label, target in (("full path", roads), ("short path", os.path.join(net, "Roads"))):

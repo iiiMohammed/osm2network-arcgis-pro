@@ -708,9 +708,31 @@ def test_other_tools_refuse_only_what_exists(ops, tmp_path):
     assert "Old.shp exists" in ops.output_problem(str(folder / "Old"))      # Pro adds the extension
     (folder / "Table.dbf").write_text("")
     assert "Table.dbf exists" in ops.output_problem(str(folder / "Table.shp"))
+    for k, end in enumerate(("PRJ", "cpg", "shx", "shp.xml", "name.atx")):
+        (folder / ("Part%d.%s" % (k, end))).write_text("")
+        for name in ("part%d", "Part%d.shp", "Part%d.dbf"):
+            assert "exists" in ops.output_problem(str(folder / (name % k)))
+    (folder / "Town.osm.pbf").write_text("")
+    (folder / "Town.gpx").write_text("")
+    assert ops.output_problem(str(folder / "Town.shp")) is None
     old, new = tmp_path / "old.osm", str(tmp_path / "new.osm")
     old.write_text("old")
     assert list(ops.output_problems(["x.gdb/New", None], [str(old), new, None])) == [str(old)]
+
+
+def test_no_shapefile_is_written_into_a_geodatabase(ops, tmp_path):
+    _files(ops)
+    (tmp_path / "x.gdb").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "x.gdb", target_is_directory=True)
+    assert "leads into a geodatabase" in ops.output_problem(str(tmp_path / "link" / "New"))
+
+
+def test_the_dialog_does_not_look_into_every_dataset(ops):
+    _files(ops, "x.gdb/Trips", "x.gdb/OSM/nd")
+    assert "x.gdb/Trips exists" in ops.output_problem("x.gdb/Trips", validating=True)
+    assert "x.gdb/Trips exists" in ops.output_problem("x.gdb/Tests/Trips", validating=True)
+    assert ops.output_problem("x.gdb/nd", validating=True) is None
+    assert not ops.arcpy.ListDatasets.called
 
 
 def test_no_function_works_over_an_old_output(ops, tmp_path):
@@ -810,6 +832,7 @@ def test_a_file_of_a_failed_run_is_removed(ops, tmp_path):
     ops.M = SimpleNamespace(merge_file=lambda *_, **kw: merged.write_text("new") and (rep, [], []), Options=MagicMock(),
                             ADVICE={})
     ops.arcpy.Describe.side_effect = None
+    ops.arcpy.Describe.return_value.dataType = "FeatureDataset"
     ops.arcpy.ListFields.return_value = [SimpleNamespace(name="N", type="String", domain="")]
     ops.arcpy.da.ListSubtypes.return_value = {}
     for _ in range(2):
