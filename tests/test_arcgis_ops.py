@@ -200,13 +200,18 @@ def test_enterprise_upgrade_requires_owner_and_default(ops, monkeypatch):
         ops._check_upgrade_owner("gis.sde", "roads")
 
 
-def test_a_table_of_the_user_stops_an_import_before_overwrite(ops, monkeypatch):
+@pytest.mark.parametrize("inside, fields, table_only", [
+    (["Roads", "Roads_Barriers", "Roads_Turns", "Roads_Signposts"], ["mine"], True),     # a table of the user
+    ([], None, False),          # the roads and their signposts are in another feature dataset
+])
+def test_names_are_checked_before_an_overwrite(ops, monkeypatch, inside, fields, table_only):
     monkeypatch.setattr(ops, "_read_all", MagicMock(return_value=([],) * 7))
     monkeypatch.setattr(ops, "_make_edges", MagicMock(return_value=[]))
     monkeypatch.setattr(ops.E, "build_turns", MagicMock(return_value=[]))
     ops.arcpy.Exists.return_value = True
-    ops.arcpy.ListFields.return_value = [SimpleNamespace(name="mine")]
-    with pytest.raises(RuntimeError, match="not a table of this toolbox"):
+    ops.arcpy.ListFeatureClasses.return_value = inside
+    ops.arcpy.ListFields.return_value = [SimpleNamespace(name=n) for n in fields or [f[0] for f in ops.G.STREET_FIELDS]]
+    with pytest.raises(RuntimeError, match="Roads_Signposts_Streets" if table_only else "table named Roads already"):
         ops.import_osm("roads.osm", "project.gdb", spatial_ref=SimpleNamespace(name="UTM"), overwrite=True)
     ops.arcpy.management.Delete.assert_not_called()
 
@@ -779,6 +784,17 @@ def test_no_function_works_over_an_old_output(ops, tmp_path):
     assert path.read_text() == "old" and not ops.arcpy.management.Delete.called
 
 
+def test_a_cancelled_run_is_cleaned_up_and_keeps_its_error(ops, tmp_path):
+    ops.arcpy.management.Delete.side_effect = [RuntimeError("locked"), None]
+    file = tmp_path / "a.osm"
+    file.write_text("half")
+    with pytest.raises(KeyboardInterrupt):
+        with ops._undo_on_error(["a", "b"], str(file)):
+            raise KeyboardInterrupt
+    assert ops.arcpy.management.Delete.call_count == 2 and not file.exists()
+    assert "locked" in ops.arcpy.AddWarning.call_args.args[0]
+
+
 def test_several_outputs_are_written_together_or_not_at_all(ops):
     ops._write_features = MagicMock(side_effect=[None, None, RuntimeError("disk full")])
     with pytest.raises(RuntimeError, match="disk full"):
@@ -801,15 +817,15 @@ def test_a_failed_download_leaves_other_files_alone(ops, tmp_path):
     assert out.read_bytes() == b"all" and other.read_text() == "mine"
 
 
-def test_a_download_never_removes_the_file_of_another_program(ops, tmp_path, monkeypatch):
-    other = tmp_path / "b.osm.part"
+def test_a_download_never_replaces_a_file_made_meanwhile(ops, tmp_path):
+    out = tmp_path / "b.osm"
     ops.urllib = MagicMock()
     ops.urllib.request.urlopen.return_value.__exit__.return_value = False
-    other.write_text("mine")        # made after the free name was chosen
-    monkeypatch.setattr(ops.osmwrite, "partial_name", lambda _: str(other))
-    with pytest.raises(FileExistsError):
-        ops.download_extract("https://example.com/b.osm", str(tmp_path / "b.osm"))
-    assert other.read_text() == "mine"
+    read = ops.urllib.request.urlopen.return_value.__enter__.return_value.read
+    read.side_effect = lambda _: b"" if out.exists() else out.write_text("mine") and b"new"
+    with pytest.raises(FileExistsError, match="while this tool was running"):
+        ops.download_extract("https://example.com/b.osm", str(out))
+    assert out.read_text() == "mine" and [p.name for p in tmp_path.iterdir()] == ["b.osm"]
 
 
 def test_a_network_never_takes_the_place_of_other_data(ops):

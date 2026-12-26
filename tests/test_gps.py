@@ -362,7 +362,7 @@ def test_repairs_run_as_driven_and_can_be_applied_twice(tmp_path):
     # a two-way street is never closed in one direction by a wrong id
     turned.osm_id = 1
     said.clear()
-    assert gps.apply_repairs(path, twice, [turned], warn=said.append, **quiet) == {} and "not turned" in said[0]
+    assert gps.apply_repairs(path, str(tmp_path / "d.osm"), [turned], warn=said.append, **quiet) == {} and "not turned" in said[0]
 
 
 def test_a_short_link_in_line_with_its_street_is_not_taken_for_a_street_of_the_file(tmp_path):
@@ -391,8 +391,9 @@ def test_new_ids_are_new_in_the_whole_file(tmp_path, kind):
 
 
 def test_an_end_that_was_moved_a_little_still_joins(tmp_path):
-    path, out, said = town(tmp_path / "a.osm"), str(tmp_path / "b.osm"), []
+    path, said = town(tmp_path / "a.osm"), []
     for y, joined in ((4, True), (30, False)):
+        out = str(tmp_path / ("b%d.osm" % y))
         street = gps.Repair(gps.STREET, gps.OWN, [at(550, y), at(550, 300)], drives=2, back=0, joins=2)
         gps.apply_repairs(path, out, [street], warn=said.append, **quiet)
         ways = {w[0]: w[2] for w in E.read_osm(out, **quiet)[0]}
@@ -566,6 +567,7 @@ def test_times_with_any_fraction(tmp_path):
 
 def applied(tmp_path, path, *repairs, said=None):
     out = str(tmp_path / "out.osm")
+    (tmp_path / "out.osm").unlink(missing_ok=True)     # the result of an earlier call
     gps.apply_repairs(path, out, list(repairs), warn=(said if said is not None else []).append, **quiet)
     return {w[0]: w for w in E.read_osm(out, **quiet)[0]}
 

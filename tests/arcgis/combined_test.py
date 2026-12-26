@@ -152,7 +152,7 @@ def main(work, source):
     ways, ids, lons, lats = E.read_osm(source, extra_tags=merge.WAY_TAGS)
     nodes = {int(i): (float(x), float(y)) for i, x, y in zip(ids, lons, lats)}
     hidden, mine = split_case(ways)
-    less, merged = os.path.join(work, "less.osm.pbf"), fresh(work, "merged.osm.pbf")
+    less, merged = fresh(work, "less.osm.pbf"), fresh(work, "merged.osm.pbf")
     timed("hide", hide, source, less, ways, hidden)
 
     gdb = stations_test.new_gdb(work, "layer.gdb")

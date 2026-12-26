@@ -72,8 +72,7 @@ def download_extract(url, out_file):
     req = urllib.request.Request(url, headers={"User-Agent": "osm2network-arcgis-pro"})
     t = time.time()
     with urllib.request.urlopen(req, timeout=60) as r:
-        tmp = osmwrite.partial_name(out_file)
-        open(tmp, "xb").close()     # from here on the file is ours to remove
+        tmp = osmwrite.partial_file(out_file)
         with _undo_on_error(file=tmp):
             with open(tmp, "wb") as f:
                 total = 0
@@ -83,7 +82,7 @@ def download_extract(url, out_file):
                         break
                     f.write(chunk)
                     total += len(chunk)
-            os.replace(tmp, out_file)
+            osmwrite.give_name(tmp, out_file)
     _msg("Saved %s (%.1f MB in %.0f s)" % (out_file, total / 1e6, time.time() - t))
     return out_file
 
@@ -494,22 +493,24 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
     roads = os.path.join(fds, roads_name)
     signpost_fc, signpost_table = signpost_names(roads)
     own_table = arcpy.Exists(signpost_table) and has_fields(signpost_table, [f[0] for f in G.STREET_FIELDS])
+    replaced = set()
     if arcpy.Exists(fds):
         if not overwrite:
             raise arcpy.ExecuteError("%s already exists. Turn on Overwrite or choose another name." % fds)
-        if arcpy.Exists(signpost_table) and not own_table:
-            raise arcpy.ExecuteError("%s is not a table of this toolbox. Rename it or use another geodatabase."
-                                     % signpost_table)
-        arcpy.management.Delete(fds)
-    if own_table and not arcpy.Exists(signpost_fc):
-        # the table is outside the feature dataset, so it stays when that is deleted
-        arcpy.management.Delete(signpost_table)
+        with arcpy.EnvManager(workspace=gdb):
+            replaced = {_plain(name).lower() for name in arcpy.ListFeatureClasses(feature_dataset=fds_name) or []}
+    # Names are unique across a whole geodatabase. Look at all of them before anything is deleted.
+    if own_table:       # it is outside the feature dataset, so it stays when that is deleted
+        replaced.add(os.path.basename(signpost_table).lower())
     for name in [roads_name] + [os.path.basename(p) for p in extra_names(roads_name)
                                 + (signpost_fc, signpost_table)]:
-        if arcpy.Exists(os.path.join(gdb, name)):
-            # feature class names are unique across a whole geodatabase
-            raise arcpy.ExecuteError("A feature class named %s already exists in %s. "
+        if name.lower() not in replaced and arcpy.Exists(os.path.join(gdb, name)):
+            raise arcpy.ExecuteError("A feature class or table named %s already exists in %s. "
                                      "Use another geodatabase." % (name, gdb))
+    if arcpy.Exists(fds):
+        arcpy.management.Delete(fds)
+    if own_table:
+        arcpy.management.Delete(signpost_table)
     arcpy.management.CreateFeatureDataset(gdb, fds_name, spatial_ref)
 
     oids = _insert_edges(_new_roads_fc(fds, roads_name, spatial_ref), edge_list)
@@ -1443,7 +1444,11 @@ def _shapefile_part(path):
     """An existing file that belongs to a shapefile or dBASE table, or None. Its name may lack the extension."""
     folder, name = os.path.split(re.sub(r"\.(shp|dbf)$", "", path, flags=re.IGNORECASE))
     start = name.lower() + "."
-    for found in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:         # no such folder, or it cannot be read; writing to it says why
+        return None
+    for found in names:
         if found.lower().startswith(start) and _SHAPEFILE_PARTS.fullmatch(found[len(start):]):
             return os.path.join(folder, found)
     return None
@@ -1544,14 +1549,11 @@ def _write_features(path, shape_type, fields, spatial_ref, rows, shape="SHAPE@",
     folder, name = os.path.split(path)
     with arcpy.EnvManager(overwriteOutput=False):
         arcpy.management.CreateFeatureclass(folder, name, shape_type, has_m=has_m, spatial_reference=spatial_ref)
-    try:
+    with _undo_on_error([path]):        # made a moment ago by this function
         _add_fields(path, fields)
         with arcpy.da.InsertCursor(path, [f[0] for f in fields] + [shape]) as cur:
             for row in rows:
                 cur.insertRow(row)
-    except Exception:
-        arcpy.management.Delete(path)       # made a moment ago by this function
-        raise
 
 
 @contextmanager
@@ -1559,11 +1561,13 @@ def _undo_on_error(layers=(), file=None):
     """Remove what this run has written when a later step fails: left behind, it would refuse the same run again."""
     try:
         yield
-    except Exception:
-        for path in layers:
-            arcpy.management.Delete(path)
-        if file and os.path.exists(file):
-            os.remove(file)
+    except BaseException:       # also a cancelled tool
+        for path, remove in [(p, arcpy.management.Delete) for p in layers] + [(file, os.remove)]:
+            try:
+                if path and (path != file or os.path.exists(file)):
+                    remove(path)
+            except Exception as e:      # show the error of the run, not this one
+                arcpy.AddWarning("Delete %s before you run the tool again: %s" % (path, e))
         raise
 
 
