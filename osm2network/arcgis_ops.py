@@ -500,8 +500,8 @@ def _own_datasets(gdb):
     with arcpy.EnvManager(workspace=gdb):
         names = arcpy.ListDatasets("", "Feature") or []
     if _is_enterprise(gdb):
-        user = str(arcpy.Describe(gdb).connectionProperties.user).lower()
-        # a login can have another name than its schema: then look at all of them
+        # a login can have no name here or another one than its schema: then look at all of them
+        user = str(getattr(arcpy.Describe(gdb).connectionProperties, "user", "")).lower()
         names = [name for name in names if name.lower().split(".")[-2:-1] == [user]] or names
     return [os.path.join(gdb, name) for name in names]
 
