@@ -14,6 +14,8 @@ from collections import Counter, defaultdict
 
 import numpy as np
 
+from . import gaps
+
 MOVES = ("street", "service")
 STEP_M = 5.0            # places along a street
 REACH_M = 30.0          # plots are looked for up to this far to each side
@@ -30,6 +32,8 @@ BESIDE_M = 20.0         # another street is looked for up to this far beside the
 SHARED_M = 40.0         # a street with this much of its length, or a third of it, beside another one stays
 AGAIN_M = 40.0          # a meeting is the same one when it is at most this much farther along the street
 TOUCH_M = 0.01
+SAME_M = gaps.NODE_M    # an end may point this far beside the street that it pointed at
+FACING = np.cos(np.radians(gaps.FACING))
 CHUNK = 20000           # rows that are joined at a time
 TILE_M = 1000.0
 
@@ -164,7 +168,7 @@ def _solve(terms, size):
                 two.append(to)
                 blocks.append(np.column_stack([weight * f[:, i] * g[:, j] for i in (0, 1) for j in (0, 1)]))
     # one block per pair of vertices, however many places lie between them
-    key, at = np.unique(np.concatenate(one) * size + np.concatenate(two), return_inverse=True)
+    key, at = np.unique(np.concatenate(one).astype(np.int64) * size + np.concatenate(two), return_inverse=True)
     blocks = np.concatenate(blocks)
     blocks = np.column_stack([np.bincount(at, blocks[:, j], len(key)) for j in range(4)])
     one, two = key // size, key % size
@@ -368,6 +372,7 @@ def lost_or_new(before, after, mine, others, other, tips, close, wide):
     other. A meeting is new when they were more than wide apart there.
     """
     a, c, line, place = _parts(before)
+    line = line.astype(np.int64)        # numpy before 2.0 has 32-bit integers on Windows: too small for the keys
     b, d, _, _ = _parts(after, before)
     x, y, street = others[:, :2], others[:, 2:], np.concatenate([line, -1 - np.asarray(other, int)])
     new = np.diff(line, prepend=-1) != 0
@@ -417,6 +422,104 @@ def lost_or_new(before, after, mine, others, other, tips, close, wide):
     return out
 
 
+def lost_sight(before, after, mine, others, other, tips, cars, close, wide):
+    """The lines whose move turns a dead end away from the street straight ahead of it: a set of line numbers.
+
+    A dead end that stops at most wide short of a street, and points at it, can be joined to it (see gaps.py). cars: per
+    line whether it is a street; others: streets only. The rest is the same as in lost_or_new.
+    """
+    if not mine:
+        return set()
+    cars = np.asarray(cars, bool)
+    a, c, line, _ = _parts(before)
+    b, d, _, _ = _parts(after, before)
+    x, y, street = others[:, :2], others[:, 2:], np.concatenate([line, -1 - np.asarray(other, int)])
+    new = np.diff(line, prepend=-1) != 0
+    k, z = np.nonzero(np.column_stack([new, np.r_[new[1:], True]]) & cars[line][:, None])
+    car, moved = np.concatenate([cars[line], np.ones(len(x), bool)]), np.isin(street, list(mine))
+
+    def around(a, c):
+        """The segments near each end: (end, segment, metres)."""
+        p, q, r = np.where(z, c[k].T, a[k].T).T, np.concatenate([a, x]), np.concatenate([c, y])
+        cell = 2 * BESIDE_M
+        i, j = _Cells(np.floor((q + r) / 2 / cell).astype(np.int64)).pairs(np.floor(p / cell).astype(np.int64), 1)
+        keep = (street[j] != line[k[i]]) & car[j]
+        i, j = i[keep], j[keep]
+        far = _away(p[i], q[j], r[j])
+        near = far <= wide + 1
+        return i[near], j[near], far[near], p, q, r
+
+    def ahead(lines, i, j, p, q, r, slack=0.0):
+        """Per end the segment of the first street straight ahead, or -1, and the place there.
+
+        slack: metres that the end may point beside the last point of a street.
+        """
+        u = np.zeros((len(k), 2))
+        for e in np.unique(i).tolist():
+            u[e] = _heading(lines[line[k[e]]], z[e])
+        u = u[i]
+        v, w = q[j] - p[i], r[j] - q[j]
+        den = u[:, 0] * w[:, 1] - u[:, 1] * w[:, 0]
+        more = slack / np.maximum(np.hypot(*w.T), 1e-9)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = (v[:, 0] * w[:, 1] - v[:, 1] * w[:, 0]) / den
+            at = (v[:, 0] * u[:, 1] - v[:, 1] * u[:, 0]) / den
+        t = np.where((den != 0) & (t > 0.01) & (t <= wide + 1) & (at >= -more) & (at <= 1 + more), t, np.inf)
+        # another dead end that points back is as good
+        for end, to, back in ((0, q[j], q[j] - r[j]), (1, r[j], r[j] - q[j])):
+            way = to - p[i]
+            size = np.hypot(*way.T)
+            back = back / np.maximum(np.hypot(*back.T), 1e-9)[:, None]
+            ok = tip[j, end] & (size <= wide + 1) & ((way * u).sum(1) >= FACING * size) & (-(back * u).sum(1) >= FACING)
+            t = np.where(ok, np.minimum(t, size), t)
+        order = np.lexsort((t, i))
+        first = order[np.r_[True, np.diff(i[order]) != 0]] if len(order) else order
+        first = first[np.isfinite(t[first])]
+        target, place = np.full(len(k), -1), np.full((len(k), 2), np.nan)
+        target[i[first]] = j[first]
+        place[i[first]] = p[i[first]] + u[first] * t[first][:, None]
+        return target, place
+
+    i, j, far, p, q, r = around(a, c)
+    dead = np.ones(len(k), bool)
+    dead[i[far <= close]] = False
+    tip = np.zeros((len(line), 2), bool)
+    tip[k[dead], z[dead]] = True
+    tip = np.concatenate([tip, tips])
+    # only where the end or a street near it moves
+    ask = np.bincount(i, moved[j], len(k)) > 0
+    ask = dead & (ask | moved[k])
+    keep = ask[i]
+    # two halves drawn in one line point exactly at each other's last point
+    target, _ = ahead(before, i[keep], j[keep], p, q, r, 0.1)
+    seen = target >= 0
+    if not seen.any():
+        return set()
+    goal = street[target]
+    i, j, far, p, q, r = around(b, d)
+    keep = seen[i]
+    i, j, far = i[keep], j[keep], far[keep]
+    _, place = ahead(after, i, j, p, q, r)
+    same = street[j] == goal[i]
+    kept = np.zeros(len(k), bool)
+    kept[i[same & (far <= close)]] = True
+    kept[i[same & (_away(place[i], q[j], r[j]) <= SAME_M)]] = True      # nan where it points at nothing
+    gone = seen & ~kept
+    return (set(line[k[gone]].tolist()) | set(goal[gone].tolist())) & mine
+
+
+def _heading(q, last):
+    """The direction of a line at its first or last point, away from the line."""
+    return gaps.heading(q if last else q[::-1])
+
+
+def _away(p, q, r):
+    """The distance of the points p from the segments q-r."""
+    w = r - q
+    t = np.clip(((p - q) * w).sum(1) / np.maximum((w * w).sum(1), 1e-12), 0, 1)
+    return np.hypot(*(p - q - w * t[:, None]).T)
+
+
 def _parts(lines, drawn=None):
     """The lines in parts of some 20 m: (starts, ends, line, metres along the line).
 
@@ -447,12 +550,6 @@ def _touching(a, b, end, c, d, tip, reach):
     def side(p, q, r):
         return (q[:, 0] - p[:, 0]) * (r[:, 1] - p[:, 1]) - (q[:, 1] - p[:, 1]) * (r[:, 0] - p[:, 0])
 
-    def away(p, q, r):
-        """The distance of the points p from the segments q-r."""
-        w = r - q
-        t = np.clip(((p - q) * w).sum(1) / np.maximum((w * w).sum(1), 1e-12), 0, 1)
-        return np.hypot(*(p - q - w * t[:, None]).T)
-
     for low in range(0, len(a), CHUNK):
         i, j = to.pairs(np.floor((a[low:low + CHUNK] + b[low:low + CHUNK]) / 2 / cell).astype(np.int64), 1)
         i += low
@@ -460,7 +557,7 @@ def _touching(a, b, end, c, d, tip, reach):
         apart = np.where((side(p, q, r) * side(p, q, s) < 0) & (side(r, s, p) * side(r, s, q) < 0), 0.0, np.inf)
         ends = np.full(len(i), np.inf)
         for one, two, three, is_end in ((p, r, s, end[i, 0]), (q, r, s, end[i, 1]), (r, p, q, tip[j, 0]), (s, p, q, tip[j, 1])):
-            far = away(one, two, three)
+            far = _away(one, two, three)
             apart = np.minimum(apart, far)
             ends = np.where(is_end, np.minimum(ends, far), ends)
         near = apart <= reach

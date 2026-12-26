@@ -1866,3 +1866,25 @@ def test_two_halves_in_line_stay_joined_when_only_one_has_plots(error, gap, join
     user = [[(0, error), (145, error)], [(145 + gap, error), (400, error)]]
     (off, a), (on, b) = moved(roads, user, (160, 4, 390, 60), (160, -60, 390, -4), join=join)
     assert meet(off) == meet(on) and a["not_connected"] == b["not_connected"]
+
+
+@pytest.mark.parametrize("long", [12, 15, 20, 25, 30, 60])
+@pytest.mark.parametrize("away", [11, 13, 14, 17])
+def test_a_street_does_not_move_onto_a_short_stretch(long, away):
+    x, h = 9 - away, long / 2
+    roads = ([(-60, 100), (100, 100)], [(-60, -100), (100, -100)], [(-60, 100), (-60, h), (-60, -h), (-60, -100)],
+             [(-60, h), (x, h), (x, -h), (-60, -h)])
+    (off, _), (on, _) = moved(roads, [[(9, 100), (9, -100)]], (7, -92, 27, 92), (-27, -92, -7, 92), match_m=6)
+    assert len(off) == 1 and len(on) == 1
+    assert not any(p[0] == x for q, _ in on for p in q)
+
+
+@pytest.mark.parametrize("side", [300, -300])
+@pytest.mark.parametrize("error", [7, -7])
+@pytest.mark.parametrize("gap", [3.5, 5, 8])
+def test_two_halves_in_line_stay_joined_beside_a_side_street(side, error, gap):
+    roads = [[(0, -300), (0, 0), (0, 300)], [(400, -300), (400, 0), (400, 300)], [(0, side), (200, side), (400, side)]]
+    user = [[(0, error), (100, error), (200, error)], [(200 + gap, error), (400, error)], [(200, error), (200, side)]]
+    plots = (8, 6, 190, 50), (8, -50, 190, -6), (210, 6, 392, 50), (210, -50, 392, -6)
+    (off, a), (on, b) = moved(roads, user, *plots, join="all")
+    assert meet(off) == meet(on) and a["not_connected"] == b["not_connected"]

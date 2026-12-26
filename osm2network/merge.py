@@ -38,6 +38,7 @@ LOCAL = {"residential", "living_street", "service", "unclassified"}
 WAY_TAGS = ("bridge", "tunnel", "layer", "footway", "path")    # what merge() reads besides rules.TAGS
 WALKED = {"footway", "cycleway", "path", "steps", "bridleway"}
 MOVED_M = 1.0               # a street that shift.py moves farther than this is a review point
+ONTO_M = 10.0               # a street does not move onto this much more of an OSM street
 PASSAGE_EDGE_M = 50.0       # parcels for walking are looked for up to this far around the streets
 OVERHANG = 3.0   # metres a point may lie past the end of a segment and still be beside it
 
@@ -1936,6 +1937,11 @@ def _off_plots(lines, user, areas, twice, index, sp, own, car, join, loose, node
     def taken(points, way):
         return index.nearest(points, shift.BESIDE_M, way, 20.0, car)[1]
 
+    def _on(q):
+        """How many metres of a line run on an OSM street."""
+        _, p, way, cum = _sample(q, opt.step_m)
+        return float((index.nearest(p, opt.match_m, way, 20.0, car)[0] >= 0).mean() * cum[-1])
+
     readers = []
     for source, use in areas:
         def read(box, source=source, use=use):
@@ -1956,6 +1962,8 @@ def _off_plots(lines, user, areas, twice, index, sp, own, car, join, loose, node
     low, high = at.min(0) - 100, at.max(0) + 100
     near = ((start >= low) & (start <= high)).all(1)
     others = np.hstack([start, start + way])[near], own[reach][k][near], tips[near]
+    drives = [user[n][1].get("highway", "residential") in CAR for n in used]
+    streets = car[reach][k][near]
     while True:
         moved, asked = np.zeros_like(at), set()
         for read, had in readers:
@@ -1964,8 +1972,11 @@ def _off_plots(lines, user, areas, twice, index, sp, own, car, join, loose, node
             asked |= on
         mine = {k for k, vs in enumerate(vid) if np.abs(moved[vs]).max() > 0.1}
         # a street that would lose a junction, or get one that is not there, stays, and the others are tried again
-        wrong = shift.lost_or_new(lines, [q + moved[vs] for q, vs in zip(lines, vid)], mine, *others,
-                                  opt.snap_m, opt.join_m)
+        new = [q + moved[vs] for q, vs in zip(lines, vid)]
+        wrong = shift.lost_or_new(lines, new, mine, *others, opt.snap_m, opt.join_m)
+        wrong |= shift.lost_sight(lines, new, mine, *(v[streets] for v in others), drives, opt.snap_m, opt.join_m)
+        # nor onto an OSM street that it was not on: the merge would take the two for the same street
+        wrong |= {k for k in mine if drives[k] and _on(new[k]) - _on(lines[k]) >= ONTO_M}
         if not wrong:
             break
         free = {k for k in mine if roads[k] in shift.MOVES}
