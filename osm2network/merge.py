@@ -702,16 +702,16 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     rep["drawn_twice"], rep["drawn_twice_km"] = len(twice), 0.0
     for n in twice:
         rep["drawn_twice_km"] += float(np.hypot(*np.diff(lines[n], axis=0).T).sum()) / 1000
-    if opt.shift and lines:
-        areas = [(source, use) for source, use in ((parcels, "plot"), (sidewalks, None)) if source is not None]
-        lines = _off_plots(lines, user, areas, index, car, (lon0, lat0, kx, ky), opt, rep)
-    lines = _t_vertices(lines, opt.weld_m)
-    vid = _weld(lines, opt.weld_m)
-
     # dead ends of OSM streets: a new street may be what they were waiting for
     count = np.bincount(sp[land].ravel(), minlength=len(ids))
     loose = np.unique(sp[car])          # the end of a bridge or a ramp as well: a street may go on there
     loose = loose[count[loose] == 1]
+    if opt.shift:
+        areas = [(source, use) for source, use in ((parcels, "plot"), (sidewalks, None)) if source is not None]
+        lines = _off_plots(lines, user, areas, twice, index, car, join, loose, node_xy, (lon0, lat0, kx, ky), opt, rep)
+    lines = _t_vertices(lines, opt.weld_m)
+    vid = _weld(lines, opt.weld_m)
+
     loose_at = defaultdict(list)
     for k, p in zip(loose.tolist(), node_xy[loose].tolist()):
         loose_at[int(p[0] // opt.snap_m), int(p[1] // opt.snap_m)].append(k)
@@ -1905,26 +1905,37 @@ def _at(q, cum, d):
     return q[k] + (q[k + 1] - q[k]) * (d - cum[k]) / max(cum[k + 1] - cum[k], 1e-9)
 
 
-def _off_plots(lines, user, areas, index, car, origin, opt, rep):
+def _off_plots(lines, user, areas, twice, index, car, join, loose, node_xy, origin, opt, rep):
     """Move the user's new streets into the free strip between building plots, then between sidewalks (see shift.py).
 
-    areas: [(parcels.Parcels, use)]. Bridges, tunnels and paths stay, and streets that OSM has. This comes after the layer
+    areas: [(parcels.Parcels, use)]; twice: lines that are not used; join: per line the OSM segments that it may meet;
+    loose: the dead ends of OSM. Bridges, tunnels and paths stay, and streets that OSM has. This comes after the layer
     was brought to OSM: that finds an error that many streets share, and needs all of them where they were drawn.
     """
+    rep["shifted"] = 0
+    used = [n for n in range(len(lines)) if n not in twice]
+    if not used or not areas:
+        return lines
     lon0, lat0, kx, ky = origin
-    lines = _t_vertices(lines, opt.weld_m)
+    out = list(lines)
+    lines = _t_vertices([lines[n] for n in used], opt.weld_m)
     places = [_sample(q, opt.step_m)[1:3] for q in lines]
     s, u = (np.concatenate(v) for v in zip(*places))
     g = index.nearest(s, opt.match_m, ok=car)[0]
     known = (g >= 0) & (np.abs((index.dir[g] * u).sum(1)) > 0.94)
     known = np.bincount(np.repeat(np.arange(len(lines)), [len(p) for p, _ in places]), known) > [0.5 * len(p) for p, _ in places]
-    kinds = [None if on or _bridge(t) else t.get("highway", "residential") for on, (_, t) in zip(known, user)]
+    kinds = [None if on or _bridge(user[n][1]) else user[n][1].get("highway", "residential") for on, n in zip(known, used)]
     roads = [None if k not in CAR else "service" if k == "service" else "street" for k in kinds]
     vid = _weld(lines, opt.weld_m)
-    count = 1 + max(max(vs) for vs in vid)
-    at = np.zeros((count, 2))
+    at = np.zeros((1 + max(max(vs) for vs in vid), 2))
     for q, vs in zip(lines, vid):
         at[vs] = q
+    holds = _held(lines, vid, index, [join[n] for n in used], node_xy[loose], opt)
+    ties = _tied(lines, vid, opt)
+
+    def taken(points, way):
+        return index.nearest(points, shift.REACH_M / 2, way, 20.0, car)[1]
+
     moved, asked = np.zeros_like(at), set()
     for source, use in areas:
         def read(box, source=source, use=use):
@@ -1932,19 +1943,77 @@ def _off_plots(lines, user, areas, index, car, origin, opt, rep):
             found = source.areas((west / kx + lon0, south / ky + lat0, east / kx + lon0, north / ky + lat0), use)
             return [[(np.asarray(ring, float) - (lon0, lat0)) * (kx, ky) for ring in rings] for rings in found]
 
-        d, on = shift.displace(at + moved, vid, roads, read)
+        d, on = shift.displace(at + moved, vid, roads, read, holds, ties, taken)
         moved += d
         asked |= on
-    rep["shifted"] = 0
+    for k, (n, q, vs) in enumerate(zip(used, lines, vid)):
+        d = moved[vs]
+        if not d.any():
+            continue
+        out[n] = q + d
+        # how far a street moved to its side; the end of a side street that only got longer or shorter is no news
+        far = np.hypot(*d.T)
+        if k not in asked:
+            way = np.diff(q, axis=0)
+            way = np.column_stack([-way[:, 1], way[:, 0]]) / np.maximum(np.hypot(*way.T), 1e-9)[:, None]
+            aside = np.abs((d[:-1] * way).sum(1)), np.abs((d[1:] * way).sum(1))
+            far = np.maximum(np.r_[aside[0], 0], np.r_[0, aside[1]])
+        if far.max() >= MOVED_M:
+            i = int(far.argmax())
+            rep["shifted"] += 1
+            rep["issues"].append(("moved off plots or sidewalks", n, round(float(far[i]), 1), out[n][i]))
+    return out
+
+
+def _held(lines, vid, index, join, loose, opt):
+    """[(vertex, direction)]: how the ends of the user's lines may not move, so that they stay on the OSM street they meet.
+
+    An end slides along the street. One that goes on from an OSM street stays where it is.
+    """
+    out = []
+    use = Counter(v for vs in vid for v in {vs[0], vs[-1]})
+    for q, vs, ok in zip(lines, vid, join):
+        for k, to in ((0, q[0] - q[1]), (-1, q[-1] - q[-2])):
+            p, to = q[k][None], to / max(float(np.hypot(*to)), 1e-9)
+            if len(loose) and np.hypot(*(loose - p).T).min() <= opt.snap_m:
+                out += [(vs[k], (1.0, 0.0)), (vs[k], (0.0, 1.0))]
+                continue
+            c = index.around(*np.floor(p[0] / CELL).astype(int).tolist())
+            c = c[ok[c]]
+            if not len(c):
+                continue
+            t = np.clip(((p - index.s[c, :2]) * index.dir[c]).sum(1), 0, index.len[c])
+            d = np.hypot(*(p - index.s[c, :2] - index.dir[c] * t[:, None]).T)
+            cross = np.abs((index.dir[c] * to).sum(1)) < 0.94
+            near = d <= (opt.join_m if use[vs[k]] == 1 else opt.snap_m)
+            if (near & cross).any():
+                g = index.dir[c[np.where(near & cross, d, np.inf).argmin()]]
+                out.append((vs[k], (-g[1], g[0])))
+            elif (d <= opt.snap_m).any():
+                out += [(vs[k], (1.0, 0.0)), (vs[k], (0.0, 1.0))]
+    return out
+
+
+def _tied(lines, vid, opt):
+    """[(vertex, a, b, share)]: ends that stop just beside another line of the user, and the place there."""
+    index = _Index(np.vstack([np.hstack([q[:-1], q[1:]]) for q in lines]))
+    owner = np.concatenate([np.full(len(q) - 1, n) for n, q in enumerate(lines)])
+    pairs = np.concatenate([np.column_stack([vs[:-1], vs[1:]]) for vs in vid])
+    use = Counter(v for vs in vid for v in set(vs))
     out = []
     for n, (q, vs) in enumerate(zip(lines, vid)):
-        d = moved[vs]
-        out.append(q + d)
-        far = np.hypot(*d.T)
-        if n in asked and far.max() >= MOVED_M:
-            k = int(far.argmax())
-            rep["shifted"] += 1
-            rep["issues"].append(("moved off plots or sidewalks", n, round(float(far[k]), 1), q[k] + d[k]))
+        for k in (0, -1):
+            if use[vs[k]] > 1:
+                continue
+            c = index.around(*np.floor(q[k] / CELL).astype(int).tolist())
+            c = c[owner[c] != n]
+            if not len(c):
+                continue
+            t = np.clip(((q[k] - index.s[c, :2]) * index.dir[c]).sum(1), 0, index.len[c])
+            d = np.hypot(*(q[k] - index.s[c, :2] - index.dir[c] * t[:, None]).T)
+            i = int(d.argmin())
+            if d[i] <= opt.snap_m:
+                out.append((vs[k], *pairs[c[i]].tolist(), float(t[i] / max(index.len[c[i]], 1e-9))))
     return out
 
 

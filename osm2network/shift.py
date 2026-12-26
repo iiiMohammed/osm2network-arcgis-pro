@@ -6,8 +6,9 @@ street asks to move there. Every vertex gets one displacement that all its stree
 street only asks for movement across itself. The displacements are the least squares solution of what the streets ask for
 and of the wish that neighbouring vertices move alike.
 
-A street stays where it is when it is deeper in a plot than a drawing error explains, when no strip lies between plots on
-both sides, or when another street runs in the same strip (the two sides of a divided road). numpy only, no ArcGIS.
+The end of a street that meets another one that stays only slides along it. A street stays where it is when it is
+deeper in a plot than a drawing error explains, when no strip lies between plots on both sides, or when another street
+runs in the same strip (the two sides of a divided road). numpy only, no ArcGIS.
 """
 from collections import Counter, defaultdict
 
@@ -22,6 +23,8 @@ INSIDE = 0.05           # a street with a smaller share of its length on plots i
 AGREE_M = 2.0           # three of four places lie this close to the new line
 FAR_M = 25.0            # no street moves farther
 STIFF = 25.0            # how strongly neighbouring vertices move alike, against one place of a street
+FIRM = 1000.0           # the weight of what must stay, against one place of a street
+WEAK = 0.001
 TILE_M = 1000.0
 
 
@@ -133,41 +136,50 @@ def _places(at, v):
     return p[k] + u * (s - c[k])[:, None], u, v[k], v[k + 1], (s - c[k]) / np.maximum(size[k], 1e-9), s
 
 
-def _solve(ask, weight, across, before, after, share, links, stiff, size):
-    """One displacement per vertex, by conjugate gradients."""
-    a, b = links.T
-    rest = (1 - share)
+def _solve(row, vertex, factor, ask, weight, size):
+    """The displacements that fit best: sum(factor * displacement of vertex) of each row is to be what the row asks for.
 
-    def add(r):
-        return np.column_stack([np.bincount(before, r * rest * across[:, j], size)
-                                + np.bincount(after, r * share * across[:, j], size) for j in (0, 1)])
+    Conjugate gradients on the normal equations. A few rows weigh far more than the others, so each step is scaled by the
+    2 x 2 block of its vertex.
+    """
+    w = weight[row]
+    block = np.array([[np.bincount(vertex, w * factor[:, i] * factor[:, j], size) for j in (0, 1)] for i in (0, 1)])
+    block[0, 0] += WEAK
+    block[1, 1] += WEAK
+    det = block[0, 0] * block[1, 1] - block[0, 1] ** 2
 
-    def times(d):
-        r = weight * ((rest[:, None] * d[before] + share[:, None] * d[after]) * across).sum(1)
-        e = (d[a] - d[b]) * stiff[:, None]
-        return add(r) + 0.001 * d + np.column_stack([np.bincount(a, e[:, j], size) - np.bincount(b, e[:, j], size)
-                                                     for j in (0, 1)])
+    def back(r):
+        return np.column_stack([np.bincount(vertex, (weight * r)[row] * factor[:, j], size) for j in (0, 1)])
+
+    def scaled(r):
+        return np.column_stack([block[1, 1] * r[:, 0] - block[0, 1] * r[:, 1],
+                                block[0, 0] * r[:, 1] - block[0, 1] * r[:, 0]]) / det[:, None]
 
     d = np.zeros((size, 2))
-    r = add(weight * ask)
-    q, now = r.copy(), float((r * r).sum())
+    r = back(ask)
+    z = scaled(r)
+    q, now = z, float((r * z).sum())
     for _ in range(3000):
         if now < 1e-6:
             break
-        z = times(q)
-        step = now / float((q * z).sum())
+        t = back(np.bincount(row, (factor * q[vertex]).sum(1), len(ask))) + WEAK * q
+        step = now / float((q * t).sum())
         d += step * q
-        r -= step * z
-        then = float((r * r).sum())
-        q, now = r + then / now * q, then
+        r = r - step * t
+        z = scaled(r)
+        then = float((r * z).sum())
+        q, now = z + then / now * q, then
     return d
 
 
-def displace(at, vid, roads, read):
+def displace(at, vid, roads, read, holds=(), ties=(), taken=None):
     """Metres to move each vertex: (displacements, lines that asked to move).
 
     at: the vertices in metres; vid: per line its vertices; roads: per line "street", "service" or None for a line that
     stays (a bridge, a path); read: function of a box (x1, y1, x2, y2) that returns the areas [rings] in it.
+    holds: [(vertex, (x, y))], a vertex that must not move in this direction, so that it only slides along the street that
+    it ends on. ties: [(vertex, a, b, share)], a vertex that moves with this place between the vertices a and b.
+    taken: function of (points, directions), the metres to the nearest other street that runs there in this direction.
     """
     pieces = _pieces(vid)
     nothing = np.zeros_like(at), set()
@@ -206,7 +218,7 @@ def displace(at, vid, roads, read):
         fit = np.polyval(np.polyfit(s[ok], middle[ok], 1), s[k]) if straight else np.full(len(k), np.median(middle[ok]))
         if np.percentile(np.abs(middle[ok] - fit[ok - k[0]]), 75) < AGREE_M and np.abs(fit).max() < FAR_M:
             line[k] = fit
-    _shared(p, u, across, line, half, own, vs)
+    _shared(p, u, across, line, half, own, vs, taken)
     line[np.isin(own, np.unique(own[np.isnan(line)]))] = np.nan
     state = []
     for i in range(len(rows)):
@@ -223,13 +235,50 @@ def displace(at, vid, roads, read):
         return nothing
     unclear = np.array([x == "unclear" for x in state])
     weight = np.where(go[own], np.where(has, 1.0, 0.3), np.where(unclear[own], 0.05, 1.0))
+    weight[~may] = FIRM
     links = np.concatenate([np.column_stack([v[:-1], v[1:]]) for v in vs])
     stiff = STIFF / np.maximum(np.hypot(*(at[links[:, 0]] - at[links[:, 1]]).T), STEP_M)
-    d = _solve(np.where(go[own], np.nan_to_num(line), 0.0), weight, across, before, after, share, links, stiff, len(at))
-    return d, {pieces[i][0] for i in np.flatnonzero(go).tolist()}
+    # the parts of the other streets that no moving street touches have no reason to slide along themselves
+    busy = np.zeros(len(at), bool)
+    for v, x in zip(vs, go.tolist()):
+        if x:
+            busy[v] = True
+    still = np.setdiff1d(np.concatenate([v for v, x in zip(vs, go.tolist()) if not x] + [np.zeros(0, int)]), np.flatnonzero(busy))
+    rows = _Rows()
+    rows.add(np.where(go[own], np.nan_to_num(line), 0.0), weight, (before, across * (1 - share)[:, None]),
+             (after, across * share[:, None]))
+    for axis in np.eye(2):
+        one = np.tile(axis, (len(links), 1))
+        rows.add(np.zeros(len(links)), stiff, (links[:, 0], one), (links[:, 1], -one))
+        rows.add(np.zeros(len(still)), np.ones(len(still)), (still, np.tile(axis, (len(still), 1))))
+        if len(ties):
+            v, a, b, t = (np.array(c) for c in zip(*ties))
+            one = np.tile(axis, (len(v), 1))
+            rows.add(np.zeros(len(v)), np.full(len(v), FIRM), (v, one), (a, -one * (1 - t)[:, None]), (b, -one * t[:, None]))
+    if len(holds):
+        v, way = np.array([h[0] for h in holds]), np.array([h[1] for h in holds], float)
+        rows.add(np.zeros(len(v)), np.full(len(v), FIRM), (v, way))
+    return _solve(*rows.all(), len(at)), {pieces[i][0] for i in np.flatnonzero(go).tolist()}
 
 
-def _shared(p, u, across, line, half, own, vs):
+class _Rows:
+    """The rows of a least squares problem."""
+
+    def __init__(self):
+        self.size, self.parts = 0, []
+
+    def add(self, ask, weight, *terms):
+        """Rows that ask for a sum of terms (vertex, factors x and y)."""
+        row = np.arange(self.size, self.size + len(ask))
+        self.parts.append((np.tile(row, len(terms)), np.concatenate([v for v, _ in terms]),
+                           np.concatenate([f for _, f in terms]), ask, weight))
+        self.size += len(ask)
+
+    def all(self):
+        return [np.concatenate(c) for c in zip(*self.parts)]
+
+
+def _shared(p, u, across, line, half, own, vs, taken=None):
     """Take the new place from the streets that would share their strip with another street."""
     k = np.flatnonzero(~np.isnan(line))
     if not len(k):
@@ -246,6 +295,8 @@ def _shared(p, u, across, line, half, own, vs):
     other = np.array([not met[c] for c in zip(own[k[i]].tolist(), own[j].tolist())], bool)
     beside = np.zeros(len(p), bool)
     beside[k[i[other]]] = True
+    if taken is not None:
+        beside[k] |= taken(new, u[k]) <= np.minimum(half[k], cell)
     share = np.bincount(own, beside, len(vs)) / np.bincount(own, minlength=len(vs))
     line[share[own] > 0.3] = np.nan
 

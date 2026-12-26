@@ -327,7 +327,7 @@ TOOLS = {
             "Turn on Move Streets off Plots and Sidewalks when new streets of yours are drawn some metres off and "
             "your plots or sidewalks are not. A new street that runs up to 3 m deep over them is moved to the middle of the free "
             "strip between the two sides, and its junctions move with it. Streets that OpenStreetMap has, bridges, tunnels and "
-            "paths stay. Each street moved by 1 m or more is in the review points.",
+            "paths stay. Each street moved sideways by 1 m or more is in the review points.",
             "The tool works out how likely each match with an OpenStreetMap street is, from the distance, the angle, the "
             "length, the name, the class and your other lines. A match below 50% gives OpenStreetMap neither a name "
             "nor a speed. A line with such a match on more than half of its known part is in the review points.",

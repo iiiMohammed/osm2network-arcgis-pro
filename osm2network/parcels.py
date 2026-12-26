@@ -61,7 +61,7 @@ class Parcels(object):
     def areas(self, box, use):
         """[rings] of the parcels with this use that may reach into the box (west, south, east, north)."""
         if use not in self._boxes:
-            found = [rings for rings, u in self.items if u == use]
+            found = [rings for rings, u in self.items if u == use and len(rings) and len(rings[0])]
             self._boxes[use] = found, np.array([(*np.min(r[0], axis=0), *np.max(r[0], axis=0)) for r in found]).reshape(-1, 4)
         w, s, e, n = box
         found, b = self._boxes[use]
