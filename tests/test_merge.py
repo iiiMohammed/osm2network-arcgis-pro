@@ -2061,3 +2061,19 @@ def test_a_layer_of_far_apart_towns_does_not_pay_for_the_land_between():
     assert np.abs(np.median(near, 0) - (-3.0, 2.0)).max() < 0.5
     grid = (160000 / 80 + 30) ** 2 * 8          # one number per grid point: the field needs a few, not dozens
     assert large < small + 6 * grid
+
+
+def test_a_layer_whose_first_half_matches_nothing_is_merged():
+    """The offset is first fitted on every other line: here those are all new streets."""
+    osm = [[(0, 200.0 * k), (900, 200.0 * k)] for k in range(8)]
+    lons, lats = (np.array(v) for v in zip(*(ll(*p) for line in osm for p in line)))
+    ways = [(k + 1, {"highway": "residential"}, [2 * k + 1, 2 * k + 2]) for k in range(8)]
+    user = [([ll(x, y + off) for x, y in line], {"highway": "residential"}) for line in osm for off in (100.0, 5.0)]
+    rep = M.merge(ways, np.arange(1, 17), lons, lats, user, M.Options(), log=quiet)[4]
+    assert rep["new"] == 8
+
+
+def test_no_offset_is_fitted_where_nothing_matches():
+    index = M._Index(np.array([[0.0, 0, 900, 0]]))
+    s, u = M._sample(np.array([[0.0, 400], [900, 400]]), 5.0)[1:3]
+    assert not M._fit_bend(s, u, index, np.ones(1, bool))(s).any()

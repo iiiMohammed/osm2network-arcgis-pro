@@ -382,6 +382,8 @@ def _fit_bend(samples, dirs, index, ok):
         moved = samples + at(samples)
         seg, _, _ = index.nearest(moved, 15.0, dirs, 20.0, ok)
         m = (seg >= 0)
+        if not m.any():
+            break           # nothing to fit, and the next round would look at the same places
         v = index.dir[seg[m]]
         nrm = np.column_stack([-v[:, 1], v[:, 0]])
         r = ((index.s[seg[m], :2] - moved[m]) * nrm).sum(1)
