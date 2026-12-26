@@ -17,13 +17,13 @@ if _HERE not in sys.path:
 
 import osm2network  # noqa: E402
 from osm2network import publishing as pub, service_checks  # noqa: E402
-from osm2network import confidence, fieldmap, gaps, merge, obstacles, osmwrite, parcels, pathmatch, shift  # noqa: E402
+from osm2network import confidence, fieldmap, gaps, meets, merge, obstacles, osmwrite, parcels, pathmatch, shift  # noqa: E402
 from osm2network import arcgis_ops, edges, lines, od_matrix, parking, quality, routing_services, rules, stations  # noqa: E402
 from osm2network import gps, template, traffic  # noqa: E402
 
 # Pick up code edits without restarting Pro (Refresh the toolbox in Catalog).
-for _m in (rules, edges, fieldmap, osmwrite, confidence, gaps, obstacles, parcels, pathmatch, shift, merge, quality, stations,
-           parking, lines, gps, traffic, template, routing_services, pub, service_checks, od_matrix, arcgis_ops):
+for _m in (rules, edges, fieldmap, osmwrite, confidence, gaps, meets, obstacles, parcels, pathmatch, shift, merge, quality,
+           stations, parking, lines, gps, traffic, template, routing_services, pub, service_checks, od_matrix, arcgis_ops):
     importlib.reload(_m)
 
 

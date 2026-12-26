@@ -1907,3 +1907,58 @@ def test_a_street_stays_when_it_would_leave_one_building_for_another():
     roads = [[(0, -300), (0, 300)], [(400, -300), (400, 300)]]
     (_, _), (_, rep) = moved(roads, [[(0, 8), (400, 8)]], (10, 7, 390, 27), (10, -27, 390, -7), obstacles=lambda _: walls)
     assert rep["shifted"] == 0
+
+
+SIDES = [[(0, -300), (0, 300)], [(400, -300), (400, 300)]]
+
+
+def test_a_street_does_not_move_onto_a_pedestrian_street_that_swallows_it():
+    walk = {"highway": "pedestrian"}, [(20, 0), (380, 0)]
+    (off, _), (on, _) = moved([*SIDES, walk], [[(0, 8), (400, 8)]], (10, 7, 390, 60), (10, -60, 390, -7), match_m=6)
+    assert meet(off) == meet(on) and len(on) == 1
+
+
+def test_a_move_joins_no_street_that_was_not_joined_before():
+    roads = [*SIDES, [(0, -30), (30, -30)]]
+    user = [[(0, 9), (400, 9)], [(30, -30), (30, -4)]]
+    (off, _), (on, _) = moved(roads, user, (40, 7, 390, 27), (40, -27, 390, -7))
+    assert meet(off) == meet(on)
+
+
+def test_no_end_slides_farther_than_a_street_may_move():
+    a = np.radians(20)
+    far = [(round(k * np.cos(a), 3), round(k * np.sin(a), 3)) for k in (-300, 0, 300)]
+    (_, _), (_, rep) = moved([far], [[(24.7, 9), (600, 9)]], (84.7, 7, 590, 60), (84.7, -60, 590, -7))
+    assert all(v <= 25 for k, _, v, _ in rep["issues"] if k.startswith("moved"))
+
+
+def test_networks_are_compared_by_where_streets_meet():
+    from osm2network import meets
+    lon, lat = zip(*[ll(*p) for p in [(0, 0), (100, 0), (100, 20), (0, 100), (200, 0)]])
+
+    def network(*new, lines=None, **tags):
+        old = [(1, dict(HOME, **tags), [1, 2, 3]), (2, HOME, [1, 4])]
+        ways = old + [(-1 - k, HOME, refs) for k, refs in enumerate(new)]
+        return meets.Network(ways, np.arange(1, 6), lon, lat, lines or range(len(new)), lambda t: t["highway"] in M.CAR, lat[0])
+
+    at_corner, beside = network([2, 5]), network([3, 5])
+    assert meets.changed(at_corner, at_corner) == []
+    assert meets.changed(at_corner, beside) == []                   # the same street, 20 m farther
+    lost = meets.changed(at_corner, network([4, 5]))
+    assert {s for s, _ in lost} >= {(-1, 1), (-1, 2)}
+    assert [s for s, _ in meets.changed(network([3, 5], [2, 4]), network([2, 5], [2, 4]))] == []    # 20 m round
+    one_way = network([3, 5], [2, 4], oneway="yes"), network([2, 5], [2, 4], oneway="yes")
+    assert [s for s, _ in meets.changed(*one_way)] == [(-2, -1)]        # 20 m, but against the one-way
+
+
+def test_a_gap_in_the_middle_of_a_street_is_a_change():
+    from osm2network import meets
+    lon, lat = zip(*[ll(*p) for p in [(0, 0), (100, 0), (130, 0), (300, 0)]])
+
+    def network(*new):
+        ways = [(-1 - k, HOME, refs) for k, refs in enumerate(new)]
+        return meets.Network(ways, np.arange(1, 5), lon, lat, [7] * len(new), lambda t: True, lat[0])
+
+    whole, cut = network([1, 2, 3], [3, 4]), network([1, 2], [3, 4])
+    assert [s for s, _ in meets.changed(whole, cut)] == [(-8,)]
+    assert meets.changed(cut, whole) == [] == meets.changed(whole, network([1, 2, 3, 4]))

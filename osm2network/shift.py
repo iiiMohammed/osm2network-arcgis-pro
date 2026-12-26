@@ -508,11 +508,27 @@ def lost_sight(before, after, mine, others, other, tips, cars, close, wide):
     return (set(line[k[gone]].tolist()) | set(goal[gone].tolist())) & mine
 
 
-def into_walls(before, after, mine, walls, kinds):
+def cut_walls(walls, lines):
+    """The parts (x1, y1, x2, y2, kind) of some 20 m of what a street cannot cross, only those near one of the lines."""
+    d = walls[:, 2:4] - walls[:, :2]
+    many = np.maximum(np.ceil(np.hypot(*d.T) / BESIDE_M), 1).astype(int)
+    at = np.repeat(np.arange(len(walls)), many)
+    k = (np.arange(len(at)) - np.repeat(np.cumsum(many) - many, many)) / many[at]
+    a = walls[at, :2] + d[at] * k[:, None]
+    out = np.column_stack([a, a + d[at] / many[at][:, None], walls[at, 4]])
+    p, q, _, _ = _parts(lines)
+    cell, wide = 2 * (BESIDE_M + FAR_M), 1 << 32
+    near = np.floor((p + q) / 2 / cell).astype(np.int64)
+    near = np.unique(np.concatenate([(near[:, 0] + i) * wide + near[:, 1] + j for i in (-1, 0, 1) for j in (-1, 0, 1)]))
+    own = np.floor((out[:, :2] + out[:, 2:4]) / 2 / cell).astype(np.int64)
+    return out[np.isin(own[:, 0] * wide + own[:, 1], near)]
+
+
+def into_walls(before, after, mine, walls):
     """The lines whose move takes them across a building, water, wall or railway that they did not cross before.
 
-    before, after, mine: as in lost_or_new; walls: segments (x1, y1, x2, y2); kinds: the number of the kind of each.
-    A crossing is not new when the line had one of the same kind at nearly the same place.
+    before, after, mine: as in lost_or_new; walls: from cut_walls. A crossing is not new when the line had one of the same
+    kind at nearly the same place.
     """
     if not mine or not len(walls):
         return set()
@@ -520,10 +536,9 @@ def into_walls(before, after, mine, walls, kinds):
     before, after = [before[n] for n in names], [after[n] for n in names]
     a, c, line, place = _parts(before)
     b, d, _, _ = _parts(after, before)
-    x, y, wall, _ = _parts(list(np.asarray(walls, float).reshape(-1, 2, 2)))
+    x, y, known = walls[:, :2], walls[:, 2:4], walls[:, 4].astype(int)
     cell = 2 * BESIDE_M
     to = _Cells(np.floor((x + y) / 2 / cell).astype(np.int64))
-    known = np.asarray(kinds)[wall]
 
     def crossings(p, q):
         found = []
