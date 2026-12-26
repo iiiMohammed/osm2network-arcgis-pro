@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 
 import numpy as np
 
+MOVES = ("street", "service")
 STEP_M = 5.0            # places along a street
 REACH_M = 30.0          # plots are looked for up to this far to each side
 CAR_M = 3.0             # a narrower strip is no street
@@ -27,6 +28,7 @@ FIRM = 1000.0           # the weight of what must stay, against one place of a s
 WEAK = 0.001
 BESIDE_M = 20.0         # another street is looked for up to this far beside the new place
 SHARED_M = 40.0         # a street with this much of its length, or a third of it, beside another one stays
+AGAIN_M = 40.0          # a meeting is the same one when it is at most this much farther along the street
 TILE_M = 1000.0
 
 
@@ -177,8 +179,8 @@ def _solve(row, vertex, factor, ask, weight, size):
 def displace(at, vid, roads, read, holds=(), ties=(), taken=None):
     """Metres to move each vertex: (displacements, lines that asked to move).
 
-    at: the vertices in metres; vid: per line its vertices; roads: per line "street", "service" or None for a line that
-    stays (a bridge, a path); read: function of a box (x1, y1, x2, y2) that returns the areas [rings] in it.
+    at: the vertices in metres; vid: per line its vertices; roads: per line "street", "service", "path" or None for
+    a line that stays (a bridge, a path); read: function of a box (x1, y1, x2, y2) that returns the areas [rings] in it.
     holds: [(vertex, (x, y))], a vertex that must not move in this direction, so that it only slides along the street that
     it ends on. ties: [(vertex, a, b, share)], a vertex that moves with this place between the vertices a and b.
     taken: function of (points, directions), the metres to the nearest other street that runs there in this direction.
@@ -195,7 +197,7 @@ def displace(at, vid, roads, read, holds=(), ties=(), taken=None):
     p, u, before, after, share, s = (np.concatenate(c) for c in zip(*rows))
     across = np.column_stack([-u[:, 1], u[:, 0]])
     strip = np.full((len(p), 2), np.nan)
-    may = np.array([roads[n] is not None for n, _, _ in pieces])[own]
+    may = np.array([roads[n] in MOVES for n, _, _ in pieces])[own]
     if not may.any():
         return nothing
     tile = np.floor(p / TILE_M).astype(int)
@@ -214,20 +216,21 @@ def displace(at, vid, roads, read, holds=(), ties=(), taken=None):
     for i in range(len(rows)):
         k = np.arange(first[i], first[i + 1])
         ok = k[has[k]]
-        if roads[pieces[i][0]] is None or len(ok) < 3 or len(ok) < 0.5 * len(k):
+        if roads[pieces[i][0]] not in MOVES or len(ok) < 3 or len(ok) < 0.5 * len(k):
             continue
         straight = len(ok) >= 6 and count[i] * STEP_M >= 60
         fit = np.polyval(np.polyfit(s[ok], middle[ok], 1), s[k]) if straight else np.full(len(k), np.median(middle[ok]))
         if np.percentile(np.abs(middle[ok] - fit[ok - k[0]]), 75) < AGREE_M and np.abs(fit).max() < FAR_M:
             line[k] = fit
-    _shared(p, u, across, line, half, own, s, vs, taken)
+    cars = np.array([roads[n] != "path" for n, _, _ in pieces])[own]
+    _shared(p, u, across, line, half, own, s, vs, cars, taken)
     line[np.isin(own, np.unique(own[np.isnan(line)]))] = np.nan
     state = []
     for i in range(len(rows)):
         k = slice(first[i], first[i + 1])
         inside = depth[k] > 0
         deep = DEEP_SERVICE_M if roads[pieces[i][0]] == "service" else DEEP_M
-        if roads[pieces[i][0]] is None or inside.mean() <= INSIDE:
+        if roads[pieces[i][0]] not in MOVES or inside.mean() <= INSIDE:
             state.append("stay")
         else:
             state.append("move" if not np.isnan(line[first[i]]) and np.median(depth[k][inside]) <= deep else "unclear")
@@ -280,7 +283,7 @@ class _Rows:
         return [np.concatenate(c) for c in zip(*self.parts)]
 
 
-def _shared(p, u, across, line, half, own, s, vs, taken=None):
+def _shared(p, u, across, line, half, own, s, vs, cars, taken=None):
     """Take the new place from the streets that would share their strip with another street."""
     k = np.flatnonzero(~np.isnan(line))
     if not len(k):
@@ -288,7 +291,7 @@ def _shared(p, u, across, line, half, own, s, vs, taken=None):
     new = p[k] + across[k] * line[k][:, None]
     far = np.minimum(half + DEEP_M, BESIDE_M)       # the other street may lie on the plots as well
     i, j = _join(np.floor(new / BESIDE_M).astype(np.int64), np.floor(p / BESIDE_M).astype(np.int64), 1)
-    near = (own[k[i]] != own[j]) & (np.abs((u[k[i]] * u[j]).sum(1)) > 0.94)
+    near = (own[k[i]] != own[j]) & cars[j] & (np.abs((u[k[i]] * u[j]).sum(1)) > 0.94)
     i, j = i[near], j[near]
     near = np.hypot(*(new[i] - p[j]).T) <= far[k[i]]
     i, j = k[i[near]], j[near]
@@ -333,3 +336,92 @@ def _follow(state, line, first, u, vs, roads):
                 if abs(same) >= 0.94 and abs(line[here] - np.sign(same) * line[there]) <= 3.0:
                     state[j] = "move"
                     todo.append(j)
+
+
+def lost_or_new(before, after, mine, others, other, tips, close, wide):
+    """The lines whose move loses a meeting or makes a new one: a set of line numbers.
+
+    before, after: the lines with the same vertices; mine: the numbers of the lines that moved; others: segments
+    (x1, y1, x2, y2) that stay, and other: per segment the number of its street; tips: which of their two points are the
+    dead end of a street. Two streets meet where they cross or touch, or where one of them ends at most close to the
+    other. A meeting is new when they were more than wide apart there.
+    """
+    a, c, line, place = _parts(before)
+    b, d, _, _ = _parts(after, before)
+    x, y, street = others[:, :2], others[:, 2:], np.concatenate([line, -1 - np.asarray(other, int)])
+    new = np.diff(line, prepend=-1) != 0
+    tip = np.concatenate([np.column_stack([new, np.r_[new[1:], True]]), tips])
+    m = np.flatnonzero(np.isin(line, list(mine)))
+
+    def meetings(a, c, reach, anywhere=False):
+        i, j = _touching(a[m], c[m], tip[m] | anywhere, np.concatenate([a, x]), np.concatenate([c, y]), tip | anywhere, reach)
+        i = m[i]
+        i, j = i[line[i] != street[j]], j[line[i] != street[j]]
+        got = np.unique(np.column_stack([line[i], street[j], place[i]]), axis=0)
+        pairs = defaultdict(list)
+        for n, to, at in zip(*got[:, :2].astype(int).T.tolist(), got[:, 2].tolist()):
+            pairs[n, to].append(at)
+            if to < 0:
+                pairs[n, None].append(at)       # any street of the others: an end may slide from one to the next
+        return pairs
+
+    was, near, now = meetings(a, c, close), meetings(a, c, wide, True), meetings(b, d, close)
+    # an end that stops short of a street may be joined to it across the gap, which must not grow too wide for that
+    gap, still = meetings(a, c, wide), meetings(b, d, wide, True)
+    out = set()
+    for one, two, lost in ((was, now, True), (gap, still, True), (now, near, False)):
+        for (n, to), places in one.items():
+            if to is None:
+                continue
+            there = np.array(two.get((n, None if lost and to < 0 else to), [np.inf]))
+            if any(np.abs(there - p).min() > AGAIN_M for p in places):
+                out |= {n, to} if to in mine else {n}
+    return out
+
+
+def _parts(lines, drawn=None):
+    """The lines in parts of some 20 m: (starts, ends, line, metres along the line).
+
+    drawn: the lines as they were before a move, which say where to cut.
+    """
+    start, end, line, place = [np.zeros((0, 2))], [np.zeros((0, 2))], [np.zeros(0, int)], [np.zeros(0)]
+    for n, q in enumerate(lines):
+        d = np.diff(q, axis=0)
+        size = np.hypot(*(d if drawn is None else np.diff(drawn[n], axis=0)).T)
+        many = np.maximum(np.ceil(size / BESIDE_M), 1).astype(int)
+        at = np.repeat(np.arange(len(d)), many)
+        k = (np.arange(len(at)) - np.repeat(np.cumsum(many) - many, many)) / many[at]
+        start.append(q[at] + d[at] * k[:, None])
+        end.append(q[at] + d[at] * (k + 1 / many[at])[:, None])
+        line.append(np.full(len(at), n))
+        place.append((np.cumsum(size) - size)[at] + size[at] * (k + 0.5 / many[at]))
+    return tuple(np.concatenate(c) for c in (start, end, line, place))
+
+
+def _touching(a, b, end, c, d, tip, reach):
+    """Pairs (i, j) of the segments a-b and c-d that cross or touch, or with an end within reach of the other one.
+
+    end, tip: which of the two points of each segment are ends.
+    """
+    cell, left, right = 2 * BESIDE_M, [np.zeros(0, int)], [np.zeros(0, int)]
+    to = np.floor((c + d) / 2 / cell).astype(np.int64)
+
+    def side(p, q, r):
+        return (q[:, 0] - p[:, 0]) * (r[:, 1] - p[:, 1]) - (q[:, 1] - p[:, 1]) * (r[:, 0] - p[:, 0])
+
+    def away(p, q, r):
+        """The distance of the points p from the segments q-r."""
+        w = r - q
+        t = np.clip(((p - q) * w).sum(1) / np.maximum((w * w).sum(1), 1e-12), 0, 1)
+        return np.hypot(*(p - q - w * t[:, None]).T)
+
+    for low in range(0, len(a), 20000):
+        i, j = _join(np.floor((a[low:low + 20000] + b[low:low + 20000]) / 2 / cell).astype(np.int64), to, 1)
+        i += low
+        p, q, r, s = a[i], b[i], c[j], d[j]
+        near = (side(p, q, r) * side(p, q, s) < 0) & (side(r, s, p) * side(r, s, q) < 0)
+        for one, two, three, ends in ((p, r, s, end[i, 0]), (q, r, s, end[i, 1]), (r, p, q, tip[j, 0]), (s, p, q, tip[j, 1])):
+            near |= away(one, two, three) <= np.where(ends, reach, 0.01)
+        left.append(i[near])
+        right.append(j[near])
+    return np.concatenate(left), np.concatenate(right)

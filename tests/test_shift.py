@@ -94,3 +94,21 @@ def test_strips_know_holes_overlaps_and_gaps_between_plots():
     assert np.allclose(shift.strips(p[:1], n[:1], twice), [(-4, 3)])
     # a slot of 1 m between two plots is no street
     assert np.isnan(shift.strips(np.array([(0.0, 5.0)]), n[:1], [box(-9, -20, 9, 4), box(-9, 5, 9, 28)])).all()
+
+
+def test_a_lost_or_a_new_meeting_is_found():
+    a = [np.array(q, float) for q in ([(0, 0), (100, 0)], [(50, 2), (50, 80)], [(0, 30), (30, 30)])]
+    osm = np.array([(100.0, -50, 100, 50), (0, 100, 200, 100)]), np.array([0, 1]), np.zeros((2, 2), bool)
+
+    def found(*moves):
+        b = [q + m for q, m in zip(a, moves)]
+        mine = {n for n, m in enumerate(moves) if m != (0, 0)}
+        return shift.lost_or_new(a, b, mine, *osm, 3.0, 10.0)
+
+    still = (0, 0)
+    assert found((0, 5), (0, 5), still) == set()                # both move
+    assert found((0, -5), still, still) == {0}                  # the second street comes off the first
+    assert found(still, (0, 19), still) == {1}                  # comes off the first, and meets OSM
+    assert found(still, still, (25, 0)) == {2}                  # crosses the second now
+    assert found((-9, 0), (-9, 0), still) == {0}                # comes off OSM
+    assert found((0, 8), (0, 8), still) == set()                # slides along OSM

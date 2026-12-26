@@ -1821,3 +1821,24 @@ def test_the_parts_of_one_curved_street_still_move_together():
     at = dict(zip(ids, (np.column_stack([lons, lats]) - ll(0, 0)) / k))
     far = [np.hypot(*at[r]) for w in ways if w[0] < 0 for r in w[2]]
     assert rep["shifted"] == 3 and np.median(np.abs(np.array(far) - 100)) < 1
+
+
+def meet(new):
+    """Do two of the user's streets share a point?"""
+    return any(set(p) & set(q) for i, (p, _) in enumerate(new) for q, _ in new[i + 1:])
+
+
+@pytest.mark.parametrize("past", [0, 3, 3.5, 4, 4.5, 6, 9])
+def test_a_street_drawn_a_little_past_the_street_it_crosses_stays_joined(past):
+    roads = [(0, -100), (0, 0), (0, 80)], [(0, 80), (200, 80)]
+    plots = (10, 6, 92, 74), (108, 6, 200, 74), (10, -60, 200, -6)
+    (off, _), (on, rep) = moved(roads, [[(0, 8), (200, 8)], [(100, 80), (100, 8 - past)]], *plots)
+    assert meet(off) and meet(on) and "near miss" not in kinds(rep)
+
+
+@pytest.mark.parametrize("short", [0, 2, 3.5, 6, 9])
+def test_a_street_joined_across_a_gap_stays_joined_when_the_other_moves(short):
+    plots = (10, 6, 92, 190), (108, 6, 200, 190), (10, -60, 200, -6)
+    (off, a), (on, b) = moved([[(0, -100), (0, 0), (0, 80)]],
+                              [[(0, 8), (200, 8)], [(100, 150), (100, 8 + short)]], *plots)
+    assert meet(off) and meet(on) and a["not_connected"] == b["not_connected"] == 0

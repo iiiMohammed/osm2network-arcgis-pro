@@ -708,7 +708,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     loose = loose[count[loose] == 1]
     if opt.shift:
         areas = [(source, use) for source, use in ((parcels, "plot"), (sidewalks, None)) if source is not None]
-        lines = _off_plots(lines, user, areas, twice, index, car, join, loose, node_xy, (lon0, lat0, kx, ky), opt, rep)
+        lines = _off_plots(lines, user, areas, twice, index, sp, own, car, join, loose, node_xy, (lon0, lat0, kx, ky), opt, rep)
     lines = _t_vertices(lines, opt.weld_m)
     vid = _weld(lines, opt.weld_m)
 
@@ -1905,7 +1905,7 @@ def _at(q, cum, d):
     return q[k] + (q[k + 1] - q[k]) * (d - cum[k]) / max(cum[k + 1] - cum[k], 1e-9)
 
 
-def _off_plots(lines, user, areas, twice, index, car, join, loose, node_xy, origin, opt, rep):
+def _off_plots(lines, user, areas, twice, index, sp, own, car, join, loose, node_xy, origin, opt, rep):
     """Move the user's new streets into the free strip between building plots, then between sidewalks (see shift.py).
 
     areas: [(parcels.Parcels, use)]; twice: lines that are not used; join: per line the OSM segments that it may meet;
@@ -1925,7 +1925,7 @@ def _off_plots(lines, user, areas, twice, index, car, join, loose, node_xy, orig
     known = (g >= 0) & (np.abs((index.dir[g] * u).sum(1)) > 0.94)
     known = np.bincount(np.repeat(np.arange(len(lines)), [len(p) for p, _ in places]), known) > [0.5 * len(p) for p, _ in places]
     kinds = [None if on or _bridge(user[n][1]) else user[n][1].get("highway", "residential") for on, n in zip(known, used)]
-    roads = [None if k not in CAR else "service" if k == "service" else "street" for k in kinds]
+    roads = [None if k is None else "path" if k not in CAR else "service" if k == "service" else "street" for k in kinds]
     vid = _weld(lines, opt.weld_m)
     at = np.zeros((1 + max(max(vs) for vs in vid), 2))
     for q, vs in zip(lines, vid):
@@ -1936,16 +1936,49 @@ def _off_plots(lines, user, areas, twice, index, car, join, loose, node_xy, orig
     def taken(points, way):
         return index.nearest(points, shift.BESIDE_M, way, 20.0, car)[1]
 
-    moved, asked = np.zeros_like(at), set()
+    readers = []
     for source, use in areas:
-        def read(box, source=source, use=use):
-            west, south, east, north = box
-            found = source.areas((west / kx + lon0, south / ky + lat0, east / kx + lon0, north / ky + lat0), use)
-            return [[(np.asarray(ring, float) - (lon0, lat0)) * (kx, ky) for ring in rings] for rings in found]
+        def read(box, source=source, use=use, had={}):     # noqa: B006 - every place is read once, however often we try
+            if box not in had:
+                west, south, east, north = box
+                found = source.areas((west / kx + lon0, south / ky + lat0, east / kx + lon0, north / ky + lat0), use)
+                had[box] = [[(np.asarray(ring, float) - (lon0, lat0)) * (kx, ky) for ring in rings] for rings in found]
+            return had[box]
 
-        d, on = shift.displace(at + moved, vid, roads, read, holds, ties, taken)
-        moved += d
-        asked |= on
+        readers.append(read)
+    reach = np.flatnonzero(np.any([join[n] for n in used], axis=0))
+    # only the OSM streets around the user's lines, in pieces that are not longer than those of the lines
+    at_end = np.isin(sp[reach], loose)
+    many = np.maximum(np.ceil(index.len[reach] / shift.BESIDE_M), 1).astype(int)
+    k = np.repeat(np.arange(len(reach)), many)
+    part = np.arange(len(k)) - np.repeat(np.cumsum(many) - many, many)
+    way = (index.s[reach, 2:] - index.s[reach, :2])[k] / many[k][:, None]
+    start = index.s[reach, :2][k] + way * part[:, None]
+    tips = np.column_stack([at_end[k, 0] & (part == 0), at_end[k, 1] & (part == many[k] - 1)])
+    low, high = at.min(0) - 100, at.max(0) + 100
+    near = ((start >= low) & (start <= high)).all(1)
+    others = np.hstack([start, start + way])[near], own[reach][k][near], tips[near]
+    while True:
+        moved, asked = np.zeros_like(at), set()
+        for read in readers:
+            d, on = shift.displace(at + moved, vid, roads, read, holds, ties, taken)
+            moved += d
+            asked |= on
+        mine = {k for k, vs in enumerate(vid) if np.abs(moved[vs]).max() > 0.1}
+        # a street that would lose a junction, or get one that is not there, stays, and the others are tried again
+        wrong = shift.lost_or_new(lines, [q + moved[vs] for q, vs in zip(lines, vid)], mine, *others,
+                                  opt.snap_m, opt.join_m)
+        if not wrong:
+            break
+        free = {k for k in mine if roads[k] in shift.MOVES}
+        stay = wrong & free
+        while not stay:         # it only moved because others pull at it
+            touched = {v for k in wrong for v in vid[k]}
+            more = {k for k in mine if touched & set(vid[k])} - wrong
+            stay = more & free if more else free
+            wrong |= more
+        for k in stay:
+            roads[k] = None
     for k, (n, q, vs) in enumerate(zip(used, lines, vid)):
         d = moved[vs]
         if not d.any():
