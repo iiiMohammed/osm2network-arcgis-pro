@@ -237,7 +237,10 @@ def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(),
     ops.arcpy.Exists.side_effect = lambda path: path in about or path in short
     ops.arcpy.TestSchemaLock.side_effect = lambda path: path != busy
     ops.arcpy.ValidateTableName.side_effect = lambda name, _: name.replace(" ", "_")
-    ops.arcpy.ListDatasets.return_value = ["OSM"]
+    ops.arcpy.ListDatasets.return_value = [owner + "OSM"]
+    about["x.gdb"] = SimpleNamespace(connectionProperties=SimpleNamespace(user="GIS"))
+    if owner:       # listed by the qualified name, found by both
+        about.update({path.replace("/OSM", "/%sOSM" % owner, 1): what for path, what in list(about.items())})
     monkeypatch.setattr(ops, "_check_versions", MagicMock())
     ops.arcpy.Describe.side_effect = about.__getitem__
     ops.arcpy.ListFields.side_effect = lambda path: [SimpleNamespace(name=n) for n in about[path].fields]
@@ -264,7 +267,19 @@ def test_an_overwrite_without_other_data_replaces_the_dataset(ops, monkeypatch):
 
 def test_an_overwrite_knows_its_layers_by_their_enterprise_names(ops, monkeypatch):
     _dataset(ops, monkeypatch, owner="db.gis.", enterprise=True)
+    ops.arcpy.ListDatasets.return_value += ["db.hr.OSM"]        # the network of another owner has the same names
     assert _import(ops, monkeypatch)[0][0] == "x.gdb/OSM"
+    ops._own_datasets = lambda _: ["x.gdb/db.gis.OSM"]
+    with pytest.raises(RuntimeError, match="OSM_ND uses roads"):
+        ops._check_shared("x.gdb", ["x.gdb/OSM/db.gis.Roads"], [])
+
+
+def test_the_datasets_of_other_owners_are_left_out(ops, monkeypatch):
+    monkeypatch.setattr(ops, "_is_enterprise", lambda _: True)
+    ops.arcpy.ListDatasets.return_value = ["db.gis.OSM", "db.hr.OSM"]
+    user = ops.arcpy.Describe.return_value.connectionProperties
+    for user.user, found in (("GIS", ["x.sde/db.gis.OSM"]), ("LOGIN", ["x.sde/db.gis.OSM", "x.sde/db.hr.OSM"])):
+        assert ops._own_datasets("x.sde") == found
 
 
 def test_an_overwrite_leaves_the_layers_of_the_user_in_place(ops, monkeypatch):

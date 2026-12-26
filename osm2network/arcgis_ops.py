@@ -495,15 +495,25 @@ def _network_uses(about):
     return {_plain(name).lower() for name in names if name}
 
 
+def _own_datasets(gdb):
+    """Paths of the feature datasets; in an enterprise geodatabase without those of other owners, who have own names."""
+    with arcpy.EnvManager(workspace=gdb):
+        names = arcpy.ListDatasets("", "Feature") or []
+    if _is_enterprise(gdb):
+        user = str(arcpy.Describe(gdb).connectionProperties.user).lower()
+        # a login can have another name than its schema: then look at all of them
+        names = [name for name in names if name.lower().split(".")[-2:-1] == [user]] or names
+    return [os.path.join(gdb, name) for name in names]
+
+
 def _check_shared(gdb, names, gone, advice="Delete that network first, or use another geodatabase."):
     """Stop when a network that stays uses a layer or table that would be replaced. gone: paths of networks that go."""
-    names, gone = {_plain(name).lower() for name in names}, {path.lower() for path in gone}
-    with arcpy.EnvManager(workspace=gdb):
-        datasets = [os.path.join(gdb, name) for name in arcpy.ListDatasets("", "Feature") or []]
-    for fds in datasets if names else ():
+    # plain names: the database lists a dataset by its qualified name, also when a path holds the plain one
+    names, gone = ({_plain(name).lower() for name in group} for group in (names, gone))
+    for fds in _own_datasets(gdb) if names else ():
         for child in arcpy.Describe(fds).children:
             path = os.path.join(fds, child.name)
-            if child.dataType == "NetworkDataset" and path.lower() not in gone:
+            if child.dataType == "NetworkDataset" and _plain(path).lower() not in gone:
                 used = names & _network_uses(arcpy.Describe(path))
                 if used:
                     raise arcpy.ExecuteError("Nothing was changed. The network %s uses %s, which would be replaced. %s"
@@ -611,9 +621,7 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
         raise arcpy.ExecuteError("%s is not a valid name for a network dataset. Use letters, digits and underscores, and "
                                  "begin with a letter." % network_name)
     if network_name and arcpy.Exists(gdb):      # Pro does not find a network of another dataset by a short path
-        with arcpy.EnvManager(workspace=gdb):
-            datasets = [os.path.join(gdb, d) for d in arcpy.ListDatasets("", "Feature") or []]
-        for dataset in datasets:
+        for dataset in _own_datasets(gdb):
             if _plain(dataset).lower() != _plain(fds).lower() and arcpy.Exists(os.path.join(dataset, network_name)):
                 raise arcpy.ExecuteError("%s already exists in %s. Choose another network name." % (network_name, dataset))
     for name in names + ([network_name] if network_name else []):
