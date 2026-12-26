@@ -312,15 +312,22 @@ def test_an_overwrite_stops_before_it_deletes_anything(ops, monkeypatch, case, o
     assert not ops.arcpy.management.Delete.called and not ops._read_all.called
 
 
+def test_a_relationship_of_the_signpost_table_stops_an_overwrite(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    ops.arcpy.Describe("x.gdb/Roads_Signposts_Streets").relationshipClassNames = ["Links"]
+    with pytest.raises(RuntimeError, match="Links"):
+        ops._check_import("x.gdb/OSM/Roads", True)
+
+
 def test_a_network_name_is_checked_before_the_import(ops, monkeypatch):
-    _dataset(ops, monkeypatch, {"Mine": ("name",)}, root=["Other"])
+    _dataset(ops, monkeypatch, {"Mine": ("name",)}, root=["Other", "Used_Junctions"])
     ops.arcpy.CheckExtension.return_value = "Available"
     ops.import_osm = MagicMock()
     ops.arcpy.ListDatasets.return_value = ["OSM", "City"]
     exists, describe = ops.arcpy.Exists.side_effect, ops.arcpy.Describe.side_effect
     ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(children=[]) if path == "x.gdb/City" else describe(path)
     ops.arcpy.Exists.side_effect = lambda path: path == "x.gdb/City/City_ND" or path == "x.gdb" or exists(path)
-    for name in ("roads", "Roads_Turns", "Mine", "Other", "City_ND", "my net"):
+    for name in ("roads", "Roads_Turns", "Mine", "Other", "City_ND", "my net", "Used", "N" * 151):
         with pytest.raises(RuntimeError, match="[Cc]hoose another|not a valid name"):
             ops.complete("a.osm", "x.gdb", network_name=name, overwrite=True, time_zone=None)
     assert not ops.import_osm.called

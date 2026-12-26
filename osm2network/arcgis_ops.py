@@ -40,6 +40,7 @@ from . import template as T
 
 DEFAULT_FDS = "OSM"
 DEFAULT_ROADS = "Roads"
+JUNCTIONS = "_Junctions"        # Pro adds this to the name of a network for its system junctions
 DEFAULT_NETWORK = "OSM_ND"
 DEFAULT_TIME_ZONE = "UTC"
 TRAVEL_MODES = ("Driving", "Walking", "Cycling")
@@ -563,6 +564,12 @@ def _known(spatial_ref):
     return spatial_ref is not None and bool(spatial_ref.name) and spatial_ref.name != "Unknown"
 
 
+def _check_network_name(gdb, name):
+    if arcpy.ValidateTableName(name, gdb) != name or len(name + JUNCTIONS) > 160:       # the limit of a file geodatabase
+        raise arcpy.ExecuteError("%s is not a valid name for a network dataset. Use letters, digits and underscores, begin "
+                                 "with a letter, and keep it short." % name)
+
+
 def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
     """Stop, before anything is deleted, when an import would replace data that this toolbox did not make.
 
@@ -607,9 +614,13 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
             remove = [os.path.join(fds, name) for name in networks + layers[::-1]] + remove
         else:
             remove = [fds] + remove
-        replaced.update(_plain(name).lower() for name in networks + layers)
+        replaced |= set(_dataset_items(fds)) - {_plain(name).lower() for name in others}
         if _is_enterprise(gdb):
             _check_versions(fds)
+    related = getattr(arcpy.Describe(table), "relationshipClassNames", None) if table in remove else None
+    if related:
+        raise arcpy.ExecuteError("Nothing was changed. A relationship class or attachments of yours use %s, which would be "
+                                 "replaced: %s. Delete them first, or use another geodatabase." % (table, ", ".join(related)))
     ours = [os.path.join(fds, name) for name in layers] + [path for path in remove if path == table]
     _check_shared(gdb, ours, [os.path.join(fds, name) for name in networks])
     _check_rebuild_locks(ours, gdb, False)      # one busy layer would stop the import when the network is gone already
@@ -617,14 +628,13 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
     names = [os.path.basename(p) for p in (roads, *extra_names(roads), *signpost_names(roads))]
     if network_name and network_name.lower() in [n.lower() for n in names]:
         raise arcpy.ExecuteError("The roads use the name %s. Choose another network name." % network_name)
-    if network_name and arcpy.ValidateTableName(network_name, gdb) != network_name:
-        raise arcpy.ExecuteError("%s is not a valid name for a network dataset. Use letters, digits and underscores, and "
-                                 "begin with a letter." % network_name)
+    if network_name:
+        _check_network_name(gdb, network_name)
     if network_name and arcpy.Exists(gdb):      # Pro does not find a network of another dataset by a short path
         for dataset in _own_datasets(gdb):
             if _plain(dataset).lower() != _plain(fds).lower() and arcpy.Exists(os.path.join(dataset, network_name)):
                 raise arcpy.ExecuteError("%s already exists in %s. Choose another network name." % (network_name, dataset))
-    for name in names + ([network_name] if network_name else []):
+    for name in names + ([network_name, network_name + JUNCTIONS] if network_name else []):
         kept = name.lower() in [_plain(n).lower() for n in others]
         if kept or name.lower() not in replaced and arcpy.Exists(os.path.join(gdb, name)):
             raise arcpy.ExecuteError("%s already exists in %s. Choose another name or geodatabase." % (name, gdb))
@@ -887,6 +897,10 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
             if not old:
                 raise arcpy.ExecuteError("%s exists and uses other layers than the roads of this toolbox. Choose another "
                                          "network name." % nd)
+        else:
+            _check_network_name(os.path.dirname(fds), network_name)
+            if arcpy.Exists(os.path.join(os.path.dirname(fds), network_name + JUNCTIONS)):
+                raise arcpy.ExecuteError("%s%s already exists. Choose another network name." % (network_name, JUNCTIONS))
         if time_zone:
             _check_time_zone_table(os.path.dirname(fds), time_zone, old)
         if profiles:
