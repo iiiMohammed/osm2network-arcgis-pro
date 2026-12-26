@@ -190,6 +190,40 @@ def main(work):
         if not ok:
             failed.append("two outputs with one name, overwrite %s" % overwrite)
 
+    # Overwrite Existing Feature Dataset replaces the network and leaves the layers of the user where they are
+    again = new_gdb(work, "again.gdb")
+    inside = os.path.join(again, "OSM")
+
+    def create(**options):
+        tb.CreateOSMNetworkDataset(osm, again, "OSM", "OSM_ND", overwrite=True, **options)
+        return tb.CheckOSMNetwork(os.path.join(inside, "OSM_ND"), 5, 1)
+
+    def check(label, ok, said=""):
+        result["cases"][label] = {"pass": bool(ok), "said": said[-300:]}
+        if not ok:
+            failed.append(label)
+            print("FAIL", label, said, flush=True)
+
+    create()
+    create()        # nothing else in the dataset
+    mine = make(again, "Mine", folder=inside)
+    arcpy.management.CreateTopology(inside, "Rules")
+    arcpy.management.AddFeatureClassToTopology(os.path.join(inside, "Rules"), mine, 1)
+    before, marked = state(mine), os.path.join(inside, "Roads")
+    arcpy.management.AddField(marked, "old_run", "SHORT")
+    create()
+    check("overwrite keeps a layer of the user", state(mine) == before and arcpy.Exists(os.path.join(inside, "Rules")))
+    check("overwrite replaces the roads", not arcpy.ListFields(marked, "old_run"))
+    arcpy.management.AddFeatureClassToTopology(os.path.join(inside, "Rules"), marked, 1)
+    before = state(marked), state(mine)
+    try:
+        create()
+        said = "not refused"
+    except Exception as e:
+        said = str(e)
+    check("overwrite stops when a topology uses the roads", "Nothing was changed" in said and "Rules" in said
+          and (state(marked), state(mine)) == before and arcpy.Exists(os.path.join(inside, "OSM_ND")), said)
+
     # a new name works, also with overwriting on
     arcpy.env.overwriteOutput = True
     tb.ImportParking(osm, new)

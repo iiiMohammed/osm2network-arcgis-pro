@@ -466,6 +466,110 @@ def _read_all(osm_file, profile=rules.DEFAULT_PROFILE):
     return ways, ids, lons, lats, barriers, restrictions, exits
 
 
+def _own_layers(roads):
+    """{lower-case name: fields that show who made it} of the layers that an import writes into the feature dataset."""
+    barriers, turns = extra_names(roads)
+    marks = {roads: ("osm_id", "highway", "car_ok", "foot_ok"), barriers: ("osm_id", "barrier", "car_ok"),
+             turns: ("osm_id", "restriction", "car_r"), signpost_names(roads)[0]: ("ExitName",)}
+    return {_plain(path).lower(): fields for path, fields in marks.items()}
+
+
+def _dataset_items(fds):
+    """{lower-case name: (path, data type)} of everything in a feature dataset."""
+    with arcpy.EnvManager(workspace=os.path.dirname(fds)):
+        items = {name: "FeatureClass" for name in arcpy.ListFeatureClasses(feature_dataset=os.path.basename(fds)) or []}
+    items.update((child.name, child.dataType) for child in arcpy.Describe(fds).children)
+    return {_plain(name).lower(): (os.path.join(fds, name), kind) for name, kind in items.items()}
+
+
+def _sort_dataset(fds, roads):
+    """(networks, layers, others, tied): the names in a feature dataset, by who made them.
+
+    networks, layers: made by this toolbox, so an import replaces them. A network dataset of any name is ours when all
+    its sources are: it cannot stay without them, and its system junctions go with it.
+    others: data of the user that can stay where it is.
+    tied: data of the user that an import cannot leave alone. It uses our layers, or has the name of one.
+    """
+    items, made = _dataset_items(fds), _own_layers(roads)
+    layers = [name for name, fields in made.items()
+              if name in items and items[name][1] == "FeatureClass" and has_fields(items[name][0], fields)]
+    networks, junctions, tied = [], [], [name for name in made if name in items and name not in layers]
+    for name, (path, kind) in items.items():
+        about = arcpy.Describe(path)
+        if kind == "NetworkDataset":
+            sources = [s.name for s in (*about.edgeSources, *about.junctionSources, *about.turnSources)]
+        elif kind == "Topology":
+            sources = about.featureClassNames
+        else:
+            if name in layers:      # a relationship class would be deleted with the layer
+                tied += [_plain(relation) for relation in
+                         getattr(about, "relationshipClassNames", None) or []]
+            continue
+        used = [_plain(source).lower() in layers for source in sources]
+        if kind == "NetworkDataset" and all(used):
+            networks.append(name)
+            junctions.append(_plain(about.systemJunctionSource.name).lower())
+        elif any(used):
+            tied.append(name)
+    others = [name for name in items if name not in (*networks, *junctions, *layers, *tied)]
+    return [[os.path.basename(items[name][0]) if name in items else name for name in names]
+            for names in (networks, layers, others, tied)]
+
+
+def _known(spatial_ref):
+    return spatial_ref is not None and bool(spatial_ref.name) and spatial_ref.name != "Unknown"
+
+
+def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
+    """Stop, before anything is deleted, when an import would replace data that this toolbox did not make.
+
+    Returns (paths to delete, names that stay in the feature dataset).
+    """
+    fds = os.path.dirname(roads)
+    gdb = os.path.dirname(fds)
+    table = signpost_names(roads)[1]        # it is outside the feature dataset
+    remove = [table] if arcpy.Exists(table) and has_fields(table, [f[0] for f in G.STREET_FIELDS]) else []
+    replaced, others = {os.path.basename(path).lower() for path in remove}, []
+    if arcpy.Exists(fds):
+        if not overwrite:
+            raise arcpy.ExecuteError("%s already exists. Turn on Overwrite or choose another name." % fds)
+        about = arcpy.Describe(fds)
+        if about.dataType != "FeatureDataset":
+            raise arcpy.ExecuteError("%s is not a feature dataset. Choose another name." % fds)
+        networks, layers, others, tied = _sort_dataset(fds, roads)
+        if tied:
+            raise arcpy.ExecuteError(
+                "Nothing was changed. This data was not made by this toolbox, but it uses the roads in %s or has the "
+                "name of a layer that the tool writes: %s. Move or delete it first, or use another geodatabase."
+                % (fds, ", ".join(sorted(tied))))
+        if others:
+            current = about.spatialReference
+            if _is_enterprise(gdb):
+                raise arcpy.ExecuteError("Nothing was changed. In an enterprise geodatabase the tool replaces a whole "
+                                         "feature dataset, and %s also holds your own data: %s. Use another geodatabase."
+                                         % (fds, ", ".join(sorted(others))))
+            if _known(spatial_ref) and (spatial_ref.name, spatial_ref.factoryCode) != (current.name, current.factoryCode):
+                raise arcpy.ExecuteError("Nothing was changed. %s holds your own data (%s) in %s, so its coordinate system "
+                                         "must stay. Leave Coordinate System empty, or use another geodatabase."
+                                         % (fds, ", ".join(sorted(others)), current.name))
+            if not _known(spatial_ref) and current.type != "Projected":
+                raise arcpy.ExecuteError("Nothing was changed. %s holds your own data (%s) and has no projected coordinate "
+                                         "system, which a network needs for lengths in meters. Use another geodatabase."
+                                         % (fds, ", ".join(sorted(others))))
+            remove = [os.path.join(fds, name) for name in networks + layers[::-1]] + remove
+        else:
+            remove = [fds] + remove
+        replaced.update(name.lower() for name in networks + layers)
+    # names are unique across a whole geodatabase
+    names = [os.path.basename(p) for p in (roads, *extra_names(roads), *signpost_names(roads))]
+    if network_name and network_name.lower() in [n.lower() for n in names]:
+        raise arcpy.ExecuteError("The roads use the name %s. Choose another network name." % network_name)
+    for name in names + ([network_name] if network_name else []):
+        if name.lower() in [n.lower() for n in others] or name.lower() not in replaced and arcpy.Exists(os.path.join(gdb, name)):
+            raise arcpy.ExecuteError("%s already exists in %s. Choose another name or geodatabase." % (name, gdb))
+    return remove, others
+
+
 def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
                spatial_ref=None, overwrite=False, keep_connected=True, speed_profile=rules.DEFAULT_PROFILE,
                urban_density=rules.URBAN_DENSITY_DEFAULT):
@@ -478,42 +582,33 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
     Returns the path of the roads feature class.
     """
     t0 = time.time()
+    fds = os.path.join(gdb, fds_name)
+    roads = os.path.join(fds, roads_name)
+    _check_import(roads, overwrite, spatial_ref)
     ways, ids, lons, lats, barriers, restrictions, exits = _read_all(osm_file, speed_profile)
 
     edge_list = _make_edges(ways, ids, lons, lats, keep_connected, barriers, speed_profile, urban_density)
     turns = E.build_turns(edge_list, restrictions, log=_msg, strict=True)
 
-    if spatial_ref is None or not spatial_ref.name or spatial_ref.name == "Unknown":
+    remove, others = _check_import(roads, overwrite, spatial_ref)       # again: reading a large file takes minutes
+    if others:
+        utm = arcpy.SpatialReference(E.utm_epsg(float(np.median(lons)), float(np.median(lats))))
+        current = arcpy.Describe(fds).spatialReference
+        if not _known(spatial_ref) and current.name != utm.name:
+            arcpy.AddWarning("The roads take the coordinate system of the feature dataset (%s), because it holds your own "
+                             "data. For this area %s is more exact." % (current.name, utm.name))
+        spatial_ref = current
+        _msg("Your own data in %s stays: %s" % (fds, ", ".join(sorted(others))))
+    elif not _known(spatial_ref):
         lon_c, lat_c = float(np.median(lons)), float(np.median(lats))
         spatial_ref = arcpy.SpatialReference(E.utm_epsg(lon_c, lat_c))
         _msg("Coordinate system: %s (picked from the data's center)" % spatial_ref.name)
 
     _ensure_gdb(gdb)
-    fds = os.path.join(gdb, fds_name)
-    roads = os.path.join(fds, roads_name)
-    signpost_fc, signpost_table = signpost_names(roads)
-    own_table = arcpy.Exists(signpost_table) and has_fields(signpost_table, [f[0] for f in G.STREET_FIELDS])
-    replaced = set()
-    if arcpy.Exists(fds):
-        if not overwrite:
-            raise arcpy.ExecuteError("%s already exists. Turn on Overwrite or choose another name." % fds)
-        if arcpy.Describe(fds).dataType != "FeatureDataset":
-            raise arcpy.ExecuteError("%s is not a feature dataset. Choose another name." % fds)
-        with arcpy.EnvManager(workspace=gdb):
-            replaced = {_plain(name).lower() for name in arcpy.ListFeatureClasses(feature_dataset=fds_name) or []}
-    # Names are unique across a whole geodatabase. Look at all of them before anything is deleted.
-    if own_table:       # it is outside the feature dataset, so it stays when that is deleted
-        replaced.add(os.path.basename(signpost_table).lower())
-    for name in [roads_name] + [os.path.basename(p) for p in extra_names(roads_name)
-                                + (signpost_fc, signpost_table)]:
-        if name.lower() not in replaced and arcpy.Exists(os.path.join(gdb, name)):
-            raise arcpy.ExecuteError("A feature class or table named %s already exists in %s. "
-                                     "Use another geodatabase." % (name, gdb))
-    if arcpy.Exists(fds):
-        arcpy.management.Delete(fds)
-    if own_table:
-        arcpy.management.Delete(signpost_table)
-    arcpy.management.CreateFeatureDataset(gdb, fds_name, spatial_ref)
+    for path in remove:
+        arcpy.management.Delete(path)
+    if not others:
+        arcpy.management.CreateFeatureDataset(gdb, fds_name, spatial_ref)
 
     oids = _insert_edges(_new_roads_fc(fds, roads_name, spatial_ref), edge_list)
     _load_extras(roads, barriers, turns, spatial_ref)
@@ -684,6 +779,9 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
     work = None
     try:
         _check_outputs(files=[template_out])
+        if template_out:        # a folder that is missing or read-only stops here, not after the old network is gone
+            open(template_out, "xb").close()
+            os.remove(template_out)
         profiles = None
         if traffic:
             profiles = _read_profiles(os.path.dirname(roads), traffic, time_zone)
@@ -773,6 +871,7 @@ def complete(osm_file, gdb, fds_name=DEFAULT_FDS, network_name=DEFAULT_NETWORK,
         _read_profiles(gdb, traffic, time_zone)
     if time_zone:
         _check_time_zone_table(gdb, time_zone)
+    _check_import(os.path.join(gdb, fds_name, DEFAULT_ROADS), overwrite, spatial_ref, network_name)
     roads = import_osm(osm_file, gdb, fds_name, DEFAULT_ROADS, spatial_ref, overwrite, keep_connected,
                        speed_profile, urban_density)
     add_indexes(roads)

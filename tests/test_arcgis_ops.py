@@ -200,24 +200,93 @@ def test_enterprise_upgrade_requires_owner_and_default(ops, monkeypatch):
         ops._check_upgrade_owner("gis.sde", "roads")
 
 
-@pytest.mark.parametrize("inside, fields, table_only", [
-    (["Roads", "Roads_Barriers", "Roads_Turns", "Roads_Signposts"], ["mine"], True),     # a table of the user
-    ([], None, False),          # the roads and their signposts are in another feature dataset
-])
-def test_names_are_checked_before_an_overwrite(ops, monkeypatch, inside, fields, table_only):
-    monkeypatch.setattr(ops, "_read_all", MagicMock(return_value=([],) * 7))
-    monkeypatch.setattr(ops, "_make_edges", MagicMock(return_value=[]))
+MADE = {"Roads": ("osm_id", "highway", "car_ok", "foot_ok"), "Roads_Barriers": ("osm_id", "barrier", "car_ok"),
+        "Roads_Turns": ("osm_id", "restriction", "car_r"), "Roads_Signposts": ("ExitName",)}
+
+
+def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(), enterprise=False):
+    """A geodatabase with a network of this toolbox in x.gdb/OSM. items: {name: a description or fields} on top of it."""
+    def source(name):
+        return SimpleNamespace(name=name)
+    network = SimpleNamespace(dataType="NetworkDataset", edgeSources=[source("Roads")], turnSources=[source("Roads_Turns")],
+                              junctionSources=[source("Roads_Barriers")], systemJunctionSource=source("OSM_ND_Junctions"))
+    found = {**MADE, "OSM_ND_Junctions": (), "OSM_ND": network, **dict(items)}
+    found = {name: what for name, what in found.items() if name not in hide}
+    about = {"x.gdb/OSM/" + name: SimpleNamespace(dataType="FeatureClass", fields=what) if isinstance(what, tuple) else what
+             for name, what in found.items()}
+    about["x.gdb/OSM"] = SimpleNamespace(
+        dataType="FeatureDataset", spatialReference=SimpleNamespace(name=sr, factoryCode=1, type="Projected"),
+        children=[SimpleNamespace(name=name, dataType=about["x.gdb/OSM/" + name].dataType) for name in found])
+    if table:
+        about["x.gdb/Roads_Signposts_Streets"] = SimpleNamespace(fields=[f[0] for f in ops.G.STREET_FIELDS])
+    for name in root:
+        about["x.gdb/" + name] = SimpleNamespace(dataType="FeatureClass", fields=("mine",))
+    ops.arcpy.Exists.side_effect = lambda path: path in about
+    ops.arcpy.Describe.side_effect = about.__getitem__
+    ops.arcpy.ListFields.side_effect = lambda path: [SimpleNamespace(name=n) for n in about[path].fields]
+    ops.arcpy.ListFeatureClasses.return_value = [n for n in found if about["x.gdb/OSM/" + n].dataType == "FeatureClass"]
+    monkeypatch.setattr(ops, "_is_enterprise", lambda _: enterprise)
+
+
+def _import(ops, monkeypatch, **options):
+    monkeypatch.setattr(ops, "_read_all", MagicMock(return_value=([], [], [5.0], [52.0], [], [], {})))
+    for name in ("_make_edges", "_ensure_gdb", "_insert_edges", "_load_extras", "_create_signposts", "_write_signposts"):
+        monkeypatch.setattr(ops, name, MagicMock(return_value=[]))
     monkeypatch.setattr(ops.E, "build_turns", MagicMock(return_value=[]))
-    ops.arcpy.Exists.return_value = True
-    ops.arcpy.ListFeatureClasses.return_value = inside
-    ops.arcpy.Describe.return_value.dataType = "FeatureClass"
-    with pytest.raises(RuntimeError, match="is not a feature dataset"):
-        ops.import_osm("roads.osm", "project.gdb", spatial_ref=SimpleNamespace(name="UTM"), overwrite=True)
-    ops.arcpy.Describe.return_value.dataType = "FeatureDataset"
-    ops.arcpy.ListFields.return_value = [SimpleNamespace(name=n) for n in fields or [f[0] for f in ops.G.STREET_FIELDS]]
-    with pytest.raises(RuntimeError, match="Roads_Signposts_Streets" if table_only else "table named Roads already"):
-        ops.import_osm("roads.osm", "project.gdb", spatial_ref=SimpleNamespace(name="UTM"), overwrite=True)
-    ops.arcpy.management.Delete.assert_not_called()
+    monkeypatch.setattr(ops.G, "build", MagicMock(return_value=[]))
+    made = monkeypatch.setattr(ops, "_new_roads_fc", MagicMock()) or ops._new_roads_fc
+    ops.import_osm("a.osm", "x.gdb", overwrite=True, **options)
+    return [c.args[0] for c in ops.arcpy.management.Delete.call_args_list], made.call_args.args[2]
+
+
+def test_an_overwrite_without_other_data_replaces_the_dataset(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    assert _import(ops, monkeypatch)[0] == ["x.gdb/OSM", "x.gdb/Roads_Signposts_Streets"]
+    assert ops.arcpy.management.CreateFeatureDataset.called
+
+
+def test_an_overwrite_leaves_the_layers_of_the_user_in_place(ops, monkeypatch):
+    topology = SimpleNamespace(dataType="Topology", featureClassNames=["Mine"])
+    own = SimpleNamespace(dataType="NetworkDataset", edgeSources=[SimpleNamespace(name="Mine")], turnSources=[],
+                          junctionSources=[], systemJunctionSource=SimpleNamespace(name="MyND_Junctions"))
+    _dataset(ops, monkeypatch, {"Mine": ("name",), "Rules": topology, "MyND": own, "MyND_Junctions": ()})
+    deleted, sr = _import(ops, monkeypatch)
+    assert deleted == ["x.gdb/OSM/OSM_ND", "x.gdb/OSM/Roads_Signposts", "x.gdb/OSM/Roads_Turns", "x.gdb/OSM/Roads_Barriers",
+                       "x.gdb/OSM/Roads", "x.gdb/Roads_Signposts_Streets"]
+    assert sr.name == "UTM" and not ops.arcpy.management.CreateFeatureDataset.called
+
+
+NETWORK = dict(dataType="NetworkDataset", junctionSources=[], turnSources=[],
+               systemJunctionSource=SimpleNamespace(name="Both_Junctions"))
+
+
+@pytest.mark.parametrize("case, options, text", [
+    (dict(items={"Both": SimpleNamespace(edgeSources=[SimpleNamespace(name=n) for n in ("Roads", "Mine")], **NETWORK)}),
+     {}, "uses the roads .*Both"),
+    (dict(items={"Rules": SimpleNamespace(dataType="Topology", featureClassNames=["Roads", "Mine"])}), {}, "Rules"),
+    (dict(items={"Roads": SimpleNamespace(dataType="FeatureClass", fields=MADE["Roads"], relationshipClassNames=["Links"])}),
+     {}, "Links"),
+    (dict(items={"Roads": ("mine",)}, hide=("OSM_ND", "OSM_ND_Junctions")), {}, "has the .*name of a layer.*Roads"),
+    (dict(items={"Mine": ("name",)}), dict(spatial_ref=SimpleNamespace(name="Other", factoryCode=2)), "must stay"),
+    (dict(items={"Mine": ("name",)}, enterprise=True), {}, "enterprise"),
+    (dict(table=False, root=["Roads_Signposts_Streets"]), {}, "Roads_Signposts_Streets already exists"),
+    (dict(hide=tuple(MADE) + ("OSM_ND", "OSM_ND_Junctions"), root=["Roads"]), {}, "Roads already exists"),
+])
+def test_an_overwrite_stops_before_it_deletes_anything(ops, monkeypatch, case, options, text):
+    _dataset(ops, monkeypatch, **case)
+    with pytest.raises(RuntimeError, match="(?s)" + text):
+        _import(ops, monkeypatch, **options)
+    assert not ops.arcpy.management.Delete.called and not ops._read_all.called
+
+
+def test_a_network_name_is_checked_before_the_import(ops, monkeypatch):
+    _dataset(ops, monkeypatch, {"Mine": ("name",)}, root=["Other"])
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops.import_osm = MagicMock()
+    for name in ("roads", "Roads_Turns", "Mine", "Other"):
+        with pytest.raises(RuntimeError, match="[Cc]hoose another"):
+            ops.complete("a.osm", "x.gdb", network_name=name, overwrite=True, time_zone=None)
+    assert not ops.import_osm.called
 
 
 def test_oversized_turn_stops_before_overwrite(ops, monkeypatch):
@@ -225,9 +294,9 @@ def test_oversized_turn_stops_before_overwrite(ops, monkeypatch):
     monkeypatch.setattr(ops, "_make_edges", MagicMock(return_value=[]))
     build = MagicMock(side_effect=ValueError("turn exceeds 50 edges"))
     monkeypatch.setattr(ops.E, "build_turns", build)
-    ops.arcpy.Exists.return_value = True
+    _dataset(ops, monkeypatch)
     with pytest.raises(ValueError, match="50 edges"):
-        ops.import_osm("roads.osm", "project.gdb", overwrite=True)
+        ops.import_osm("roads.osm", "x.gdb", overwrite=True)
     assert build.call_args.kwargs["strict"]
     ops.arcpy.management.Delete.assert_not_called()
     ops.arcpy.management.CreateFeatureDataset.assert_not_called()
