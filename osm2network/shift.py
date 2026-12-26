@@ -284,19 +284,27 @@ def _shared(p, u, across, line, half, own, vs, taken=None):
     if not len(k):
         return
     new = p[k] + across[k] * line[k][:, None]
-    ends = [{int(v[0]), int(v[-1])} for v in vs]
+    first = np.r_[0, np.cumsum(np.bincount(own, minlength=len(vs)))]
+    # per end of a street its vertex and the way the street leaves it
+    ends = [((int(v[0]), u[first[n]]), (int(v[-1]), -u[first[n + 1] - 1])) for n, v in enumerate(vs)]
+
+    def goes_on(a, b):
+        """Is b the same road before or after a? Two streets that part at a junction and run side by side are not."""
+        return any(x == y and float(w @ z) < 0 for x, w in ends[a] for y, z in ends[b])
+
     cell = REACH_M / 2
     i, j = _join(np.floor(new / cell).astype(np.int64), np.floor(p / cell).astype(np.int64), 1)
     near = (own[k[i]] != own[j]) & (np.abs((u[k[i]] * u[j]).sum(1)) > 0.94)
     i, j = i[near], j[near]
-    near = np.hypot(*(new[i] - p[j]).T) <= np.minimum(half[k[i]], cell)
+    far = np.minimum(half + DEEP_M, cell)         # the other street may lie on the plots as well
+    near = np.hypot(*(new[i] - p[j]).T) <= far[k[i]]
     i, j = i[near], j[near]
-    met = {(a, b): bool(ends[a] & ends[b]) for a, b in set(zip(own[k[i]].tolist(), own[j].tolist()))}
+    met = {(a, b): goes_on(a, b) for a, b in set(zip(own[k[i]].tolist(), own[j].tolist()))}
     other = np.array([not met[c] for c in zip(own[k[i]].tolist(), own[j].tolist())], bool)
     beside = np.zeros(len(p), bool)
     beside[k[i[other]]] = True
     if taken is not None:
-        beside[k] |= taken(new, u[k]) <= np.minimum(half[k], cell)
+        beside[k] |= taken(new, u[k]) <= far[k]
     share = np.bincount(own, beside, len(vs)) / np.bincount(own, minlength=len(vs))
     line[share[own] > 0.3] = np.nan
 

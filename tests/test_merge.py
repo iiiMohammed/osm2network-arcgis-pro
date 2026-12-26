@@ -1748,3 +1748,24 @@ def test_a_grid_keeps_its_connections_when_its_streets_move():
     assert sum(t for _, t in off) == sum(t for _, t in on) and rep["shifted"] == 2 * n
     assert kinds(rep).count("near miss") == 0 and rep["not_connected"] == 0
     assert all(min(abs(y - j * s) for j in range(n + 1)) < 1 for p, _ in on for _, y in p)
+
+
+@pytest.mark.parametrize("end", [(350, 0), (400, 0)])
+def test_a_frontage_road_does_not_move_onto_the_street_it_leaves(end):
+    roads = [[(0, -300), (0, 0), (0, 300)], [(400, -300), (400, 0), (400, 300)]]
+    front = [(50, 0), (56, 11), (200, 11), (344, 11), end]
+    user = [({"highway": "primary"}, [(0, 0), (50, 0), (350, 0), (400, 0)]), front, [(200, 11), (200, 200)]]
+    (off, _), (on, rep) = moved(roads, user, (10, 10, 190, 60), (210, 10, 390, 60), (10, -60, 390, -10))
+    assert off == on and rep["shifted"] == 0
+
+
+@pytest.mark.parametrize("wide", [16, 24])
+def test_two_sides_of_a_road_stay_apart(wide):
+    roads, one = [[(0, -300), (0, 2), (0, 300)], [(400, -300), (400, 2), (400, 300)]], {"highway": "primary", "oneway": "yes"}
+    h = wide / 2
+    plots = (10, h, 390, 60), (10, -60, 390, -h)
+    split = [(one, [(0, 2), (12, h + 1), (388, h + 1), (400, 2)]), (one, [(400, 2), (388, 3 - h), (12, 3 - h), (0, 2)])]
+    both = [(one, [(0, h + 1), (400, h + 1)]), (one, [(400, -h - 1), (0, -h - 1)])]
+    for user in (split, both):
+        (off, _), (on, rep) = moved(roads, user, *plots)
+        assert off == on and rep["shifted"] == 0
