@@ -245,6 +245,15 @@ def test_a_moved_end_does_not_hide_a_detour_further_on():
     assert W.compare(STRAIGHT, [(LON, LAT + 60 * DEG_Y, 0.0)] + STRAIGHT[1:]).kind == W.MOVED
 
 
+def test_a_parallel_road_beside_a_straight_one_is_another_way():
+    old = line((0, 0), (100, 0, 0.1), (1100, 0, 1), (1200, 0, 0.1))
+    new = line((0, 0), (100, 0, 0.1), (200, 25, 0.1), (1000, 25, 0.8), (1100, 0, 0.1), (1200, 0, 0.1))
+    c = W.compare(old, new)
+    assert c.kind == W.OTHER and [xy(p) for p in c.before] == [(100, 0), (1100, 0)] and len(c.after) == 4
+    near = line((0, 0), (100, 0, 0.1), (200, 5, 0.1), (1000, 5, 0.8), (1100, 0, 0.1), (1200, 0, 0.1))
+    assert W.compare(old, near) is None     # the same road, drawn a little better
+
+
 def test_the_moved_end_that_explains_the_time_is_reported():
     # the start moved further, but the time is lost where the trip now stops 60 m before its old end
     old = line((0, 0), (1000, 0, 1), (2000, 0, 1), (2060, 0, 4))

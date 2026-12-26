@@ -682,6 +682,14 @@ def test_nothing_is_left_of_an_output_that_fails(ops):
     ops.arcpy.management.Delete.assert_called_once_with("x.gdb/out")
 
 
+def test_a_slash_after_an_output_is_left_out(ops):
+    ops._write_changes = MagicMock()
+    result = ops.compare_test_routes
+    ops.compare_test_routes = lambda nd, saved, *out, **kw: result(nd, saved, *(p + "\\" for p in out), **kw)
+    _compare(ops, {0: (6.0, OLD)})
+    assert ops._write_changes.call_args.args[-2:] == ("x.gdb/changes", "x.gdb/places")
+
+
 def test_changes_are_not_left_behind_when_the_places_fail(ops):
     ops._write_features = MagicMock(side_effect=[None, RuntimeError("exists")])
     with pytest.raises(RuntimeError, match="exists"):

@@ -230,6 +230,9 @@ def compare(before, after, min_percent=10.0, min_minutes=1.0):
     for k in np.flatnonzero(np.diff(i) > 1):        # points without a match can still lie on the new route
         skipped = slice(int(i[k]) + 1, int(i[k + 1]))
         other[k] |= _nearest(old[0][skipped], old[1][skipped], *new[:2])[0].max() > MATCH_M
+    away = np.flatnonzero(_nearest(*new[:2], *old[:2])[0] > MATCH_M)        # a new road beside a long straight one
+    if len(away):
+        other[np.clip(np.searchsorted(j, away, side="right") - 1, 0, len(other) - 1)] = True
 
     spot = None
     if enough:

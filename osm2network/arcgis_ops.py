@@ -1445,7 +1445,7 @@ def _check_paths(nd, *outputs):
 
 def _write_features(path, shape_type, fields, spatial_ref, rows, has_m="DISABLED"):
     """Write a new feature class; nothing is left of it when that fails."""
-    rows, path = list(rows), path.rstrip("\\/")
+    rows = list(rows)
     folder, name = os.path.split(path)
     with arcpy.EnvManager(overwriteOutput=False):
         arcpy.management.CreateFeatureclass(folder, name, shape_type, has_m=has_m, spatial_reference=spatial_ref)
@@ -1477,6 +1477,7 @@ def _solve_by_mode(nd, modes, trips):
 def save_test_routes(nd, out_routes, trips=None, name_field=None, travel_modes=("Driving",), count=200, seed=1):
     """Solve fixed trips and save their routes, to compare with after an update. Returns the number saved."""
     _check_na()
+    out_routes = out_routes.rstrip("\\/")
     try:
         _check_paths(nd, out_routes)
         if trips:
@@ -1511,6 +1512,7 @@ def save_test_routes(nd, out_routes, trips=None, name_field=None, travel_modes=(
 def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.0, min_minutes=1.0):
     """Solve saved test routes again and write what changed. Returns (trips to check, broken trips)."""
     _check_na()
+    out_changes, out_places = [path and path.rstrip("\\/") for path in (out_changes, out_places)]
     try:
         _check_paths(nd, out_changes, out_places)
         names = [f[0] for f in TRIP_FIELDS]
