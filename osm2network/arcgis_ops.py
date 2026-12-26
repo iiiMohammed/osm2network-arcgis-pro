@@ -82,6 +82,9 @@ def download_extract(url, out_file):
                         break
                     f.write(chunk)
                     total += len(chunk)
+            size = r.headers.get("Content-Length")
+            if size and int(size) != total:
+                raise arcpy.ExecuteError("The download stopped early: %d of %s bytes. Run the tool again." % (total, size))
             osmwrite.give_name(tmp, out_file)
     _msg("Saved %s (%.1f MB in %.0f s)" % (out_file, total / 1e6, time.time() - t))
     return out_file
@@ -497,7 +500,8 @@ def _sort_dataset(fds, roads):
     for name, (path, kind) in items.items():
         about = arcpy.Describe(path)
         if kind == "NetworkDataset":
-            sources = [s.name for s in (*about.edgeSources, *about.junctionSources, *about.turnSources)]
+            system = about.systemJunctionSource.name
+            sources = [s.name for s in (*about.edgeSources, *about.junctionSources, *about.turnSources) if s.name != system]
         elif kind == "Topology":
             sources = about.featureClassNames
         else:
@@ -506,9 +510,9 @@ def _sort_dataset(fds, roads):
                          getattr(about, "relationshipClassNames", None) or []]
             continue
         used = [_plain(source).lower() in layers for source in sources]
-        if kind == "NetworkDataset" and all(used):
+        if kind == "NetworkDataset" and used and all(used):
             networks.append(name)
-            junctions.append(_plain(about.systemJunctionSource.name).lower())
+            junctions.append(_plain(system).lower())
         elif any(used):
             tied.append(name)
     others = [name for name in items if name not in (*networks, *junctions, *layers, *tied)]
@@ -523,13 +527,13 @@ def _known(spatial_ref):
 def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
     """Stop, before anything is deleted, when an import would replace data that this toolbox did not make.
 
-    Returns (paths to delete, names that stay in the feature dataset).
+    Returns (paths to delete, networks among them, names that stay in the feature dataset).
     """
     fds = os.path.dirname(roads)
     gdb = os.path.dirname(fds)
     table = signpost_names(roads)[1]        # it is outside the feature dataset
     remove = [table] if arcpy.Exists(table) and has_fields(table, [f[0] for f in G.STREET_FIELDS]) else []
-    replaced, others = {os.path.basename(path).lower() for path in remove}, []
+    replaced, networks, others = {os.path.basename(path).lower() for path in remove}, [], []
     if arcpy.Exists(fds):
         if not overwrite:
             raise arcpy.ExecuteError("%s already exists. Turn on Overwrite or choose another name." % fds)
@@ -559,15 +563,27 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
             remove = [os.path.join(fds, name) for name in networks + layers[::-1]] + remove
         else:
             remove = [fds] + remove
-        replaced.update(name.lower() for name in networks + layers)
+        replaced.update(_plain(name).lower() for name in networks + layers)
+        # one busy layer would stop the import when the network is gone already
+        _check_rebuild_locks([os.path.join(fds, name) for name in layers], gdb, False)
     # names are unique across a whole geodatabase
     names = [os.path.basename(p) for p in (roads, *extra_names(roads), *signpost_names(roads))]
     if network_name and network_name.lower() in [n.lower() for n in names]:
         raise arcpy.ExecuteError("The roads use the name %s. Choose another network name." % network_name)
+    if network_name and arcpy.ValidateTableName(network_name, gdb) != network_name:
+        raise arcpy.ExecuteError("%s is not a valid name for a network dataset. Use letters, digits and underscores, and "
+                                 "begin with a letter." % network_name)
+    if network_name and arcpy.Exists(gdb):      # Pro does not find a network of another dataset by a short path
+        with arcpy.EnvManager(workspace=gdb):
+            datasets = [os.path.join(gdb, d) for d in arcpy.ListDatasets("", "Feature") or []]
+        for dataset in datasets:
+            if _plain(dataset).lower() != _plain(fds).lower() and arcpy.Exists(os.path.join(dataset, network_name)):
+                raise arcpy.ExecuteError("%s already exists in %s. Choose another network name." % (network_name, dataset))
     for name in names + ([network_name] if network_name else []):
-        if name.lower() in [n.lower() for n in others] or name.lower() not in replaced and arcpy.Exists(os.path.join(gdb, name)):
+        kept = name.lower() in [_plain(n).lower() for n in others]
+        if kept or name.lower() not in replaced and arcpy.Exists(os.path.join(gdb, name)):
             raise arcpy.ExecuteError("%s already exists in %s. Choose another name or geodatabase." % (name, gdb))
-    return remove, others
+    return remove, networks, others
 
 
 def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
@@ -590,7 +606,7 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
     edge_list = _make_edges(ways, ids, lons, lats, keep_connected, barriers, speed_profile, urban_density)
     turns = E.build_turns(edge_list, restrictions, log=_msg, strict=True)
 
-    remove, others = _check_import(roads, overwrite, spatial_ref)       # again: reading a large file takes minutes
+    remove, networks, others = _check_import(roads, overwrite, spatial_ref)       # again: reading a large file takes minutes
     if others:
         utm = arcpy.SpatialReference(E.utm_epsg(float(np.median(lons)), float(np.median(lats))))
         current = arcpy.Describe(fds).spatialReference
@@ -605,6 +621,8 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
         _msg("Coordinate system: %s (picked from the data's center)" % spatial_ref.name)
 
     _ensure_gdb(gdb)
+    if networks:
+        _msg("Deleted with the old roads, because they are built on them alone: " + ", ".join(sorted(networks)))
     for path in remove:
         arcpy.management.Delete(path)
     if not others:

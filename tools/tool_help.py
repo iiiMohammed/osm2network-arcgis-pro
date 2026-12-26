@@ -72,10 +72,10 @@ _FDS = ("The feature dataset that holds the roads and the network dataset. Defau
 _SR = ("The projected coordinate system of the feature dataset. Leave it empty to use the UTM zone at "
        "the center of the data, which gives correct lengths in meters.",
        "Spatial reference. None (default) picks the UTM zone at the center of the data.")
-_OVERWRITE = ("Replace the roads and networks that this toolbox made in the feature dataset. Your own layers in it "
-              "stay where they are. The tool stops before it deletes anything when your data uses the roads or has the "
-              "name of a layer that the tool writes. When unchecked (the default), the tool stops instead of replacing "
-              "existing data.", None)
+_OVERWRITE = ("Replace the roads that this toolbox made in the feature dataset, and the networks built on them. "
+              "Your own layers in it stay where they are. The tool stops before it deletes anything when your data uses "
+              "the roads or has the name of a layer that the tool writes. When unchecked (the default), the tool stops "
+              "instead of replacing existing data.", None)
 _ND_NAME = ("The name of the network dataset. Default: OSM_ND.", None)
 
 TOOLS = {

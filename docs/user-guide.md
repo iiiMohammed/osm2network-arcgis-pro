@@ -589,8 +589,8 @@ geoprocessing options. Choose a new name for each run, or delete the old result 
 ArcGIS Pro deletes an existing output before a tool starts, so a run that fails would leave you with neither the old
 nor the new result. Do not let another program make a layer with the same name at the moment a tool starts: ArcGIS Pro
 can delete it before the tool can refuse. The networks have their own options: **Overwrite Existing Feature Dataset**
-and **Update OSM Network Dataset**. The first replaces only the roads and networks that this
-toolbox made. Your own layers in the feature dataset stay where they are, and the new roads take its coordinate system.
+and **Update OSM Network Dataset**. The first replaces only the roads that this toolbox made
+and the networks that are built on them alone, also one that you made or changed yourself. Your own layers in the feature dataset stay where they are, and the new roads take its coordinate system.
 When your data uses the roads (a topology, a relationship class or a network with your own sources), or has the name of
 a layer that the tool writes, the tool stops before it deletes anything and names the data. In an enterprise geodatabase
 it also stops when the feature dataset holds your own layers. **Build OSM Network Dataset** replaces a network dataset of the same name.
