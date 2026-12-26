@@ -169,6 +169,17 @@ def _shared(old, new):
     return _rising(sorted(pairs))
 
 
+def _apart(line, along, a, b, other, aside):
+    """The meters of a line between the distances a and b that are more than MATCH_M from the other line.
+
+    aside: how far the two ends of the stretch are from the other line anyway.
+    """
+    count = 1 + int(np.clip((b - a) / MATCH_M, 1, 200))
+    at = np.linspace(a, b, count)
+    dist = _nearest(np.interp(at, along, line[0]), np.interp(at, along, line[1]), *other[:2])[0]
+    return float((dist > MATCH_M + np.linspace(*aside, count)).mean() * (b - a))
+
+
 def _shortest(jumps, sizes, wanted):
     """(first, last) of the shortest run of jumps that add up to wanted (above 0)."""
     total, length = np.concatenate([[0.0], np.cumsum(jumps)]), np.concatenate([[0.0], np.cumsum(sizes)])
@@ -226,13 +237,12 @@ def compare(before, after, min_percent=10.0, min_minutes=1.0):
     index = np.arange(len(after))
     gained = np.diff(np.interp(j, index, new[2]) - old[2][i.astype(int)])
     long_old, long_new = np.diff(s_old[i.astype(int)]), np.diff(np.interp(j, index, s_new))
-    other = np.abs(long_new - long_old) > MATCH_M
-    for k in np.flatnonzero(np.diff(i) > 1):        # points without a match can still lie on the new route
-        skipped = slice(int(i[k]) + 1, int(i[k + 1]))
-        other[k] |= _nearest(old[0][skipped], old[1][skipped], *new[:2])[0].max() > MATCH_M
-    away = np.flatnonzero(_nearest(*new[:2], *old[:2])[0] > MATCH_M)        # a new road beside a long straight one
-    if len(away):
-        other[np.clip(np.searchsorted(j, away, side="right") - 1, 0, len(other) - 1)] = True
+    other = np.abs(long_new - long_old)     # meters of each stretch that run on another road
+    for k in np.flatnonzero((np.diff(i) > 1) | (np.ceil(j[1:]) - np.floor(j[:-1]) > 1)):    # points without a match
+        aside = shift[0] if k == 0 else 0.0, shift[1] if k == len(other) - 1 else 0.0       # an end can snap elsewhere
+        a, b = np.interp(j[[k, k + 1]], index, s_new)
+        other[k] = max(other[k], _apart(new, s_new, a, b, old, aside),
+                       _apart(old, s_old, *s_old[i[[k, k + 1]].astype(int)], new, aside))
 
     spot = None
     if enough:
@@ -247,10 +257,11 @@ def compare(before, after, min_percent=10.0, min_minutes=1.0):
         kind, a, b = MOVED, far[1], far[1]
         spot = [tuple(before[0 if far[0] == shift[0] else -1])]
     elif not enough:
-        if not other.any() or np.maximum(long_old, long_new)[other].sum() < min_percent / 100.0 * s_old[-1]:
+        other[other <= MATCH_M] = 0.0
+        if not other.any() or other.sum() < min_percent / 100.0 * s_old[-1]:
             return None
         kind = OTHER
-        a = b = int(np.where(other, np.maximum(long_old, long_new), -1).argmax())
+        a = b = int(other.argmax())
     return Change(kind, _cut(before, i[a], i[b + 1]), _cut(after, j[a], j[b + 1]), minutes, spot)
 
 

@@ -254,6 +254,15 @@ def test_a_parallel_road_beside_a_straight_one_is_another_way():
     assert W.compare(old, near) is None     # the same road, drawn a little better
 
 
+def test_the_same_road_with_another_end_or_drawing_is_no_other_way():
+    old = line((0, 0), (1000, 0, 1), (2000, 0, 1))
+    assert W.compare(old, line((0, 20), (1000, 0, 1), (2000, 0, 1))) is None        # the start snaps to the side
+    assert W.compare(old, line((0, 20), (20, 0, 0.02), (1000, 0, 0.98), (2000, 0, 1))) is None
+    long = line((0, 0), (5000, 0, 5), (10000, 0, 5))
+    assert W.compare(long, line((0, 0), (2500, 12, 2.5), (5000, 0, 2.5), (10000, 0, 5))) is None   # one point corrected
+    assert W.compare(line((0, 0), (2500, 12, 2.5), (5000, 0, 2.5), (10000, 0, 5)), long) is None
+
+
 def test_the_moved_end_that_explains_the_time_is_reported():
     # the start moved further, but the time is lost where the trip now stops 60 m before its old end
     old = line((0, 0), (1000, 0, 1), (2000, 0, 1), (2060, 0, 4))
