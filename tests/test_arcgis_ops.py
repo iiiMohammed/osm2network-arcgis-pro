@@ -227,8 +227,8 @@ def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(),
     about = {"x.gdb/OSM/" + name: SimpleNamespace(dataType="FeatureClass", fields=what) if isinstance(what, tuple) else what
              for name, what in found.items()}
     about["x.gdb/OSM"] = SimpleNamespace(
-        dataType="FeatureDataset", spatialReference=SimpleNamespace(name=sr, factoryCode=1, type="Projected"))
-    # no children: to read them makes a later template incomplete
+        dataType="FeatureDataset", spatialReference=SimpleNamespace(name=sr, factoryCode=1, type="Projected"),
+        children=[SimpleNamespace(name=name) for name in found])
     ops.arcpy.da.Walk.side_effect = lambda path, onerror, datatype: [(path, [], list(found) if path.endswith("OSM") else [])]
     if table:
         about["x.gdb/Roads_Signposts_Streets"] = SimpleNamespace(fields=[f[0] for f in ops.G.STREET_FIELDS])
@@ -330,11 +330,13 @@ def test_user_data_on_the_system_junctions_stops_an_overwrite(ops, monkeypatch):
         ops._check_import("x.gdb/OSM/Roads", True)
 
 
-def test_an_enterprise_dataset_is_listed_when_walk_finds_nothing(ops, monkeypatch):
-    _dataset(ops, monkeypatch, {"Mine": ("name",)}, enterprise=True)
+def test_a_dataset_is_listed_when_walk_finds_nothing(ops, monkeypatch):
+    _dataset(ops, monkeypatch, {"Mine": ("name",)})
+    about = ops.arcpy.Describe("x.gdb/OSM")
+    children = vars(about).pop("children")      # not read otherwise: that makes a later template incomplete
     names = ops._sort_dataset("x.gdb/OSM", "x.gdb/OSM/Roads")
-    ops.arcpy.Describe("x.gdb/OSM").children = [SimpleNamespace(name=n) for n in (*MADE, "OSM_ND_Junctions", "OSM_ND", "Mine")]
-    ops.arcpy.da.Walk.side_effect = lambda *a, **k: iter(())
+    about.children = children
+    ops.arcpy.da.Walk.side_effect = lambda path, onerror, datatype: onerror(OSError(path)) or iter(())
     assert ops._sort_dataset("x.gdb/OSM", "x.gdb/OSM/Roads") == names and names[0] == ["OSM_ND"]
 
 
@@ -342,8 +344,8 @@ def test_a_dataset_that_cannot_be_read_stops_an_overwrite(ops, monkeypatch):
     _dataset(ops, monkeypatch)
 
     def walk(path, onerror, datatype):
+        yield path, [], ["Roads"]
         onerror(OSError("cannot read"))
-        return iter(())
     ops.arcpy.da.Walk.side_effect = walk
     with pytest.raises(OSError, match="cannot read"):
         ops._check_import("x.gdb/OSM/Roads", True)
@@ -355,7 +357,7 @@ def test_a_network_name_is_checked_before_the_import(ops, monkeypatch):
     ops.import_osm = MagicMock()
     ops.arcpy.ListDatasets.return_value = ["OSM", "City"]
     exists, describe = ops.arcpy.Exists.side_effect, ops.arcpy.Describe.side_effect
-    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace() if path == "x.gdb/City" else describe(path)
+    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(children=[]) if path == "x.gdb/City" else describe(path)
     ops.arcpy.Exists.side_effect = lambda path: path == "x.gdb/City/City_ND" or path == "x.gdb" or exists(path)
     for name in ("roads", "Roads_Turns", "Mine", "Other", "City_ND", "my net", "Used", "N" * 151):
         with pytest.raises(RuntimeError, match="[Cc]hoose another|not a valid name"):
@@ -811,7 +813,7 @@ def _files(ops, *existing):
     ops.arcpy.ListDatasets.return_value = ["OSM", "Tests"]
     ops.arcpy.Exists.side_effect = lambda path: path in existing
     ops.arcpy.Describe.side_effect = describe
-    ops.arcpy.da.Walk.side_effect = lambda path, onerror, datatype: [(path, [], ["nd"] if path.endswith("OSM") else [])]
+    ops.arcpy.da.Walk.side_effect = lambda path, datatype: [(path, [], ["nd"] if path.endswith("OSM") else [])]
 
 
 @pytest.mark.parametrize("path, text", [

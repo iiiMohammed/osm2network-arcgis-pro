@@ -204,7 +204,9 @@ def main(work):
             failed.append(label)
             print("FAIL", label, said, flush=True)
 
-    create()
+    arcpy.management.CreateFeatureDataset(again, "OSM", WGS84)
+    arcpy.management.CreateFeatureDataset(again, "Empty", WGS84)
+    create()        # over an empty dataset, next to another one
     create()        # nothing else in the dataset
     for label, open_layer in (("network", lambda: arcpy.na.MakeNetworkDatasetLayer(os.path.join(inside, "OSM_ND"), "opened")),
                               ("roads", lambda: arcpy.management.MakeFeatureLayer(os.path.join(inside, "Roads"), "opened"))):

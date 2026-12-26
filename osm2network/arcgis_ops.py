@@ -484,12 +484,12 @@ def _children(fds):
     Not Describe(fds).children: when a layer of the old network is open in the same process, Pro then keeps the old
     definition and exports an incomplete template of the new network. Measured in Pro 3.8.
     """
-    def stop(error):        # Walk passes over an error by default: the dataset would look empty, and be deleted
-        raise error
-
-    paths = [os.path.join(folder, name) for folder, folders, names in arcpy.da.Walk(fds, onerror=stop, datatype="Any")
+    errors = []         # Walk passes over an error by default: the dataset would look empty, and be deleted
+    paths = [os.path.join(folder, name) for folder, folders, names in arcpy.da.Walk(fds, onerror=errors.append, datatype="Any")
              for name in folders + names]
-    if not paths and _is_enterprise(fds):       # Esri does not say what Walk lists in a connection file
+    if errors and paths:
+        raise errors[0]
+    if not paths:       # Walk reports an error for an empty dataset, so ask again
         paths = [os.path.join(fds, child.name) for child in arcpy.Describe(fds).children]
     return [(path, os.path.basename(path), arcpy.Describe(path).dataType) for path in paths]
 
@@ -1722,7 +1722,7 @@ def output_problem(path, validating=False, geodatabase_only=False):
     database = in_dataset or (about.dataType == "Workspace" and not folder.lower().endswith(".gpkg")
                               and about.workspaceType in ("LocalDatabase", "RemoteDatabase"))
     if geodatabase_only:
-        if in_dataset and any(kind == "NetworkDataset" for *_, kind in _children(folder)):
+        if in_dataset and any(names for *_, names in arcpy.da.Walk(folder, datatype="NetworkDataset")):
             return ("Save the result outside the feature dataset of a network, which is replaced when the network is "
                     "created again.")
         if not database:
