@@ -316,6 +316,17 @@ TOOLS = {
             "footway under Class of Streets Without a Class.",
             "One line of yours can stand for both sides of a divided road. The two sides, their directions and the "
             "U-turns of OpenStreetMap are kept.",
+            "A new street that stops short of the street it points at is joined to it, up to 10 m away, when no car could "
+            "reach it otherwise or when it is one-way. Any other loose end may be a real dead end, so the join is only "
+            "suggested. A join never crosses another street or a median, and never meets a bridge, a tunnel, a motorway "
+            "or a trunk road. It is not made through a wall, building, railway or water that OpenStreetMap has there. "
+            "Ends within 3 m of a street count as drawn on it.",
+            "Add your land parcels to keep joins off private land. A building plot stops cars and walkers, a park or a "
+            "passage stops cars only, and a street stops nobody. Across a parcel without a known use a join is only "
+            "suggested. A passage without a path is in the review points.",
+            "The tool works out how likely each match with an OpenStreetMap street is, from the distance, the angle, the "
+            "length, the name, the class and your other lines. A match below 50% gives OpenStreetMap neither a name "
+            "nor a speed. A line with such a match on more than half of its known part is in the review points.",
             "When you choose your layer, the tool proposes which field holds the name, class, direction and speed "
             "limit, and what your values mean in OpenStreetMap. Check both tables before you run it. Values without "
             "an OSM value are listed as warnings.",
@@ -349,6 +360,20 @@ TOOLS = {
                             "map. An existing one is replaced.", None),
             "out_review": ("A point feature class (WGS 84) for the places to check, with a priority and what to do. "
                            "An existing one is replaced.", None),
+            "loose_ends": ("What to do with the end of a new street that points at another street up to 10 m away. Join "
+                           "where the network needs it (the default): when no car could reach the street otherwise, or "
+                           "when it is one-way. Join all: also ends that may be real dead ends, for a layer that you know "
+                           "stops short of its junctions. Do not join: only suggest.", None),
+            "out_links": ("A line feature class (WGS 84) with the link from each loose end to the street ahead, up to 25 m. "
+                          "status says whether it was joined or is only suggested, and reason says why. An existing one "
+                          "is replaced.", None),
+            "in_parcels": ("Polygons of land parcels. A loose end is not joined to a street across a parcel that cars, or "
+                           "walkers for a footpath, cannot cross. The parcels must line up with OpenStreetMap: the tool does "
+                           "not move them.", None),
+            "parcel_use_field": ("The field with the land use of the parcels. Without it every parcel has an unknown use, and "
+                                 "joins across parcels are only suggested.", None),
+            "parcel_uses": ("What each land use means: Building plot, Park, Passage for walking, Street or Unknown. The tool "
+                            "proposes it from the words in the value. Correct it where needed.", None),
         },
         "examples": [(
             "MergeStreetsWithOSM example (stand-alone script)",

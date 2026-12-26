@@ -17,13 +17,13 @@ if _HERE not in sys.path:
 
 import osm2network  # noqa: E402
 from osm2network import publishing as pub, service_checks  # noqa: E402
-from osm2network import fieldmap, merge, osmwrite  # noqa: E402
+from osm2network import confidence, fieldmap, gaps, merge, obstacles, osmwrite, parcels, pathmatch  # noqa: E402
 from osm2network import arcgis_ops, edges, lines, od_matrix, parking, quality, routing_services, rules, stations  # noqa: E402
 from osm2network import gps, template, traffic  # noqa: E402
 
 # Pick up code edits without restarting Pro (Refresh the toolbox in Catalog).
-for _m in (rules, edges, fieldmap, osmwrite, merge, quality, stations, parking, lines, gps, traffic, template,
-           routing_services, pub, service_checks, od_matrix, arcgis_ops):
+for _m in (rules, edges, fieldmap, osmwrite, confidence, gaps, obstacles, parcels, pathmatch, merge, quality, stations, parking,
+           lines, gps, traffic, template, routing_services, pub, service_checks, od_matrix, arcgis_ops):
     importlib.reload(_m)
 
 
@@ -740,6 +740,7 @@ class CheckOSMDataQuality(object):
 
 class MergeStreetsWithOSM(object):
     NAMES = {"Use my names": "user", "Keep OSM names": "osm"}
+    JOIN = {"Join where the network needs it": "needed", "Join all": "all", "Do not join": "none"}
 
     def __init__(self):
         self.label = "Merge Streets With OSM"
@@ -775,9 +776,33 @@ class MergeStreetsWithOSM(object):
         new = _param("out_streets", "Output New Streets (optional)", "DEFeatureClass", direction="Output", required=False)
         review = _param("out_review", "Output Review Points (optional)", "DEFeatureClass", direction="Output",
                         required=False)
-        return [osm, streets, out, fields, values, cls, names, new, review]
+        join = _param("loose_ends", "Loose Ends up to 10 m From a Street", "GPString", required=False)
+        join.filter.type = "ValueList"
+        join.filter.list = list(self.JOIN)
+        join.value = "Join where the network needs it"
+        links = _param("out_links", "Output Links of Loose Ends (optional)", "DEFeatureClass", direction="Output",
+                       required=False)
+        land = _param("in_parcels", "Your Land Parcels (optional)", "GPFeatureLayer", required=False)
+        land.filter.list = ["Polygon"]
+        use = _param("parcel_use_field", "Land Use Field", "Field", required=False)
+        use.parameterDependencies = [land.name]
+        uses = _param("parcel_uses", "Land Use Mapping", "GPValueTable", required=False)
+        uses.columns = [["GPString", "Your Value"], ["GPString", "Use"]]
+        uses.filters[1].type = "ValueList"
+        uses.filters[1].list = list(parcels.USES)
+        return [osm, streets, out, fields, values, cls, names, new, review, join, links, land, use, uses]
 
     def updateParameters(self, parameters):
+        land, use, uses = parameters[11:14]
+        if land.value and use.valueAsText and any(p.altered and not p.hasBeenValidated for p in (land, use)):
+            try:
+                got = arcgis_ops.suggest_parcel_uses(land.value, use.valueAsText)
+                # a script sets the field and the table at once: keep its rows. In the dialog the table that is
+                # there already belongs to the field before this one
+                mine = {} if uses.hasBeenValidated else {str(v): u for v, u in uses.values or []}
+                uses.values = [[v, mine.pop(v, u)] for v, u in got] + [[v, u] for v, u in mine.items()]
+            except (RuntimeError, OSError):
+                pass        # the layer cannot be read yet; the check of the parameter says why
         streets, fields, values = parameters[1], parameters[3], parameters[4]
         if not streets.value:
             return
@@ -818,6 +843,9 @@ class MergeStreetsWithOSM(object):
             if missing:
                 parameters[3].setErrorMessage("Your layer has no field %s. Correct the table, or clear it and choose the "
                                               "layer again for a new proposal." % ", ".join(missing))
+        if parameters[11].value and not parameters[12].valueAsText:
+            parameters[12].setWarningMessage("Without a land use, a loose end is never joined across a parcel. It is only "
+                                             "suggested.")
 
     @staticmethod
     def _tables(p):
@@ -829,7 +857,9 @@ class MergeStreetsWithOSM(object):
         fields, values = self._tables(p)
         arcgis_ops.merge_streets(p[0].valueAsText, p[1].value, p[2].valueAsText, fields or None, values or None,
                                  p[5].valueAsText or "residential", self.NAMES.get(p[6].valueAsText, "user"),
-                                 p[7].valueAsText, p[8].valueAsText)
+                                 p[7].valueAsText, p[8].valueAsText, self.JOIN.get(p[9].valueAsText, "needed"),
+                                 p[10].valueAsText, p[11].value, p[12].valueAsText,
+                                 [[str(v), str(u or "Unknown")] for v, u in p[13].values or [] if v])
 
 
 class ImportOSMStations(object):
