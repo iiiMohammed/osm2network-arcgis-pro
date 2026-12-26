@@ -238,8 +238,10 @@ def compare(before, after, min_percent=10.0, min_minutes=1.0):
     gained = np.diff(np.interp(j, index, new[2]) - old[2][i.astype(int)])
     long_old, long_new = np.diff(s_old[i.astype(int)]), np.diff(np.interp(j, index, s_new))
     other = np.abs(long_new - long_old)     # meters of each stretch that run on another road
+    other[0] -= shift[0]        # an end can snap further along its road
+    other[-1] -= shift[1]
     for k in np.flatnonzero((np.diff(i) > 1) | (np.ceil(j[1:]) - np.floor(j[:-1]) > 1)):    # points without a match
-        aside = shift[0] if k == 0 else 0.0, shift[1] if k == len(other) - 1 else 0.0       # an end can snap elsewhere
+        aside = shift[0] if k == 0 else 0.0, shift[1] if k == len(other) - 1 else 0.0       # or beside it
         a, b = np.interp(j[[k, k + 1]], index, s_new)
         other[k] = max(other[k], _apart(new, s_new, a, b, old, aside),
                        _apart(old, s_old, *s_old[i[[k, k + 1]].astype(int)], new, aside))

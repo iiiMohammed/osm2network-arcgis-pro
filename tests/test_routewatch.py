@@ -258,6 +258,9 @@ def test_the_same_road_with_another_end_or_drawing_is_no_other_way():
     old = line((0, 0), (1000, 0, 1), (2000, 0, 1))
     assert W.compare(old, line((0, 20), (1000, 0, 1), (2000, 0, 1))) is None        # the start snaps to the side
     assert W.compare(old, line((0, 20), (20, 0, 0.02), (1000, 0, 0.98), (2000, 0, 1))) is None
+    short = line((0, 0), (300, 0, 0.5))
+    assert W.compare(short, line((0, 0), (335, 0, 0.55))) is None and W.compare(short, line((26, 0), (326, 0, 0.5))) is None
+    assert W.compare(short, line((-26, 0), (326, 0, 0.55))) is None
     long = line((0, 0), (5000, 0, 5), (10000, 0, 5))
     assert W.compare(long, line((0, 0), (2500, 12, 2.5), (5000, 0, 2.5), (10000, 0, 5))) is None   # one point corrected
     assert W.compare(line((0, 0), (2500, 12, 2.5), (5000, 0, 2.5), (10000, 0, 5)), long) is None
