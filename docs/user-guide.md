@@ -593,7 +593,9 @@ and **Update OSM Network Dataset**. The first replaces only the roads that this 
 and the networks that are built on them alone, also one that you made or changed yourself. Your own layers in the feature dataset stay where they are, and the new roads take its coordinate system.
 When your data uses the roads (a topology, a relationship class or a network with your own sources), or has the name of
 a layer that the tool writes, the tool stops before it deletes anything and names the data. In an enterprise geodatabase
-it also stops when the feature dataset holds your own layers. **Build OSM Network Dataset** replaces a network dataset of the same name.
+it also stops when the feature dataset holds your own layers. **Build OSM Network Dataset** replaces a network dataset of the same name when
+it is built on these roads alone. No tool replaces the time zone, traffic or signpost tables while another network uses
+them.
 
 ## Troubleshooting
 

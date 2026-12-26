@@ -9,6 +9,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from osm2network import signposts
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -201,15 +203,25 @@ def test_enterprise_upgrade_requires_owner_and_default(ops, monkeypatch):
 
 
 MADE = {"Roads": ("osm_id", "highway", "car_ok", "foot_ok"), "Roads_Barriers": ("osm_id", "barrier", "car_ok"),
-        "Roads_Turns": ("osm_id", "restriction", "car_r"), "Roads_Signposts": ("ExitName",)}
+        "Roads_Turns": ("osm_id", "restriction", "car_r"), "Roads_Signposts": tuple(f[0] for f in signposts.FIELDS)}
+
+
+def _network(*edges, junctions=(), turns=(), zone="", signs=None, traffic=None):
+    """What Describe says about a network dataset."""
+    def sources(names):
+        return [SimpleNamespace(name=name) for name in names]
+    return SimpleNamespace(
+        dataType="NetworkDataset", edgeSources=sources(edges), junctionSources=sources(junctions), turnSources=sources(turns),
+        systemJunctionSource=SimpleNamespace(name="ND_Junctions"), timeZoneTableName=zone,
+        supportsDirections=signs is not None, supportsHistoricalTrafficData=traffic is not None,
+        directions=SimpleNamespace(signpostFeatureClassName=signs, signpostStreetsTableName="" if signs == "" else "Streets"),
+        historicalTrafficData=SimpleNamespace(profilesTableName=traffic, joinTableName="Join"))
 
 
 def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(), enterprise=False, owner="", busy=None):
     """A geodatabase with a network of this toolbox in x.gdb/OSM. items: {name: a description or fields} on top of it."""
-    def source(name):
-        return SimpleNamespace(name=name)
-    network = SimpleNamespace(dataType="NetworkDataset", edgeSources=[source("Roads")], turnSources=[source("Roads_Turns")],
-                              junctionSources=[source("Roads_Barriers")], systemJunctionSource=source("OSM_ND_Junctions"))
+    network = _network("Roads", junctions=["Roads_Barriers"], turns=["Roads_Turns"], signs="Roads_Signposts")
+    network.systemJunctionSource.name = "OSM_ND_Junctions"
     found = {**MADE, "OSM_ND_Junctions": (), "OSM_ND": network, **dict(items)}
     found = {owner + name: what for name, what in found.items() if name not in hide}
     about = {"x.gdb/OSM/" + name: SimpleNamespace(dataType="FeatureClass", fields=what) if isinstance(what, tuple) else what
@@ -226,6 +238,7 @@ def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(),
     ops.arcpy.TestSchemaLock.side_effect = lambda path: path != busy
     ops.arcpy.ValidateTableName.side_effect = lambda name, _: name.replace(" ", "_")
     ops.arcpy.ListDatasets.return_value = ["OSM"]
+    monkeypatch.setattr(ops, "_check_versions", MagicMock())
     ops.arcpy.Describe.side_effect = about.__getitem__
     ops.arcpy.ListFields.side_effect = lambda path: [SimpleNamespace(name=n) for n in about[path].fields]
     ops.arcpy.ListFeatureClasses.return_value = [n for n in found if about["x.gdb/OSM/" + n].dataType == "FeatureClass"]
@@ -256,22 +269,15 @@ def test_an_overwrite_knows_its_layers_by_their_enterprise_names(ops, monkeypatc
 
 def test_an_overwrite_leaves_the_layers_of_the_user_in_place(ops, monkeypatch):
     topology = SimpleNamespace(dataType="Topology", featureClassNames=["Mine"])
-    own = SimpleNamespace(dataType="NetworkDataset", edgeSources=[SimpleNamespace(name="Mine")], turnSources=[],
-                          junctionSources=[], systemJunctionSource=SimpleNamespace(name="MyND_Junctions"))
-    _dataset(ops, monkeypatch, {"Mine": ("name",), "Rules": topology, "MyND": own, "MyND_Junctions": ()})
+    _dataset(ops, monkeypatch, {"Mine": ("name",), "Rules": topology, "MyND": _network("Mine"), "ND_Junctions": ()})
     deleted, sr = _import(ops, monkeypatch)
     assert deleted == ["x.gdb/OSM/OSM_ND", "x.gdb/OSM/Roads_Signposts", "x.gdb/OSM/Roads_Turns", "x.gdb/OSM/Roads_Barriers",
                        "x.gdb/OSM/Roads", "x.gdb/Roads_Signposts_Streets"]
     assert sr.name == "UTM" and not ops.arcpy.management.CreateFeatureDataset.called
 
 
-NETWORK = dict(dataType="NetworkDataset", junctionSources=[], turnSources=[],
-               systemJunctionSource=SimpleNamespace(name="Both_Junctions"))
-
-
 @pytest.mark.parametrize("case, options, text", [
-    (dict(items={"Both": SimpleNamespace(edgeSources=[SimpleNamespace(name=n) for n in ("Roads", "Mine")], **NETWORK)}),
-     {}, "uses the roads .*Both"),
+    (dict(items={"Both": _network("Roads", "Mine")}), {}, "uses the roads .*Both"),
     (dict(items={"Rules": SimpleNamespace(dataType="Topology", featureClassNames=["Roads", "Mine"])}), {}, "Rules"),
     (dict(items={"Roads": SimpleNamespace(dataType="FeatureClass", fields=MADE["Roads"], relationshipClassNames=["Links"])}),
      {}, "Links"),
@@ -279,6 +285,8 @@ NETWORK = dict(dataType="NetworkDataset", junctionSources=[], turnSources=[],
     (dict(items={"Mine": ("name",)}), dict(spatial_ref=SimpleNamespace(name="Other", factoryCode=2)), "must stay"),
     (dict(items={"Mine": ("name",)}, enterprise=True), {}, "enterprise"),
     (dict(busy="x.gdb/OSM/Roads_Turns"), {}, "schema lock is required on x.gdb/OSM/Roads_Turns"),
+    (dict(items={"MyND": _network("Mine", signs="Roads_Signposts")}), {}, "OSM/MyND uses roads_signposts"),
+    (dict(items={"Ground": SimpleNamespace(dataType="Terrain")}), {}, "can depend on them: Ground"),
     (dict(table=False, root=["Roads_Signposts_Streets"]), {}, "Roads_Signposts_Streets already exists"),
     (dict(hide=tuple(MADE) + ("OSM_ND", "OSM_ND_Junctions"), root=["Roads"]), {}, "Roads already exists"),
 ])
@@ -294,7 +302,8 @@ def test_a_network_name_is_checked_before_the_import(ops, monkeypatch):
     ops.arcpy.CheckExtension.return_value = "Available"
     ops.import_osm = MagicMock()
     ops.arcpy.ListDatasets.return_value = ["OSM", "City"]
-    exists = ops.arcpy.Exists.side_effect
+    exists, describe = ops.arcpy.Exists.side_effect, ops.arcpy.Describe.side_effect
+    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(children=[]) if path == "x.gdb/City" else describe(path)
     ops.arcpy.Exists.side_effect = lambda path: path == "x.gdb/City/City_ND" or path == "x.gdb" or exists(path)
     for name in ("roads", "Roads_Turns", "Mine", "Other", "City_ND", "my net"):
         with pytest.raises(RuntimeError, match="[Cc]hoose another|not a valid name"):
@@ -930,6 +939,9 @@ def test_a_network_never_takes_the_place_of_other_data(ops):
 
 def test_time_zones_of_another_network_stop_the_tool_first(ops):
     ops.arcpy.Exists.return_value = True
+    ops._check_import = MagicMock(return_value=([], [], []))
+    ops._sort_dataset = MagicMock(return_value=[["OSM_ND"], [], [], []])
+    ops.arcpy.Describe.return_value.dataType = "NetworkDataset"
     ops.import_osm = MagicMock()
     own = [SimpleNamespace(name="OBJECTID", type="OID"), SimpleNamespace(name="MSTIMEZONE", type="String")]
     noted = own + [SimpleNamespace(name="note", type="String")]
@@ -944,6 +956,43 @@ def test_time_zones_of_another_network_stop_the_tool_first(ops):
     for rows, fields in (([("A",)], own), ([], own), ([("UTC",)], noted), ([("UTC",), ("A",)], own)):
         cursor.return_value, ops.arcpy.ListFields.return_value = rows, fields
         ops._check_time_zone_table("x.gdb", "UTC")
+
+
+def test_shared_tables_stay_while_another_network_uses_them(ops, monkeypatch):
+    _dataset(ops, monkeypatch, {"Second": _network("Mine", zone="TimeZones", traffic="OSM_DailyProfiles")}, root=["TimeZones"])
+    ops.arcpy.ListFields.side_effect = lambda _: [SimpleNamespace(name="MSTIMEZONE", type="String")]
+    ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = [("A",)]
+    ops._check_time_zone_table("x.gdb", "A")
+    ops._check_time_zone_table("x.gdb", "UTC", ["x.gdb/OSM/Second"])       # the network goes too
+    with pytest.raises(RuntimeError, match="Second uses timezones.*choose A"):
+        ops._check_time_zone_table("x.gdb", "UTC")
+    ops._check_traffic_tables("x.gdb")      # there are none yet
+    ops.arcpy.Exists.side_effect = lambda _: True
+    with pytest.raises(RuntimeError, match="was not made by this toolbox"):
+        ops._check_traffic_tables("x.gdb")
+    monkeypatch.setattr(ops, "has_fields", lambda *_: True)
+    ops._check_traffic_tables("x.gdb", ["x.gdb/OSM/Second"])
+    with pytest.raises(RuntimeError, match="Second uses osm_dailyprofiles"):
+        ops._check_traffic_tables("x.gdb")
+    assert not ops.arcpy.management.Delete.called
+
+
+def test_a_build_replaces_only_a_network_on_these_roads(ops, monkeypatch):
+    _dataset(ops, monkeypatch, {"Mine": ("name",), "MyND": _network("Mine")})
+    ops.arcpy.CheckExtension.return_value = "Available"
+    with pytest.raises(RuntimeError, match="MyND exists and uses other layers"):
+        ops.create_network("x.gdb/OSM/Roads", "MyND", time_zone=None)
+    assert not ops.arcpy.management.Delete.called
+
+
+def test_a_signpost_table_is_replaced_only_with_overwrite(ops, monkeypatch):
+    _dataset(ops, monkeypatch, hide=tuple(MADE) + ("OSM_ND", "OSM_ND_Junctions"))
+    del_fds = ops.arcpy.Exists.side_effect
+    ops.arcpy.Exists.side_effect = lambda path: path != "x.gdb/OSM" and del_fds(path)
+    ops.arcpy.ListDatasets.return_value = []
+    with pytest.raises(RuntimeError, match="Turn on Overwrite"):
+        ops._check_import("x.gdb/OSM/Roads", False)
+    assert ops._check_import("x.gdb/OSM/Roads", True)[0] == ["x.gdb/Roads_Signposts_Streets"]
 
 
 def test_nothing_is_imported_when_the_network_cannot_be_made(ops, tmp_path):

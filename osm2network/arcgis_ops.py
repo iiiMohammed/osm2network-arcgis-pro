@@ -473,7 +473,7 @@ def _own_layers(roads):
     """{lower-case name: fields that show who made it} of the layers that an import writes into the feature dataset."""
     barriers, turns = extra_names(roads)
     marks = {roads: ("osm_id", "highway", "car_ok", "foot_ok"), barriers: ("osm_id", "barrier", "car_ok"),
-             turns: ("osm_id", "restriction", "car_r"), signpost_names(roads)[0]: ("ExitName",)}
+             turns: ("osm_id", "restriction", "car_r"), signpost_names(roads)[0]: tuple(f[0] for f in G.FIELDS)}
     return {_plain(path).lower(): fields for path, fields in marks.items()}
 
 
@@ -485,13 +485,39 @@ def _dataset_items(fds):
     return {_plain(name).lower(): (os.path.join(fds, name), kind) for name, kind in items.items()}
 
 
+def _network_uses(about):
+    """Lower-case names of every layer and table that the definition of a network dataset names."""
+    names = [s.name for s in (*about.edgeSources, *about.junctionSources, *about.turnSources)] + [about.timeZoneTableName]
+    if about.supportsDirections:
+        names += [about.directions.signpostFeatureClassName, about.directions.signpostStreetsTableName]
+    if about.supportsHistoricalTrafficData:
+        names += [about.historicalTrafficData.profilesTableName, about.historicalTrafficData.joinTableName]
+    return {_plain(name).lower() for name in names if name}
+
+
+def _check_shared(gdb, names, gone, advice="Delete that network first, or use another geodatabase."):
+    """Stop when a network that stays uses a layer or table that would be replaced. gone: paths of networks that go."""
+    names, gone = {_plain(name).lower() for name in names}, {path.lower() for path in gone}
+    with arcpy.EnvManager(workspace=gdb):
+        datasets = [os.path.join(gdb, name) for name in arcpy.ListDatasets("", "Feature") or []]
+    for fds in datasets if names else ():
+        for child in arcpy.Describe(fds).children:
+            path = os.path.join(fds, child.name)
+            if child.dataType == "NetworkDataset" and path.lower() not in gone:
+                used = names & _network_uses(arcpy.Describe(path))
+                if used:
+                    raise arcpy.ExecuteError("Nothing was changed. The network %s uses %s, which would be replaced. %s"
+                                             % (path, ", ".join(sorted(used)), advice))
+
+
 def _sort_dataset(fds, roads):
     """(networks, layers, others, tied): the names in a feature dataset, by who made them.
 
     networks, layers: made by this toolbox, so an import replaces them. A network dataset of any name is ours when all
     its sources are: it cannot stay without them, and its system junctions go with it.
     others: data of the user that can stay where it is.
-    tied: data of the user that an import cannot leave alone. It uses our layers, or has the name of one.
+    tied: data of the user that an import cannot leave alone. It uses our layers or has the name of one, or is of a
+    kind that can use them without saying so here (a terrain, for example).
     """
     items, made = _dataset_items(fds), _own_layers(roads)
     layers = [name for name, fields in made.items()
@@ -504,6 +530,9 @@ def _sort_dataset(fds, roads):
             sources = [s.name for s in (*about.edgeSources, *about.junctionSources, *about.turnSources) if s.name != system]
         elif kind == "Topology":
             sources = about.featureClassNames
+        elif kind not in ("FeatureClass", "RelationshipClass"):
+            tied.append(name)
+            continue
         else:
             if name in layers:      # a relationship class would be deleted with the layer
                 tied += [_plain(relation) for relation in
@@ -533,7 +562,11 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
     gdb = os.path.dirname(fds)
     table = signpost_names(roads)[1]        # it is outside the feature dataset
     remove = [table] if arcpy.Exists(table) and has_fields(table, [f[0] for f in G.STREET_FIELDS]) else []
-    replaced, networks, others = {os.path.basename(path).lower() for path in remove}, [], []
+    if remove and not overwrite:
+        raise arcpy.ExecuteError("%s already exists, from an earlier run. Turn on Overwrite or use another geodatabase."
+                                 % table)
+    replaced = {os.path.basename(path).lower() for path in remove}
+    networks, layers, others = [], [], []
     if arcpy.Exists(fds):
         if not overwrite:
             raise arcpy.ExecuteError("%s already exists. Turn on Overwrite or choose another name." % fds)
@@ -543,16 +576,17 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
         networks, layers, others, tied = _sort_dataset(fds, roads)
         if tied:
             raise arcpy.ExecuteError(
-                "Nothing was changed. This data was not made by this toolbox, but it uses the roads in %s or has the "
-                "name of a layer that the tool writes: %s. Move or delete it first, or use another geodatabase."
-                % (fds, ", ".join(sorted(tied))))
+                "Nothing was changed. This data was not made by this toolbox, but it uses the roads in %s, has the name of "
+                "a layer that the tool writes, or can depend on them: %s. Move or delete it first, or use another "
+                "geodatabase." % (fds, ", ".join(sorted(tied))))
         if others:
             current = about.spatialReference
             if _is_enterprise(gdb):
                 raise arcpy.ExecuteError("Nothing was changed. In an enterprise geodatabase the tool replaces a whole "
                                          "feature dataset, and %s also holds your own data: %s. Use another geodatabase."
                                          % (fds, ", ".join(sorted(others))))
-            if _known(spatial_ref) and (spatial_ref.name, spatial_ref.factoryCode) != (current.name, current.factoryCode):
+            if _known(spatial_ref) and spatial_ref.name != current.name and (
+                    not current.factoryCode or spatial_ref.factoryCode != current.factoryCode):
                 raise arcpy.ExecuteError("Nothing was changed. %s holds your own data (%s) in %s, so its coordinate system "
                                          "must stay. Leave Coordinate System empty, or use another geodatabase."
                                          % (fds, ", ".join(sorted(others)), current.name))
@@ -564,8 +598,11 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
         else:
             remove = [fds] + remove
         replaced.update(_plain(name).lower() for name in networks + layers)
-        # one busy layer would stop the import when the network is gone already
-        _check_rebuild_locks([os.path.join(fds, name) for name in layers], gdb, False)
+        if _is_enterprise(gdb):
+            _check_versions(fds)
+    ours = [os.path.join(fds, name) for name in layers] + [path for path in remove if path == table]
+    _check_shared(gdb, ours, [os.path.join(fds, name) for name in networks])
+    _check_rebuild_locks(ours, gdb, False)      # one busy layer would stop the import when the network is gone already
     # names are unique across a whole geodatabase
     names = [os.path.basename(p) for p in (roads, *extra_names(roads), *signpost_names(roads))]
     if network_name and network_name.lower() in [n.lower() for n in names]:
@@ -703,8 +740,11 @@ def windows_time_zones():
         return [DEFAULT_TIME_ZONE, "Arab Standard Time"]
 
 
-def _check_time_zone_table(gdb, time_zone):
-    """Stop, before anything is replaced, when the time zones of the geodatabase belong to something else."""
+def _check_time_zone_table(gdb, time_zone, gone=()):
+    """Stop, before anything is replaced, when the time zones of the geodatabase belong to something else.
+
+    gone: paths of the networks that this run replaces.
+    """
     table = os.path.join(gdb, T.TIME_ZONE_TABLE)
     if not arcpy.Exists(table):
         return
@@ -713,9 +753,26 @@ def _check_time_zone_table(gdb, time_zone):
     if "MSTIMEZONE" in names:
         with arcpy.da.SearchCursor(table, ["MSTIMEZONE"]) as cur:
             rows = [r[0] for r in cur]
-    if rows[:1] != [time_zone] and (names != ["MSTIMEZONE"] or len(rows) > 1):
+    if rows[:1] == [time_zone]:
+        return
+    if (names != ["MSTIMEZONE"] or len(rows) > 1):
         raise arcpy.ExecuteError("%s holds other data than the one time zone of this toolbox. Use another geodatabase."
                                  % table)
+    _check_shared(gdb, [table], gone, "One geodatabase has one time zone: choose %s, or use another geodatabase."
+                  % (rows[0] if rows else "the same one"))
+    _check_rebuild_locks([table], gdb, False)
+
+
+def _check_traffic_tables(gdb, gone=()):
+    """Stop, before anything is replaced, when the traffic tables belong to something else. gone: see above."""
+    tables = {os.path.join(gdb, T.TRAFFIC_PROFILES_TABLE): T.traffic_slice_fields() + ["ProfileName"],
+              os.path.join(gdb, T.TRAFFIC_JOIN_TABLE): ["EdgeFCID", "EdgeFID", *T.TRAFFIC_PROFILE_FIELDS]}
+    found = [table for table in tables if arcpy.Exists(table)]
+    for table in found:
+        if not has_fields(table, tables[table]):
+            raise arcpy.ExecuteError("%s was not made by this toolbox. Rename it, or use another geodatabase." % table)
+    _check_shared(gdb, found, gone)
+    _check_rebuild_locks(found, gdb, False)
 
 
 def _time_zone_table(gdb, time_zone, replace=True):
@@ -814,11 +871,19 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
         if not directed:
             arcpy.AddWarning("Legacy roads retain horizontal connectivity and original costs. "
                              "Import the OSM file again to enable levels, directed signals and strict modes.")
-        if time_zone:
-            _check_time_zone_table(os.path.dirname(fds), time_zone)
+        old = []
         if arcpy.Exists(nd):
             if arcpy.Describe(nd).dataType != "NetworkDataset":
                 raise arcpy.ExecuteError("%s exists and is not a network dataset. Choose another network name." % nd)
+            old = [os.path.join(fds, n) for n in _sort_dataset(fds, roads)[0] if _plain(n).lower() == network_name.lower()]
+            if not old:
+                raise arcpy.ExecuteError("%s exists and uses other layers than the roads of this toolbox. Choose another "
+                                         "network name." % nd)
+        if time_zone:
+            _check_time_zone_table(os.path.dirname(fds), time_zone, old)
+        if profiles:
+            _check_traffic_tables(os.path.dirname(fds), old)
+        if old:
             arcpy.management.Delete(nd)
         work = tempfile.mkdtemp(prefix="osm2network_")
         base_xml = os.path.join(work, "base_template.xml")
@@ -887,9 +952,12 @@ def complete(osm_file, gdb, fds_name=DEFAULT_FDS, network_name=DEFAULT_NETWORK,
         raise arcpy.ExecuteError("The Network Analyst extension is not available.")
     if traffic:
         _read_profiles(gdb, traffic, time_zone)
+    networks = _check_import(os.path.join(gdb, fds_name, DEFAULT_ROADS), overwrite, spatial_ref, network_name)[1]
+    gone = [os.path.join(gdb, fds_name, name) for name in networks]
     if time_zone:
-        _check_time_zone_table(gdb, time_zone)
-    _check_import(os.path.join(gdb, fds_name, DEFAULT_ROADS), overwrite, spatial_ref, network_name)
+        _check_time_zone_table(gdb, time_zone, gone)
+    if traffic:
+        _check_traffic_tables(gdb, gone)
     roads = import_osm(osm_file, gdb, fds_name, DEFAULT_ROADS, spatial_ref, overwrite, keep_connected,
                        speed_profile, urban_density)
     add_indexes(roads)
