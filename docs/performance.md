@@ -18,12 +18,15 @@ move. To make something faster, write the new, lower target here first, then wor
 | What | Baseline | Target | Command |
 |---|---|---|---|
 | Read Al Khobar and check its 300 test routes, no ArcGIS | 9 s (2026-12-25, 4-core Linux container) | at most 15 s | `python tools/od_benchmark.py check --osm khobar.osm.pbf --od benchmarks/od/khobar.csv --profile "Saudi Arabia" --gate` |
+| Merge a layer of 109,133 streets with the Riyadh file, no ArcGIS | 185 s (2026-12-26, 4-core Linux container; 374 s before) | at most 230 s | `python tools/merge_benchmark.py riyadh.osm.pbf` |
 | Create the Riyadh network | 100 s | at most 120 s | `tests/arcgis/perf_build.py` |
 | Update the Riyadh network | 120 s | at most 145 s | `tests/arcgis/perf_build.py` |
 | Route, 1 stop pair, Riyadh | 90 ms p90 | at most 110 ms p90 | `tests/arcgis/perf_solve.py` |
 | OD cost matrix 25 x 25 with hierarchy, whole country | 2.0 s p90 | at most 2.5 s p90 | `tests/arcgis/perf_solve.py` |
 
 A faster result counts only when the routes stay correct: the test-route check above must still pass.
+The merge benchmark prints a fingerprint of its whole result: a change that is only meant to make the merge faster
+must keep the fingerprint of `main`, measured on the same machine.
 
 ## Building and updating the network
 
