@@ -2037,3 +2037,27 @@ def test_loose_ends_need_only_the_ways_near_them():
     assert len(look) < 1000 and look == sorted(look)
     assert find(look) == find(None) and len(find(look)) > 3
     assert M._ways_near(ways, ids, node_xy, [], [], 150.0) == []
+
+
+def test_a_layer_of_far_apart_towns_does_not_pay_for_the_land_between():
+    import tracemalloc
+
+    def town(x, y):
+        rows = [(x, y + 100.0 * k, x + 2000.0, y + 100.0 * k) for k in range(20)]
+        return np.array(rows + [(x + 100.0 * k, y, x + 100.0 * k, y + 2000.0) for k in range(20)])
+
+    def fit(towns):
+        index = M._Index(np.vstack([town(*t) for t in towns]))
+        s, u = (np.vstack(v) for v in zip(*[M._sample(q.reshape(2, 2) + (3.0, -2.0), 5.0)[1:3] for q in index.s]))
+        tracemalloc.start()
+        at = M._fit_bend(s, u, index, np.ones(len(index.s), bool))
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        return at(s), peak
+
+    near, small = fit([(0, 0), (4000, 0)])
+    far, large = fit([(0, 0), (160000, 160000)])
+    np.testing.assert_allclose(near[:len(near) // 2], far[:len(far) // 2], atol=0.2)
+    assert np.abs(np.median(near, 0) - (-3.0, 2.0)).max() < 0.5
+    grid = (160000 / 80 + 30) ** 2 * 8          # one number per grid point: the field needs a few, not dozens
+    assert large < small + 6 * grid

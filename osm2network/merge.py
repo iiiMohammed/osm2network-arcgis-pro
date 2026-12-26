@@ -387,24 +387,28 @@ def _fit_bend(samples, dirs, index, ok):
         r = ((index.s[seg[m], :2] - moved[m]) * nrm).sum(1)
         w = 1.0 / np.maximum(1.0, np.abs(r))
         cell = np.floor(samples[m] / grid - lo + 0.5).astype(int)
-        sums, every = np.zeros((5, len(field))), np.arange(len(field))
         across = nrm[:, 0] ** 2, nrm[:, 0] * nrm[:, 1], nrm[:, 1] ** 2, nrm[:, 0] * r, nrm[:, 1] * r
+        # only the grid points near a sample: the towns of a region have much empty land between them
+        steps = range(-reach, reach + 1)
+        middle, which = np.unique(cell[:, 0] * shape[1] + cell[:, 1], return_inverse=True)
+        near = np.concatenate([middle + i * shape[1] + j for i in steps for j in steps])
+        used = np.unique(near)
+        places = iter(np.searchsorted(used, near).reshape(-1, len(middle)))
         # one pair of arrays for all sums: making new ones takes longer than adding
-        k, v = np.r_[every, np.zeros(len(cell), int)], np.zeros(len(every) + len(cell))
-        steps, at_cell = range(-reach, reach + 1), cell[:, 0] * shape[1] + cell[:, 1]
-        dx2, dy2 = ([((cell[:, k] + i + lo[k]) * grid - samples[m, k]) ** 2 for i in steps] for k in (0, 1))
+        sums, k, v = np.zeros((5, len(used))), np.r_[np.arange(len(used)), which.ravel()], np.zeros(len(used) + len(cell))
+        dx2, dy2 = ([((cell[:, c] + i + lo[c]) * grid - samples[m, c]) ** 2 for i in steps] for c in (0, 1))
         for i in steps:
             for j in steps:
                 g = w * np.exp(-(dx2[i + reach] + dy2[j + reach]) / (2 * 80.0 ** 2))
-                np.add(at_cell, i * shape[1] + j, out=k[len(every):])
+                k[len(used):] = next(places)[which.ravel()]
                 for to, val in zip(sums, across):
-                    v[:len(every)] = to         # the sums so far first: bincount adds in this order
-                    np.multiply(g, val, out=v[len(every):])
-                    to[:] = np.bincount(k, v, len(field))
+                    v[:len(used)] = to          # the sums so far first: bincount adds in this order
+                    np.multiply(g, val, out=v[len(used):])
+                    to[:] = np.bincount(k, v, len(used))
         a11, a12, a22, b1, b2 = sums
         a11, a22 = a11 + 2.0, a22 + 2.0        # too few streets, or all parallel: hardly any move
         det = a11 * a22 - a12 ** 2
-        field += np.column_stack([(a22 * b1 - a12 * b2) / det, (a11 * b2 - a12 * b1) / det])
+        field[used] += np.column_stack([(a22 * b1 - a12 * b2) / det, (a11 * b2 - a12 * b1) / det])
     size = np.hypot(*field.T)
     field *= np.minimum(1.0, 10.0 / np.maximum(size, 1e-9))[:, None]
     return at
@@ -2481,7 +2485,7 @@ def _beside_others(parts, segs, owner, index, sign, kind, tol):
     s, u = (np.concatenate([p[i] for p in parts]) for i in (1, 2))
     count = np.array([len(p[0]) for p in parts])
     line, on = np.repeat(np.arange(len(parts)), count), np.zeros(len(s), bool)
-    for k, g in index.pairs(s):
+    for k, g in index.pairs(s, max(1, math.ceil((tol + 0.001) / CELL))):
         n, o = line[k], owner[g]
         keep = np.flatnonzero((o != n) & (kind[o] == kind[n]) & ((sign[o] == 0) | (sign[n] != 0)))
         k, g, both = k[keep], g[keep], sign[n[keep]] * sign[o[keep]]
