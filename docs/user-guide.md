@@ -393,11 +393,14 @@ How it decides:
   up to 3 m deep over them (2 m for a service road) is moved to the middle of the free strip between the two
   sides, plots first and then sidewalks. Its junctions move with it, and an end that meets an OpenStreetMap
   street slides along that street. A street also stays when its move would take it off a street that it
-  meets, or onto one that it does not meet. Nothing moves when there is no strip between two sides, when
+  meets, onto one that it does not meet, or across a building, water, wall or railway of OpenStreetMap that it
+  did not cross before. Nothing moves when there is no strip between two sides, when
   another street already runs in it, in your layer or in OpenStreetMap, or when the street is deeper on a
   plot: then the plot may be the wrong one. Streets that OpenStreetMap has, bridges, tunnels and paths stay.
   Your layer is not changed. Each street that moved sideways by 1 m or more is listed as `moved off plots or
-  sidewalks`, with the metres. A street that is off but touches no plot or sidewalk is not noticed.
+  sidewalks`, with the metres. A street that is off but touches no plot or sidewalk is not noticed. The two
+  sides of a divided road stay as well. Where open ground lies between the street and the plots across it,
+  up to some 20 m wide, the middle may not be the true place: check those review points first.
 - Every match with an OpenStreetMap street gets a probability from the distance, the angle, the length, the
   name, the class and your other lines. The tool learns from your layer what each sign is worth. Below 50% your name
   and speed are not used. A line with such a match on more than half of its known part is in the review points.

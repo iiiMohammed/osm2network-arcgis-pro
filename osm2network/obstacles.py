@@ -17,6 +17,7 @@ BARRIERS = {"cable_barrier", "city_wall", "ditch", "fence", "guard_rail", "handr
             "retaining_wall", "wall"}
 RAILS = {"rail", "light_rail", "subway", "narrow_gauge", "monorail", "construction"}      # a tram runs in the street
 WATERS = {"river", "canal", "stream", "drain", "ditch", "tidal_channel"}
+KINDS = "wall", "building", "railway", "water"
 AROUND_M = 200.0        # a line that comes this close to a join is looked at
 
 

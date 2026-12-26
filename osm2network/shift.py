@@ -446,7 +446,7 @@ def lost_sight(before, after, mine, others, other, tips, cars, close, wide):
         keep = (street[j] != line[k[i]]) & car[j]
         i, j = i[keep], j[keep]
         far = _away(p[i], q[j], r[j])
-        near = far <= wide + 1
+        near = far <= wide
         return i[near], j[near], far[near], p, q, r
 
     def ahead(lines, i, j, p, q, r, slack=0.0):
@@ -464,13 +464,13 @@ def lost_sight(before, after, mine, others, other, tips, cars, close, wide):
         with np.errstate(divide="ignore", invalid="ignore"):
             t = (v[:, 0] * w[:, 1] - v[:, 1] * w[:, 0]) / den
             at = (v[:, 0] * u[:, 1] - v[:, 1] * u[:, 0]) / den
-        t = np.where((den != 0) & (t > 0.01) & (t <= wide + 1) & (at >= -more) & (at <= 1 + more), t, np.inf)
+        t = np.where((den != 0) & (t > 0.01) & (t <= wide) & (at >= -more) & (at <= 1 + more), t, np.inf)
         # another dead end that points back is as good
         for end, to, back in ((0, q[j], q[j] - r[j]), (1, r[j], r[j] - q[j])):
             way = to - p[i]
             size = np.hypot(*way.T)
             back = back / np.maximum(np.hypot(*back.T), 1e-9)[:, None]
-            ok = tip[j, end] & (size <= wide + 1) & ((way * u).sum(1) >= FACING * size) & (-(back * u).sum(1) >= FACING)
+            ok = tip[j, end] & (size <= wide) & ((way * u).sum(1) >= FACING * size) & (-(back * u).sum(1) >= FACING)
             t = np.where(ok, np.minimum(t, size), t)
         order = np.lexsort((t, i))
         first = order[np.r_[True, np.diff(i[order]) != 0]] if len(order) else order
@@ -506,6 +506,51 @@ def lost_sight(before, after, mine, others, other, tips, cars, close, wide):
     kept[i[same & (_away(place[i], q[j], r[j]) <= SAME_M)]] = True      # nan where it points at nothing
     gone = seen & ~kept
     return (set(line[k[gone]].tolist()) | set(goal[gone].tolist())) & mine
+
+
+def into_walls(before, after, mine, walls, kinds):
+    """The lines whose move takes them across a building, water, wall or railway that they did not cross before.
+
+    before, after, mine: as in lost_or_new; walls: segments (x1, y1, x2, y2); kinds: the number of the kind of each.
+    A crossing is not new when the line had one of the same kind at nearly the same place.
+    """
+    if not mine or not len(walls):
+        return set()
+    names = sorted(mine)
+    before, after = [before[n] for n in names], [after[n] for n in names]
+    a, c, line, place = _parts(before)
+    b, d, _, _ = _parts(after, before)
+    x, y, wall, _ = _parts(list(np.asarray(walls, float).reshape(-1, 2, 2)))
+    cell = 2 * BESIDE_M
+    to = _Cells(np.floor((x + y) / 2 / cell).astype(np.int64))
+    known = np.asarray(kinds)[wall]
+
+    def crossings(p, q):
+        found = []
+        for low in range(0, len(p), CHUNK):
+            i, j = to.pairs(np.floor((p[low:low + CHUNK] + q[low:low + CHUNK]) / 2 / cell).astype(np.int64), 1)
+            i += low
+            on = _cross(p[i], q[i], x[j], y[j])
+            found += zip(line[i[on]].tolist(), known[j[on]].tolist(), place[i[on]].tolist())
+        return found
+
+    was = defaultdict(list)
+    for n, kind, at in crossings(a, c):
+        was[n, kind].append(at)
+    now = crossings(b, d)
+    count = Counter((n, kind) for n, kind, _ in now)
+    return {names[n] for n, kind, at in now if count[n, kind] > len(was.get((n, kind), ()))
+            or min(abs(at - z) for z in was[n, kind]) > BESIDE_M}
+
+
+def _side(p, q, r):
+    """On which side of the line p-q the points r lie."""
+    return (q[:, 0] - p[:, 0]) * (r[:, 1] - p[:, 1]) - (q[:, 1] - p[:, 1]) * (r[:, 0] - p[:, 0])
+
+
+def _cross(p, q, r, s):
+    """Do the segments p-q and r-s cross? A point on the other line counts for one of its two sides."""
+    return ((_side(p, q, r) < 0) != (_side(p, q, s) < 0)) & ((_side(r, s, p) < 0) != (_side(r, s, q) < 0))
 
 
 def _heading(q, last):
@@ -547,14 +592,11 @@ def _touching(a, b, end, c, d, tip, reach):
     cell, found = 2 * BESIDE_M, [(np.zeros(0, int), np.zeros(0, int), np.zeros(0), np.zeros(0))]
     to = _Cells(np.floor((c + d) / 2 / cell).astype(np.int64))
 
-    def side(p, q, r):
-        return (q[:, 0] - p[:, 0]) * (r[:, 1] - p[:, 1]) - (q[:, 1] - p[:, 1]) * (r[:, 0] - p[:, 0])
-
     for low in range(0, len(a), CHUNK):
         i, j = to.pairs(np.floor((a[low:low + CHUNK] + b[low:low + CHUNK]) / 2 / cell).astype(np.int64), 1)
         i += low
         p, q, r, s = a[i], b[i], c[j], d[j]
-        apart = np.where((side(p, q, r) * side(p, q, s) < 0) & (side(r, s, p) * side(r, s, q) < 0), 0.0, np.inf)
+        apart = np.where((_side(p, q, r) * _side(p, q, s) < 0) & (_side(r, s, p) * _side(r, s, q) < 0), 0.0, np.inf)
         ends = np.full(len(i), np.inf)
         for one, two, three, is_end in ((p, r, s, end[i, 0]), (q, r, s, end[i, 1]), (r, p, q, tip[j, 0]), (s, p, q, tip[j, 1])):
             far = _away(one, two, three)

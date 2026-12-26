@@ -709,7 +709,8 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     loose = loose[count[loose] == 1]
     if opt.shift:
         areas = [(source, use) for source, use in ((parcels, "plot"), (sidewalks, None)) if source is not None]
-        lines = _off_plots(lines, user, areas, twice, index, sp, own, car, join, loose, node_xy, (lon0, lat0, kx, ky), opt, rep)
+        lines = _off_plots(lines, user, areas, twice, index, sp, own, car, join, loose, node_xy, (lon0, lat0, kx, ky), opt, rep,
+                           obstacles)
     lines = _t_vertices(lines, opt.weld_m)
     vid = _weld(lines, opt.weld_m)
 
@@ -1906,12 +1907,13 @@ def _at(q, cum, d):
     return q[k] + (q[k + 1] - q[k]) * (d - cum[k]) / max(cum[k + 1] - cum[k], 1e-9)
 
 
-def _off_plots(lines, user, areas, twice, index, sp, own, car, join, loose, node_xy, origin, opt, rep):
+def _off_plots(lines, user, areas, twice, index, sp, own, car, join, loose, node_xy, origin, opt, rep, obstacles=None):
     """Move the user's new streets into the free strip between building plots, then between sidewalks (see shift.py).
 
     areas: [(parcels.Parcels, use)]; twice: lines that are not used; join: per line the OSM segments that it may meet;
-    loose: the dead ends of OSM. Bridges, tunnels and paths stay, and streets that OSM has. This comes after the layer
-    was brought to OSM: that finds an error that many streets share, and needs all of them where they were drawn.
+    loose: the dead ends of OSM; obstacles: see merge. Bridges, tunnels and paths stay, and streets that OSM has.
+    This comes after the layer was brought to OSM: that finds an error that many streets share, and needs all of them
+    where they were drawn.
     """
     rep["shifted"] = 0
     used = [n for n in range(len(lines)) if n not in twice]
@@ -1950,7 +1952,10 @@ def _off_plots(lines, user, areas, twice, index, sp, own, car, join, loose, node
             return [[(np.asarray(ring, float) - (lon0, lat0)) * (kx, ky) for ring in rings] for rings in found]
 
         readers.append((read, {}))
-    reach = np.flatnonzero(np.any([join[n] for n in used], axis=0))
+    reach = np.zeros(len(car), bool)
+    for ok in {id(join[n]): join[n] for n in used}.values():        # a few arrays that all lines share
+        reach |= ok
+    reach = np.flatnonzero(reach)
     # only the OSM streets around the user's lines, in pieces that are not longer than those of the lines
     at_end = np.isin(sp[reach], loose)
     many = np.maximum(np.ceil(index.len[reach] / shift.BESIDE_M), 1).astype(int)
@@ -1964,6 +1969,17 @@ def _off_plots(lines, user, areas, twice, index, sp, own, car, join, loose, node
     others = np.hstack([start, start + way])[near], own[reach][k][near], tips[near]
     drives = [user[n][1].get("highway", "residential") in CAR for n in used]
     streets = car[reach][k][near]
+    walls, looked = [np.zeros((0, 5))], set()
+
+    def look(numbers):
+        """Read what OSM has around these lines that a street cannot cross: rows (x1, y1, x2, y2, kind)."""
+        spots = np.concatenate([_sample(lines[k], _obstacles.AROUND_M / 2)[1] for k in sorted(numbers)])
+        cells = np.unique(np.floor(spots / _obstacles.AROUND_M).astype(int), axis=0, return_index=True)[1]
+        found = obstacles([(float(x / kx + lon0), float(y / ky + lat0)) for x, y in spots[cells]])
+        if found:
+            q = (np.array([row[:4] for row in found], float) - (lon0, lat0) * 2) * ((kx, ky) * 2)
+            walls.append(np.column_stack([q, [_obstacles.KINDS.index(row[4]) for row in found]]))
+
     while True:
         moved, asked = np.zeros_like(at), set()
         for read, had in readers:
@@ -1977,6 +1993,12 @@ def _off_plots(lines, user, areas, twice, index, sp, own, car, join, loose, node
         wrong |= shift.lost_sight(lines, new, mine, *(v[streets] for v in others), drives, opt.snap_m, opt.join_m)
         # nor onto an OSM street that it was not on: the merge would take the two for the same street
         wrong |= {k for k in mine if drives[k] and _on(new[k]) - _on(lines[k]) >= ONTO_M}
+        streets_moved = {k for k in mine if drives[k]}
+        if obstacles is not None and streets_moved - looked:
+            look(streets_moved - looked)
+            looked |= streets_moved
+        near = np.concatenate(walls)
+        wrong |= shift.into_walls(lines, new, streets_moved, near[:, :4], near[:, 4])
         if not wrong:
             break
         free = {k for k in mine if roads[k] in shift.MOVES}

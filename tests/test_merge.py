@@ -1640,7 +1640,7 @@ def test_shift_without_parcels_changes_nothing():
 HOME = {"highway": "residential"}
 
 
-def moved(osm_streets, user, *plots, **options):
+def moved(osm_streets, user, *plots, obstacles=None, **options):
     """The merge without and with the shift: [(ways of the user as points in metres, touching OSM or not, report)]."""
     from osm2network.parcels import Parcels
     land = Parcels([([[ll(*p) for p in ((a, b), (c, b), (c, d), (a, d))]], "plot") for a, b, c, d in plots])
@@ -1650,7 +1650,7 @@ def moved(osm_streets, user, *plots, **options):
                                                    for n, s in enumerate(osm_streets)]),
                                              [([ll(*p) for p in u], HOME) if type(u) is list else ([ll(*p) for p in u[1]], u[0])
                                               for u in user], M.Options(shift=on, **{"align": False, **options}),
-                                             log=quiet, parcels=land)
+                                             log=quiet, obstacles=obstacles, parcels=land)
         (x0, y0), (x1, y1) = ll(0, 0), ll(1, 1)
         at = {r: (round((x - x0) / (x1 - x0), 1), round((y - y0) / (y1 - y0), 1)) for r, x, y in zip(ids, lons, lats)}
         old = {r for w in ways if w[0] > 0 for r in w[2]}
@@ -1888,3 +1888,22 @@ def test_two_halves_in_line_stay_joined_beside_a_side_street(side, error, gap):
     plots = (8, 6, 190, 50), (8, -50, 190, -6), (210, 6, 392, 50), (210, -50, 392, -6)
     (off, a), (on, b) = moved(roads, user, *plots, join="all")
     assert meet(off) == meet(on) and a["not_connected"] == b["not_connected"]
+
+
+@pytest.mark.parametrize("kind", ["building", "water", "wall"])
+@pytest.mark.parametrize("at", ["in the strip", "beside it", "crossed before"])
+def test_a_street_does_not_move_into_a_building_or_water(kind, at):
+    low, high = {"in the strip": (-4, 4), "beside it": (20, 30), "crossed before": (-20, 20)}[at]
+    ring = [(150, low), (170, low), (170, high), (150, high), (150, low)]
+    walls = [ll(*p) + ll(*q) + (kind,) for p, q in zip(ring, ring[1:])]
+    roads = [[(0, -300), (0, 300)], [(400, -300), (400, 300)]]
+    (_, _), (_, rep) = moved(roads, [[(0, 8), (400, 8)]], (10, 7, 390, 27), (10, -27, 390, -7), obstacles=lambda _: walls)
+    assert rep["shifted"] == (0 if at == "in the strip" else 1)
+
+
+def test_a_street_stays_when_it_would_leave_one_building_for_another():
+    walls = [ll(*p) + ll(*q) + ("building",) for x, y in ((100, 9), (300, 0))
+             for p, q in (((x, y - 2), (x, y + 2)), ((x + 20, y - 2), (x + 20, y + 2)))]
+    roads = [[(0, -300), (0, 300)], [(400, -300), (400, 300)]]
+    (_, _), (_, rep) = moved(roads, [[(0, 8), (400, 8)]], (10, 7, 390, 27), (10, -27, 390, -7), obstacles=lambda _: walls)
+    assert rep["shifted"] == 0
