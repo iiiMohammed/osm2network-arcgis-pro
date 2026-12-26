@@ -1934,7 +1934,7 @@ def _off_plots(lines, user, areas, twice, index, car, join, loose, node_xy, orig
     ties = _tied(lines, vid, opt)
 
     def taken(points, way):
-        return index.nearest(points, shift.REACH_M / 2, way, 20.0, car)[1]
+        return index.nearest(points, shift.BESIDE_M, way, 20.0, car)[1]
 
     moved, asked = np.zeros_like(at), set()
     for source, use in areas:

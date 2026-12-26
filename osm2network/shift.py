@@ -25,6 +25,8 @@ FAR_M = 25.0            # no street moves farther
 STIFF = 25.0            # how strongly neighbouring vertices move alike, against one place of a street
 FIRM = 1000.0           # the weight of what must stay, against one place of a street
 WEAK = 0.001
+BESIDE_M = 20.0         # another street is looked for up to this far beside the new place
+SHARED_M = 40.0         # a street with this much of its length, or a third of it, beside another one stays
 TILE_M = 1000.0
 
 
@@ -218,7 +220,7 @@ def displace(at, vid, roads, read, holds=(), ties=(), taken=None):
         fit = np.polyval(np.polyfit(s[ok], middle[ok], 1), s[k]) if straight else np.full(len(k), np.median(middle[ok]))
         if np.percentile(np.abs(middle[ok] - fit[ok - k[0]]), 75) < AGREE_M and np.abs(fit).max() < FAR_M:
             line[k] = fit
-    _shared(p, u, across, line, half, own, vs, taken)
+    _shared(p, u, across, line, half, own, s, vs, taken)
     line[np.isin(own, np.unique(own[np.isnan(line)]))] = np.nan
     state = []
     for i in range(len(rows)):
@@ -278,35 +280,40 @@ class _Rows:
         return [np.concatenate(c) for c in zip(*self.parts)]
 
 
-def _shared(p, u, across, line, half, own, vs, taken=None):
+def _shared(p, u, across, line, half, own, s, vs, taken=None):
     """Take the new place from the streets that would share their strip with another street."""
     k = np.flatnonzero(~np.isnan(line))
     if not len(k):
         return
     new = p[k] + across[k] * line[k][:, None]
-    first = np.r_[0, np.cumsum(np.bincount(own, minlength=len(vs)))]
-    # per end of a street its vertex and the way the street leaves it
-    ends = [((int(v[0]), u[first[n]]), (int(v[-1]), -u[first[n + 1] - 1])) for n, v in enumerate(vs)]
-
-    def goes_on(a, b):
-        """Is b the same road before or after a? Two streets that part at a junction and run side by side are not."""
-        return any(x == y and float(w @ z) < 0 for x, w in ends[a] for y, z in ends[b])
-
-    cell = REACH_M / 2
-    i, j = _join(np.floor(new / cell).astype(np.int64), np.floor(p / cell).astype(np.int64), 1)
+    far = np.minimum(half + DEEP_M, BESIDE_M)       # the other street may lie on the plots as well
+    i, j = _join(np.floor(new / BESIDE_M).astype(np.int64), np.floor(p / BESIDE_M).astype(np.int64), 1)
     near = (own[k[i]] != own[j]) & (np.abs((u[k[i]] * u[j]).sum(1)) > 0.94)
     i, j = i[near], j[near]
-    far = np.minimum(half + DEEP_M, cell)         # the other street may lie on the plots as well
     near = np.hypot(*(new[i] - p[j]).T) <= far[k[i]]
-    i, j = i[near], j[near]
-    met = {(a, b): goes_on(a, b) for a, b in set(zip(own[k[i]].tolist(), own[j].tolist()))}
-    other = np.array([not met[c] for c in zip(own[k[i]].tolist(), own[j].tolist())], bool)
+    i, j = k[i[near]], j[near]
+    # two parts of one road are near each other only around the vertex that they share: there, no part is beside the other
+    count, gap = np.bincount(own, minlength=len(vs)), _spacing(s, own, len(vs))
+    first, last = np.array([v[0] for v in vs]), np.array([v[-1] for v in vs])
+    to_end = (count * gap)[own] - s
+    apart = np.ones(len(i), bool)
+    for end_i, way_i in ((first, s), (last, to_end)):
+        for end_j, way_j in ((first, s), (last, to_end)):
+            apart &= (end_i[own[i]] != end_j[own[j]]) | (way_i[i] + way_j[j] > BESIDE_M + STEP_M)
     beside = np.zeros(len(p), bool)
-    beside[k[i[other]]] = True
+    beside[i[apart]] = True
     if taken is not None:
         beside[k] |= taken(new, u[k]) <= far[k]
-    share = np.bincount(own, beside, len(vs)) / np.bincount(own, minlength=len(vs))
-    line[share[own] > 0.3] = np.nan
+    share = np.bincount(own, beside, len(vs))
+    line[((share > 0.3 * count) | (share * gap >= SHARED_M))[own]] = np.nan
+
+
+def _spacing(s, own, size):
+    """Per street the metres between its places: the first one lies half of that from the start."""
+    out = np.zeros(size)
+    first = np.r_[True, np.diff(own) != 0]
+    out[own[first]] = 2 * s[first]
+    return out
 
 
 def _follow(state, line, first, u, vs, roads):
