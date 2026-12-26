@@ -1962,3 +1962,118 @@ def test_a_gap_in_the_middle_of_a_street_is_a_change():
     whole, cut = network([1, 2, 3], [3, 4]), network([1, 2], [3, 4])
     assert [s for s, _ in meets.changed(whole, cut)] == [(-8,)]
     assert meets.changed(cut, whole) == [] == meets.changed(whole, network([1, 2, 3, 4]))
+
+
+# --- the fast ways to look things up give what the plain ones give
+
+def _random_segments(rng, n):
+    p = rng.uniform(-900, 900, (n, 2))
+    return np.hstack([p, p + rng.normal(0, 1, (n, 2)) * rng.choice([1, 40, 300], (n, 1))])      # some cross many squares
+
+
+def test_nearest_finds_what_a_plain_search_finds():
+    rng = np.random.default_rng(5)
+    segs, pts = _random_segments(rng, 300), rng.uniform(-1000, 1000, (400, 2))
+    dirs = rng.normal(0, 1, (400, 2))
+    dirs /= np.hypot(*dirs.T)[:, None]
+    ok = rng.random(300) < 0.6
+    index = M._Index(segs)
+    along = ((pts[:, None] - segs[:, :2]) * index.dir).sum(2)
+    t = np.clip(along, 0, index.len)
+    d = np.hypot(*np.moveaxis(pts[:, None] - segs[:, :2] - index.dir * t[..., None], 2, 0))
+    turned = (np.abs(dirs @ index.dir.T) >= math.cos(math.radians(40))) & (np.abs(along - t) <= M.OVERHANG)
+    for reach in (4.0, 25.0, 70.0):
+        for use, kw in ((ok[None], {"ok": ok}), (turned, {"dirs": dirs, "angle": 40.0}),
+                        (ok & turned, {"ok": ok, "dirs": dirs, "angle": 40.0})):
+            far = np.where(use, d, np.inf)
+            want = np.where(far.min(1) <= reach, far.argmin(1), -1)
+            seg, dist, _ = index.nearest(pts, reach, **kw)
+            assert (want >= 0).sum() > 5
+            np.testing.assert_array_equal(seg, want)
+            np.testing.assert_allclose(dist[seg >= 0], far.min(1)[seg >= 0], atol=1e-9)
+
+
+def test_squares_looked_up_together_equal_single_ones():
+    rng = np.random.default_rng(6)
+    segs = _random_segments(rng, 200)
+    one, many = M._Index(segs), M._Index(segs)
+    squares = [(i, j) for i in range(-60, 60, 3) for j in range(-60, 60, 3)]        # also outside the data
+    for r in (1, 2):
+        for c, got in zip(squares, many._around_all(squares, r)):
+            np.testing.assert_array_equal(got, one._around(*c, r))
+    empty = M._Index(np.zeros((0, 4)))
+    assert not any(len(v) for v in empty._around_all(squares, 1))
+    assert (empty.nearest(rng.uniform(0, 1000, (50, 2)), 20.0)[0] == -1).all()
+
+
+def test_samples_of_many_lines_equal_those_of_each_line():
+    rng = np.random.default_rng(7)
+    lines = [np.cumsum(rng.normal(0, rng.choice([0.01, 1, 50]), (rng.integers(2, 9), 2)), 0) + rng.uniform(-4e4, 4e4, 2)
+             for _ in range(500)]
+    lines += [np.repeat(q, 2, 0) for q in lines[:20]] + [np.zeros((3, 2)), np.array([[0.0, 0], [7.5, 0], [15, 0], [15, 0]])]
+    for got, q in zip(M._samples(lines, 5.0), lines):
+        for a, b in zip(got, M._sample(q, 5.0)):
+            np.testing.assert_array_equal(a, b)
+    assert M._samples([], 5.0) == []
+
+
+def test_loose_ends_need_only_the_ways_near_them():
+    rng = np.random.default_rng(8)
+    node_xy, ids = rng.uniform(0, 6000, (2500, 2)), np.arange(1, 2501)
+    ways = []
+    for k, a in enumerate(rng.integers(1, 2501, 2000).tolist(), 1):
+        near = np.hypot(*(node_xy - node_xy[a - 1]).T).argsort()
+        ways.append((k, {"highway": "residential"}, [a, int(near[rng.integers(1, 9)]) + 1]))
+    ends = [(w, 0) for w in range(0, 2000, 80)]
+
+    def at(r):
+        return node_xy[r - 1]
+
+    def find(look):
+        found = gaps.find(ways, at, ends, 60.0, lambda t: True, lambda t: False, None, look)
+        return [(g.node, g.kind, g.target, g.gap, g.around, g.why) for g in found]
+
+    look = M._ways_near(ways, ids, node_xy, [], [at(ways[w][2][end]) for w, end in ends], 240.0)
+    assert len(look) < 1000 and look == sorted(look)
+    assert find(look) == find(None) and len(find(look)) > 3
+    assert M._ways_near(ways, ids, node_xy, [], [], 150.0) == []
+
+
+def test_a_layer_of_far_apart_towns_does_not_pay_for_the_land_between():
+    import tracemalloc
+
+    def town(x, y):
+        rows = [(x, y + 100.0 * k, x + 2000.0, y + 100.0 * k) for k in range(20)]
+        return np.array(rows + [(x + 100.0 * k, y, x + 100.0 * k, y + 2000.0) for k in range(20)])
+
+    def fit(towns):
+        index = M._Index(np.vstack([town(*t) for t in towns]))
+        s, u = (np.vstack(v) for v in zip(*[M._sample(q.reshape(2, 2) + (3.0, -2.0), 5.0)[1:3] for q in index.s]))
+        tracemalloc.start()
+        at = M._fit_bend(s, u, index, np.ones(len(index.s), bool))
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        return at(s), peak
+
+    near, small = fit([(0, 0), (4000, 0)])
+    far, large = fit([(0, 0), (160000, 160000)])
+    np.testing.assert_allclose(near[:len(near) // 2], far[:len(far) // 2], atol=0.2)
+    assert np.abs(np.median(near, 0) - (-3.0, 2.0)).max() < 0.5
+    grid = (160000 / 80 + 30) ** 2 * 8          # one number per grid point: the field needs a few, not dozens
+    assert large < small + 6 * grid
+
+
+def test_a_layer_whose_first_half_matches_nothing_is_merged():
+    """The offset is first fitted on every other line: here those are all new streets."""
+    osm = [[(0, 200.0 * k), (900, 200.0 * k)] for k in range(8)]
+    lons, lats = (np.array(v) for v in zip(*(ll(*p) for line in osm for p in line)))
+    ways = [(k + 1, {"highway": "residential"}, [2 * k + 1, 2 * k + 2]) for k in range(8)]
+    user = [([ll(x, y + off) for x, y in line], {"highway": "residential"}) for line in osm for off in (100.0, 5.0)]
+    rep = M.merge(ways, np.arange(1, 17), lons, lats, user, M.Options(), log=quiet)[4]
+    assert rep["new"] == 8
+
+
+def test_no_offset_is_fitted_where_nothing_matches():
+    index = M._Index(np.array([[0.0, 0, 900, 0]]))
+    s, u = M._sample(np.array([[0.0, 400], [900, 400]]), 5.0)[1:3]
+    assert not M._fit_bend(s, u, index, np.ones(1, bool))(s).any()

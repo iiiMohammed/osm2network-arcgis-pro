@@ -53,12 +53,13 @@ def heading(points):
     return np.zeros(2)
 
 
-def _near(ways, at, spots, reach):
-    """Segments (x1, y1, x2, y2, way, position) of all ways within reach of one of the spots."""
+def _near(ways, at, spots, reach, look):
+    """Segments (x1, y1, x2, y2, way, position) of the ways to look at within reach of one of the spots."""
     size = 2 * reach
     cells = {(math.floor(x / size) + i, math.floor(y / size) + j) for x, y in spots for i in (-1, 0, 1) for j in (-1, 0, 1)}
     rows, own = [], []
-    for w, (_, tags, refs) in enumerate(ways):
+    for w in look:
+        _, tags, refs = ways[w]
         if "highway" not in tags:
             continue
         pts = [at(r) for r in refs]
@@ -89,22 +90,24 @@ def _within(graph, start, goals, limit):
     return None
 
 
-def find(ways, at, ends, reach, is_car, is_closed, is_open=None):
+def find(ways, at, ends, reach, is_car, is_closed, is_open=None, look=None):
     """Look straight ahead from every loose end.
 
     ways: [(id, tags, refs)]; at(ref): (x, y) in metres or None; ends: [(way, 0 or -1)] to look at;
     is_car(tags): it is a street; is_closed(tags): never join it (bridge, tunnel, motorway);
     is_open(tags): a car may drive there, for the way round. None: every street.
+    look: the positions of all ways that come within AROUND_M or 4 times reach of an end, to save time. None: all ways.
     Returns a Gap for every end with something in its way within reach.
     """
     if not ends:
         return []
+    look = range(len(ways)) if look is None else look
     line = {}
     for w, end in ends:
         pts = [np.array(at(r), float) for r in ways[w][2]]
         line[w, end] = pts if end == -1 else pts[::-1]
     spots = [line[e][-1] for e in ends]
-    segs, own = _near(ways, at, spots, reach)
+    segs, own = _near(ways, at, spots, reach, look)
     size, cells = 2 * reach, defaultdict(list)
     for k, (x1, y1, x2, y2) in enumerate(segs.tolist()):
         steps = int(max(abs(x1 - x2), abs(y1 - y2)) // size) + 1
@@ -115,7 +118,8 @@ def find(ways, at, ends, reach, is_car, is_closed, is_open=None):
     closed = np.array([is_closed(ways[w][1]) for w in own[:, 0].tolist()], bool)
     graph = defaultdict(list)       # without directions: a loop is a loop
     uses = defaultdict(int)
-    for _, tags, refs in ways:
+    for w in look:
+        _, tags, refs = ways[w]
         if is_car(tags):
             for a, b in zip(refs, refs[1:]):
                 p, q = at(a), at(b)
