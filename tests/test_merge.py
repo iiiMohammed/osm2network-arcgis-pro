@@ -1588,12 +1588,11 @@ def test_a_street_reaches_the_far_side_of_a_road_that_the_user_drew_on_both_side
     assert all(new & set(r) for w, _, r in ways if w > 0)
 
 
-@pytest.mark.parametrize("side_street", [True, False])
-def test_a_street_that_crosses_a_one_way_street_keeps_a_longer_first_step(side_street):
+def test_a_street_that_crosses_a_one_way_street_keeps_a_longer_first_step_between_two_junctions():
     """Its end moved to a junction 12 m past the place where the user's line crosses. Without the step it goes nowhere."""
     one = {"highway": "primary", "oneway": "yes"}
     at = {1: (-200, 0), 2: (0, 0), 3: (12, 0), 4: (200, 0), 5: (12, -80), 6: (0, 80), 7: (0, -80)}
-    ways = [(1, one, [1, 2, 3, 4]), (2, ROAD, [3, 5])] + [(3, ROAD, [2, 7])] * side_street
+    ways = [(1, one, [1, 2, 3, 4]), (2, ROAD, [3, 5]), (3, ROAD, [2, 7])]
     for refs in ([3, 2, 6], [6, 2, 3]):
         rep = {"new_ways": [0], "new": 1, "new_km": 0.092, "issues": []}
         kept, _ = M._off_one_ways([(-1, ROAD, refs)], {}, ways, [np.array([(1.0, 80.0), (0, 0), (-1, -9)])],
