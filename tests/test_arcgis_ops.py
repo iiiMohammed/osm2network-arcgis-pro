@@ -706,6 +706,8 @@ def test_other_tools_refuse_only_what_exists(ops, tmp_path):
     folder.mkdir()
     (folder / "Old.shp").write_text("")
     assert "Old.shp exists" in ops.output_problem(str(folder / "Old"))      # Pro adds the extension
+    (folder / "Table.dbf").write_text("")
+    assert "Table.dbf exists" in ops.output_problem(str(folder / "Table.shp"))
     old, new = tmp_path / "old.osm", str(tmp_path / "new.osm")
     old.write_text("old")
     assert list(ops.output_problems(["x.gdb/New", None], [str(old), new, None])) == [str(old)]
@@ -749,6 +751,47 @@ def test_several_outputs_are_written_together_or_not_at_all(ops):
     with pytest.raises(RuntimeError, match="disk full"):
         ops._write_together(("a", 1), ("b", 2), ("c", 3))
     assert [c.args for c in ops.arcpy.management.Delete.call_args_list] == [("a",), ("b",)]
+
+
+def test_a_failed_download_leaves_other_files_alone(ops, tmp_path):
+    out, other = tmp_path / "a.osm", tmp_path / "a.osm.part"
+    other.write_text("mine")
+    ops.urllib = MagicMock()
+    ops.urllib.request.urlopen.return_value.__exit__.return_value = False
+    read = ops.urllib.request.urlopen.return_value.__enter__.return_value.read
+    read.side_effect = [b"half", OSError("connection lost")]
+    with pytest.raises(OSError, match="lost"):
+        ops.download_extract("https://example.com/a.osm", str(out))
+    assert [p.name for p in tmp_path.iterdir()] == ["a.osm.part"]
+    read.side_effect = [b"all", b""]
+    ops.download_extract("https://example.com/a.osm", str(out))
+    assert out.read_bytes() == b"all" and other.read_text() == "mine"
+
+
+def test_a_network_never_takes_the_place_of_other_data(ops):
+    _files(ops, "x.gdb/OSM/Mine")
+    ops._has_routing_fields = lambda *_: True
+    with pytest.raises(RuntimeError, match="not a network dataset"):
+        ops.create_network("x.gdb/OSM/Roads", "Mine")
+    assert not ops.arcpy.management.Delete.called
+
+
+def test_time_zones_of_another_network_stop_the_tool_first(ops):
+    ops.arcpy.Exists.return_value = True
+    ops.import_osm = MagicMock()
+    own = [SimpleNamespace(name="OBJECTID", type="OID"), SimpleNamespace(name="MSTIMEZONE", type="String")]
+    noted = own + [SimpleNamespace(name="note", type="String")]
+    cursor = ops.arcpy.da.SearchCursor.return_value.__enter__
+    ops.arcpy.CheckExtension.return_value = "Available"
+    for rows, fields in (([("A",), ("B",)], own), ([("A",)], noted), ([], [SimpleNamespace(name="other", type="String")])):
+        cursor.return_value, ops.arcpy.ListFields.return_value = rows, fields
+        for run in (lambda: ops.complete("a.osm", "x.gdb", overwrite=True), lambda: ops.create_network("x.gdb/OSM/Roads")):
+            with pytest.raises(RuntimeError, match="other data"):
+                run()
+    assert not ops.arcpy.management.Delete.called and not ops.import_osm.called
+    for rows, fields in (([("A",)], own), ([], own), ([("UTC",)], noted)):
+        cursor.return_value, ops.arcpy.ListFields.return_value = rows, fields
+        ops._check_time_zone_table("x.gdb", "UTC")
 
 
 def test_a_file_of_a_failed_run_is_removed(ops, tmp_path):

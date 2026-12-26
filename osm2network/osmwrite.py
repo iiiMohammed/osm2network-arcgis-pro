@@ -29,6 +29,15 @@ def same_file(a, b):
         return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
+def partial_name(target):
+    """A name beside the target for the file while it is written. A file that has the name already is not ours."""
+    name, k = target + ".part", 1
+    while os.path.lexists(name):
+        k += 1
+        name = "%s.%d.part" % (target, k)
+    return name
+
+
 def write(source, target, before, after, new_nodes):
     """Copy source to target with the ways of a merge.
 
@@ -47,7 +56,7 @@ def write(source, target, before, after, new_nodes):
     for wid, group in parts.items():
         if wid not in old or len(group) > 1 or group[0][1] != old[wid][1] or list(group[0][2]) != list(old[wid][2]):
             changed[wid] = group
-    partial = target + ".part"
+    partial = partial_name(target)
     try:
         (_write_pbf if source.lower().endswith(".pbf") else _write_xml)(source, partial, old, changed, sorted(new_nodes))
         os.replace(partial, target)

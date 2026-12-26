@@ -26,6 +26,7 @@ from . import merge as M
 from . import parcels as PC
 from . import parking as K
 from . import od_matrix
+from . import osmwrite
 from . import publishing as P
 from . import service_checks
 from . import routing_services as R
@@ -69,17 +70,21 @@ def download_extract(url, out_file):
     _check_outputs(files=[out_file])
     _progress("Downloading " + url)
     req = urllib.request.Request(url, headers={"User-Agent": "osm2network-arcgis-pro"})
-    tmp = out_file + ".part"
+    tmp = osmwrite.partial_name(out_file)
     t = time.time()
-    with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
-        total = 0
-        while True:
-            chunk = r.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk)
-            total += len(chunk)
-    os.replace(tmp, out_file)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "xb") as f:
+            total = 0
+            while True:
+                chunk = r.read(1 << 20)
+                if not chunk:
+                    break
+                f.write(chunk)
+                total += len(chunk)
+        os.replace(tmp, out_file)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
     _msg("Saved %s (%.1f MB in %.0f s)" % (out_file, total / 1e6, time.time() - t))
     return out_file
 
@@ -493,7 +498,8 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
             raise arcpy.ExecuteError("%s already exists. Turn on Overwrite or choose another name." % fds)
         arcpy.management.Delete(fds)
     signpost_fc, signpost_table = signpost_names(roads)
-    if arcpy.Exists(signpost_table) and not arcpy.Exists(signpost_fc):
+    if (arcpy.Exists(signpost_table) and not arcpy.Exists(signpost_fc)
+            and has_fields(signpost_table, [f[0] for f in G.STREET_FIELDS])):
         # the table is outside the feature dataset, so it stays when that is deleted
         arcpy.management.Delete(signpost_table)
     for name in [roads_name] + [os.path.basename(p) for p in extra_names(roads_name)
@@ -577,6 +583,21 @@ def windows_time_zones():
         return sorted(names)
     except Exception:
         return [DEFAULT_TIME_ZONE, "Arab Standard Time"]
+
+
+def _check_time_zone_table(gdb, time_zone):
+    """Stop, before anything is replaced, when the time zones of the geodatabase belong to something else."""
+    table = os.path.join(gdb, T.TIME_ZONE_TABLE)
+    if not arcpy.Exists(table):
+        return
+    names = [f.name.upper() for f in arcpy.ListFields(table) if f.type != "OID"]
+    rows = []
+    if "MSTIMEZONE" in names:
+        with arcpy.da.SearchCursor(table, ["MSTIMEZONE"]) as cur:
+            rows = [r[0] for r in cur]
+    if rows != [time_zone] and (names != ["MSTIMEZONE"] or len(rows) > 1):
+        raise arcpy.ExecuteError("%s holds other data than the one time zone of this toolbox. Use another geodatabase."
+                                 % table)
 
 
 def _time_zone_table(gdb, time_zone, replace=True):
@@ -666,7 +687,11 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
         if not directed:
             arcpy.AddWarning("Legacy roads retain horizontal connectivity and original costs. "
                              "Import the OSM file again to enable levels, directed signals and strict modes.")
+        if time_zone:
+            _check_time_zone_table(os.path.dirname(fds), time_zone)
         if arcpy.Exists(nd):
+            if arcpy.Describe(nd).dataType != "NetworkDataset":
+                raise arcpy.ExecuteError("%s exists and is not a network dataset. Choose another network name." % nd)
             arcpy.management.Delete(nd)
         work = tempfile.mkdtemp(prefix="osm2network_")
         base_xml = os.path.join(work, "base_template.xml")
@@ -726,6 +751,8 @@ def complete(osm_file, gdb, fds_name=DEFAULT_FDS, network_name=DEFAULT_NETWORK,
              spatial_ref=None, overwrite=False, keep_connected=True, time_zone=DEFAULT_TIME_ZONE,
              speed_profile=rules.DEFAULT_PROFILE, traffic=None, driving_side="Right",
              urban_density=rules.URBAN_DENSITY_DEFAULT, use_levels=True):
+    if time_zone:
+        _check_time_zone_table(gdb, time_zone)
     roads = import_osm(osm_file, gdb, fds_name, DEFAULT_ROADS, spatial_ref, overwrite, keep_connected,
                        speed_profile, urban_density)
     add_indexes(roads)
@@ -1434,8 +1461,9 @@ def output_problem(path, validating=False, geodatabase_only=False):
                     "created again.")
         if not database:
             return "Save the result in a geodatabase. A shapefile or GeoPackage does not work here: %s" % path
-    if not database:        # a name without its extension becomes a shapefile or a dBASE table
-        return next((_EXISTS % (path + end) for end in (".shp", ".dbf") if os.path.exists(path + end)), None)
+    if not database:        # a name without its extension becomes a shapefile, whose attributes are a dBASE table
+        stem = re.sub(r"\.(shp|dbf)$", "", path, flags=re.IGNORECASE)
+        return next((_EXISTS % (stem + end) for end in (".shp", ".dbf") if os.path.exists(stem + end)), None)
     # A name is unique in the whole geodatabase. Pro finds a feature class of a feature dataset without the name of the
     # dataset, but not a network dataset or a topology.
     base = os.path.dirname(folder) if in_dataset else folder
