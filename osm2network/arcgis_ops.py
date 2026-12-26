@@ -1286,6 +1286,11 @@ def _wgs(lon, lat):
     return arcpy.PointGeometry(arcpy.Point(lon, lat), arcpy.SpatialReference(4326))
 
 
+def _cut_name(text, size=TRIP_NAME):
+    """A name that fits a text field. The field counts UTF-16 units, and an emoji takes two; it is not cut in half."""
+    return text.encode("utf-16-le", "surrogatepass")[:2 * size].decode("utf-16-le", "ignore")
+
+
 def _timed_line(shape, minutes):
     """[(lon, lat, minutes from the start)] of a route with measures.
 
@@ -1371,12 +1376,12 @@ def _own_trips(nd, layer, name_field, modes):
     with arcpy.da.SearchCursor(layer, fields, **({} if as_roads else _in_wgs84(layer))) as cur:
         for oid, shape, *more in cur:
             if saved and more[1] and None not in more[2:]:
-                out.append(((more[0] or "Trip %d" % oid)[:TRIP_NAME], more[1], tuple(more[2:4]), tuple(more[4:6])))
+                out.append((_cut_name(more[0] or "Trip %d" % oid), more[1], tuple(more[2:4]), tuple(more[4:6])))
                 continue
             if shape is None or shape.pointCount < 2:
                 empty += 1
                 continue
-            name = str(more[0]).strip()[:100] if more and more[0] not in (None, "") else "Trip %d" % oid
+            name = _cut_name(str(more[0]).strip(), 100) if more and more[0] not in (None, "") else "Trip %d" % oid
             if name in used:
                 name = "%s (%d)" % (name, oid)
             used.add(name)
@@ -1591,7 +1596,7 @@ def _write_changes(nd, rows, solved, changes, places, out_changes, out_places):
 
     def lines():
         for k, c in changes.items():
-            name, mode, before, meters = rows[k][0][:TRIP_NAME], rows[k][1], rows[k][6], rows[k][7]
+            name, mode, before, meters = _cut_name(rows[k][0]), rows[k][1], rows[k][6], rows[k][7]
             after, new_meters = solved[k][:2] if k in solved else (None, None)
             pct = 100.0 * c.minutes / before if c.minutes is not None and before else None
             for part, points in (("Before", c.before), ("After", c.after)):

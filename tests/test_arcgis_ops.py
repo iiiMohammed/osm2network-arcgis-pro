@@ -804,6 +804,12 @@ def test_saved_trips_keep_their_travel_mode_and_ends(ops):
     assert ops._own_trips("nd", "layer", None, ["Driving"]) == [("A", "Cycling", (5.0, 1.0), (6.0, 2.0))]
 
 
+def test_an_emoji_counts_twice_in_the_length_of_a_name(ops):
+    car = chr(0x1F697)
+    assert ops._cut_name("1" + 119 * car) == "1" + 63 * car       # 127 units, half a car does not fit
+    assert ops._cut_name(100 * car, 100) == 50 * car and ops._cut_name("A" * 128) == "A" * 128
+
+
 def test_names_that_are_too_long_for_the_result_are_cut(ops):
     _datums(ops, layer="WGS 84", nd="WGS 84")
     ops.has_fields = lambda *_: True
