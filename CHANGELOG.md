@@ -7,6 +7,9 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Save Test Routes** and **Compare Test Routes** solve the same trips before and after an update. They show
+  which trips broke, became slower or faster, take another way or end at another street, and the places that
+  explain it. A script can stop before a bad network is published.
 - **Merge Streets With OSM** adds the streets of your own layer that OpenStreetMap does not have,
   and your street names, to a copy of an OSM file. It proposes how your fields and values map to
   OpenStreetMap, does not add streets twice, and writes the places to check as points. A

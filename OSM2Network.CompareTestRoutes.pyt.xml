@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metadata xml:lang="en">
+  <Esri>
+    <CreaDate>20261219</CreaDate>
+    <CreaTime>00000000</CreaTime>
+    <ArcGISFormat>1.0</ArcGISFormat>
+    <SyncOnce>FALSE</SyncOnce>
+    <ModDate>20261219</ModDate>
+    <ModTime>00000000</ModTime>
+    <ArcGISProfile>ItemDescription</ArcGISProfile>
+  </Esri>
+  <tool name="CompareTestRoutes" displayname="Compare Test Routes" toolboxalias="osm2network" xmlns="">
+    <arcToolboxHelpPath>c:\program files\arcgis\pro\Resources\Help\gp</arcToolboxHelpPath>
+    <parameters>
+      <param name="in_network" displayname="Input Network Dataset" type="Required" direction="Input" datatype="Network Dataset" expression="in_network">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The network dataset after the update.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The network dataset after the update.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="in_routes" displayname="Input Test Routes" type="Required" direction="Input" datatype="Feature Layer" expression="in_routes">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The routes written by Save Test Routes before the update. Lines that were drawn into them later are left out: run Save Test Routes on them first.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The routes written by Save Test Routes before the update. Lines that were drawn into them later are left out: run Save Test Routes on them first.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="out_changes" displayname="Output Changes" type="Required" direction="Output" datatype="Feature Class" expression="out_changes">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The new line feature class to write, with the stretches that changed.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The new line feature class to write, with the stretches that changed.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="out_places" displayname="Output Places (optional)" type="Optional" direction="Output" datatype="Feature Class" expression="{out_places}">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The new point feature class to write, with the places to check.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The new point feature class to write, with the places to check.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="min_percent" displayname="Smallest Change (%)" type="Optional" direction="Input" datatype="Double" expression="{min_percent}">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Report a trip as slower or faster when its time changed by at least this share, and as going another way when this share of its route is new. Default: 10.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Report a trip as slower or faster when its time changed by at least this share, and as going another way when this share of its route is new. Default: 10.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="min_minutes" displayname="Smallest Change (minutes)" type="Optional" direction="Input" datatype="Double" expression="{min_minutes}">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Report a trip as slower or faster only when its time also changed by at least this many minutes, so that short trips do not stand out. Default: 1.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Report a trip as slower or faster only when its time also changed by at least this many minutes, so that short trips do not stand out. Default: 1.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="check_count" displayname="Trips to Check" type="Derived" direction="Output" datatype="Long" expression="{check_count}">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The number of trips that are broken, slower, faster or end at another street.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The number of trips that are broken, slower, faster or end at another street.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+      <param name="broken_count" displayname="Broken Trips" type="Derived" direction="Output" datatype="Long" expression="{broken_count}">
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The number of trips without a route.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The number of trips without a route.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+      </param>
+    </parameters>
+    <summary>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Solves saved test routes again after an update and shows which trips changed, and where.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</summary>
+    <usage>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;UL&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Broken: the trip has no route any more. End moved: it now starts or ends more than 50 m away, because the street there is gone or closed. Slower and Faster: the time changed by at least both limits, also when an end moved but most of the change is on another part. Other way: about the same time over other roads.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;A change is not always a mistake: a new bridge makes trips faster. The tool shows where to look, and you decide.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Output Changes has two lines per trip: the stretch of the old route (part = Before) and of the new route (After) with the largest part of the change.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Output Places has one point for all the trips that changed on the same stretch, those with the most trips first. For a road that was lost or became slower, the tool solves short trips along the old route to find the spot. It is a lead, not a proof: look at stretch_m to see how long the stretch is. A broken trip whose cause was not found has no place number, and a warning counts them. A trip that lost two roads is shown at the first one, so compare again after a repair.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;In a script or model, use Trips to Check and Broken Trips to stop before a bad network is published.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Times are without traffic at a time of day.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;The tool never replaces data, also when overwriting is allowed: use new output names for each comparison.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;LI&gt;&lt;P&gt;&lt;SPAN&gt;Requires the Network Analyst extension.&lt;/SPAN&gt;&lt;/P&gt;&lt;/LI&gt;&lt;/UL&gt;&lt;/DIV&gt;&lt;/DIV&gt;</usage>
+    <scriptExamples>
+      <scriptExample>
+        <title>CompareTestRoutes example (stand-alone script)</title>
+        <para>Updates a network and stops when a test route broke.</para>
+        <code>import arcpy
+arcpy.ImportToolbox(r"C:\GIS\osm2network-arcgis-pro\OSM2Network.pyt")
+arcpy.CheckOutExtension("Network")
+gdb = r"C:\GIS\Riyadh\Riyadh.gdb"
+nd = gdb + r"\OSM\OSM_ND"
+arcpy.osm2network.SaveTestRoutes(nd, gdb + r"\TestRoutes")
+arcpy.osm2network.UpdateOSMNetworkDataset(nd, r"C:\GIS\Riyadh\new.osm.pbf")
+result = arcpy.osm2network.CompareTestRoutes(
+    nd, gdb + r"\TestRoutes", gdb + r"\Changes", gdb + r"\Places")
+if int(result.getOutput("broken_count")):
+    raise SystemExit("Some trips have no route any more")
+</code>
+      </scriptExample>
+    </scriptExamples>
+  </tool>
+  <dataIdInfo>
+    <idCitation>
+      <resTitle>Compare Test Routes</resTitle>
+    </idCitation>
+    <idPurp>Solves saved test routes again after an update and shows which trips changed, and where.</idPurp>
+    <idCredit>OSM2Network contributors. Data (c) OpenStreetMap contributors, ODbL.</idCredit>
+    <searchKeys>
+      <keyword>test routes</keyword>
+      <keyword>monitoring</keyword>
+      <keyword>quality</keyword>
+      <keyword>regression</keyword>
+      <keyword>update</keyword>
+    </searchKeys>
+  </dataIdInfo>
+  <distInfo>
+    <distributor>
+      <distorFormat>
+        <formatName>ArcToolbox Tool</formatName>
+      </distorFormat>
+    </distributor>
+  </distInfo>
+  <mdHrLv>
+    <ScopeCd value="005" />
+  </mdHrLv>
+  <mdDateSt Sync="TRUE">20261219</mdDateSt>
+</metadata>

@@ -204,6 +204,41 @@ The values explain why **Saudi Arabia** uses the `rural` table everywhere. Limit
 - The OpenStreetMapSpeeds values already include some waiting at signals, and the network adds a
   signal delay on top. In this sample that changed the ratio by about 0.01.
 
+## Test routes on your own network
+
+The OD benchmark above guards the toolbox's rules in CI. **Save Test Routes** and **Compare Test Routes**
+guard your own network, in ArcGIS Pro, with its turns, signals and barriers:
+
+1. **Save** solves each trip and keeps its two ends, time, distance and route. The route's measures
+   ["record the cumulative impedance to reach a given position"](https://doc.esri.com/en/arcgis-pro/latest/tool-reference/network-analyst/make-route-analysis-layer.html).
+2. **Compare** solves the same ends on the updated network. Places that both routes pass, within 10 m, are
+   matched. The time gained or lost between them shows which part of the trip changed, on a detour as well
+   as on the same road at another speed.
+3. The stretch reported for a slower or faster trip is the shortest one with 80% of the change. If the whole
+   network became slower, that stretch is most of the route.
+4. For a broken trip, short trips along its old route are solved to find the part that is lost, in two rounds of
+   20 steps.
+5. Trips whose stretches share a piece of road get one place. Trips that only cross do not. The shared stretch of
+   a lost or slower road is searched again in the same way.
+
+The idea of fixed trips, with the lost and the new part of each route and one notice for all of them,
+follows [RouteQA2](https://community.openstreetmap.org/t/150151), which watches OpenStreetMap in Germany.
+The limits (50 m, 10 m, 80%, 10% and 1 minute) are choices of this tool, not values from a standard.
+
+How well it finds a cause was simulated without ArcGIS on the pinned extracts: 200 random trips, and one road
+at a time that at least 3 of them use was closed, or made 8 times slower. Limits were 5% and half a minute.
+
+| City | Change | Seen | One place for all trips | Distance from the place to the road, median / 75% / largest |
+|---|---|---|---|---|
+| Al Khobar | 25 roads closed | 24 | 22 of 24 | 0 m / 50 m / 1.3 km |
+| Al Khobar | 25 roads slower | 23 | 21 of 23 | 0 m / 5 m / 2.8 km |
+| Riyadh | 25 roads closed | 21 | 20 of 21 | 19 m / 141 m / 5.8 km |
+| Riyadh | 25 roads slower | 18 | 17 of 18 | 0 m / 140 m / 5.8 km |
+
+The changes that were not seen moved no trip by more than the limits. A place far from the road is
+usually a closed road that also closes the roads that only led to it. A new road is located less precisely
+(median 192 m in Al Khobar and 186 m in Riyadh), because the old network is gone and cannot be searched.
+
 ## Where it runs
 
 | Where | Data | Gate |

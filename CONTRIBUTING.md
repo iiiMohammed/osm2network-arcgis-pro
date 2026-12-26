@@ -41,6 +41,7 @@ When an issue does not say how to choose between two goals, [PRODUCT.md](PRODUCT
 | `osm2network/rules.py` | OSM tags to access, direction and speed | no |
 | `osm2network/edges.py` | Splits ways into network edges, travel times | no |
 | `osm2network/lines.py` | Transit lines and their stop order from OSM route relations | no |
+| `osm2network/routewatch.py` | Compares the routes of fixed trips before and after an update | no |
 | `osm2network/stations.py` | Stations, entrances and stops from OSM tags | no |
 | `osm2network/template.py` | Adds costs, restrictions and travel modes to Pro's network template | no |
 | `tests/` | Offline unit tests (pytest) | no |

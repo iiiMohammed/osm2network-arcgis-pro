@@ -153,6 +153,8 @@ Esri licensing pages above and have not been run separately.
 | **Create OSM Network Dataset** | Builds a ready-to-use network dataset from an OSM file (runs steps 2 to 4) | yes |
 | **Update OSM Network Dataset** | Refreshes roads, upgrades a compatible network at its current path or creates an upgraded copy. Both upgrades support preview | yes |
 | **Check OSM Network** | Solves random routes per travel mode and reports the success rate; can save the routes | yes |
+| **Test routes** > **Save Test Routes** | Solves a fixed set of trips, your own or random ones, and saves their routes before an update | yes |
+| **Test routes** > **Compare Test Routes** | Solves the saved trips again after an update and shows which ones broke, became slower or faster or take another way, and where | yes |
 | **Solve OD Cost Matrix in Parallel** | Finds the exact time and distance between all origins and destinations, sharing the origins between processes | yes |
 | **Publish OSM Routing Services** | Previews and publishes independent or Portal routing services, stages a .sd or validates an existing NAServer | yes |
 | **Check OSM Data Quality** | Reports name (Arabic and English), speed limit, lane and one-way coverage, islands, dead ends, near misses, crossings without a shared node, turn movements by mode, the effect of closed barriers and suspect one-way roads in an OSM file; can save the problems as points | no |

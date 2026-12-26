@@ -216,6 +216,93 @@ TOOLS = {
             '    r"C:\\GIS\\AlKhobar\\AlKhobar.gdb\\CheckRoutes")\n',
         )],
     },
+    "SaveTestRoutes": {
+        "summary": "Solves a fixed set of trips and saves their routes, to compare with after the network is updated.",
+        "usage": [
+            "Run it before you update a network or merge streets into it. After the update, Compare Test Routes solves "
+            "the same trips again and shows what changed.",
+            "Your own trips are the best test: draw one line from the start to the end of each trip that matters, such "
+            "as fire station to hospital. Only the two ends of a line count, not its shape.",
+            "Without your own trips, the tool picks random ones between roads that the travel mode may use, over short "
+            "and long distances.",
+            "Only roads that a trip uses are watched. Use more trips to cover more roads.",
+            "To accept the changes after an update, run this tool on the updated network with the saved test routes as "
+            "Your Trips and a new output name. They keep their names, travel modes and ends.",
+            "The tool never replaces data, also when overwriting is allowed: the output must be a new name.",
+            "Save the result in a geodatabase, outside the feature dataset of the network, which is replaced when the "
+            "network is created again.",
+            "Requires the Network Analyst extension.",
+        ],
+        "tags": ["test routes", "monitoring", "quality", "regression", "update"],
+        "params": {
+            "in_network": ("The network dataset before the update.", None),
+            "out_routes": ("The new line feature class to write, with one route per trip and travel mode.", None),
+            "in_trips": ("A line layer with one line per trip, drawn from its start to its end, or the result of an "
+                         "earlier run of this tool. Leave it empty to use random trips.", None),
+            "name_field": ("The field with the name of each trip. Not used for the result of an earlier run.", None),
+            "travel_modes": ("The travel modes to solve each trip with: Driving (default), Walking or Cycling. Saved test "
+                             "routes keep their own.",
+                             'List of strings: "Driving" (default), "Walking", "Cycling".'),
+            "trip_count": ("How many random trips to make for each travel mode (1 to 2000). Default: 200.", None),
+            "seed": ("The random seed that picks the trips. The same seed on the same network gives the same trips. "
+                     "Default: 1.", None),
+        },
+        "examples": [(
+            "SaveTestRoutes example (stand-alone script)",
+            "Saves 200 random driving trips before an update.",
+            _IMPORT + 'arcpy.CheckOutExtension("Network")\n'
+            'gdb = r"C:\\GIS\\Riyadh\\Riyadh.gdb"\n'
+            'arcpy.osm2network.SaveTestRoutes(gdb + r"\\OSM\\OSM_ND", gdb + r"\\TestRoutes")\n',
+        )],
+    },
+    "CompareTestRoutes": {
+        "summary": "Solves saved test routes again after an update and shows which trips changed, and where.",
+        "usage": [
+            "Broken: the trip has no route any more. End moved: it now starts or ends more than 50 m away, because the "
+            "street there is gone or closed. Slower and Faster: the time changed by at least both limits, also when an end "
+            "moved but most of the change is on another part. Other way: about the same time over other roads.",
+            "A change is not always a mistake: a new bridge makes trips faster. The tool shows where to look, and you "
+            "decide.",
+            "Output Changes has two lines per trip: the stretch of the old route (part = Before) and of the new route "
+            "(After) with the largest part of the change.",
+            "Output Places has one point for all the trips that changed on the same stretch, those with the most trips "
+            "first. For a road that was lost or became slower, the tool solves short trips along the old route to find "
+            "the spot. It is a lead, not a proof: look at stretch_m to see how long the stretch is. A broken trip whose "
+            "cause was not found has no place number, and a warning counts them. A trip that lost two roads is shown at "
+            "the first one, so compare again after a repair.",
+            "In a script or model, use Trips to Check and Broken Trips to stop before a bad network is published.",
+            "Times are without traffic at a time of day.",
+            "The tool never replaces data, also when overwriting is allowed: use new output names for each comparison.",
+            "Requires the Network Analyst extension.",
+        ],
+        "tags": ["test routes", "monitoring", "quality", "regression", "update"],
+        "params": {
+            "in_network": ("The network dataset after the update.", None),
+            "in_routes": ("The routes written by Save Test Routes before the update. Lines that were drawn into them "
+                          "later are left out: run Save Test Routes on them first.", None),
+            "out_changes": ("The new line feature class to write, with the stretches that changed.", None),
+            "out_places": ("The new point feature class to write, with the places to check.", None),
+            "min_percent": ("Report a trip as slower or faster when its time changed by at least this share, and as "
+                            "going another way when this share of its route is new. Default: 10.", None),
+            "min_minutes": ("Report a trip as slower or faster only when its time also changed by at least this many "
+                            "minutes, so that short trips do not stand out. Default: 1.", None),
+            "check_count": ("The number of trips that are broken, slower, faster or end at another street.", None),
+            "broken_count": ("The number of trips without a route.", None),
+        },
+        "examples": [(
+            "CompareTestRoutes example (stand-alone script)",
+            "Updates a network and stops when a test route broke.",
+            _IMPORT + 'arcpy.CheckOutExtension("Network")\n'
+            'gdb = r"C:\\GIS\\Riyadh\\Riyadh.gdb"\n'
+            'nd = gdb + r"\\OSM\\OSM_ND"\n'
+            'arcpy.osm2network.SaveTestRoutes(nd, gdb + r"\\TestRoutes")\n'
+            'arcpy.osm2network.UpdateOSMNetworkDataset(nd, r"C:\\GIS\\Riyadh\\new.osm.pbf")\n'
+            'result = arcpy.osm2network.CompareTestRoutes(\n'
+            '    nd, gdb + r"\\TestRoutes", gdb + r"\\Changes", gdb + r"\\Places")\n'
+            'if int(result.getOutput("broken_count")):\n'
+            '    raise SystemExit("Some trips have no route any more")\n',
+        )],
+    },
     "SolveODCostMatrix": {
         "summary": "Finds the exact travel time and distance from every origin to every destination, "
                    "sharing the work between several processes.",

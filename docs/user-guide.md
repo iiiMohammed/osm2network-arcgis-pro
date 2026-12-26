@@ -519,6 +519,35 @@ For a copy, set `preview_upgrade=False` and supply `target_gdb`. To upgrade at t
 path, use `update_action="Upgrade current network"` with `backup_folder` after previewing
 that action. Keep the original positional arguments and pass the new options by keyword.
 
+### Compare routes before and after
+
+An update can close a street or cut a bridge without any error. Fixed trips show it:
+
+1. Before the update, run **Test routes** > **Save Test Routes**. Give a line layer with one line from the
+   start to the end of each trip that matters to you, or leave it empty for 200 random trips. Save the
+   result in a geodatabase, outside the feature dataset of the network.
+2. Update the network, or create it again from a merged file.
+3. Run **Test routes** > **Compare Test Routes** with the updated network and the saved routes.
+
+| `change` | Meaning |
+|---|---|
+| Broken | The trip has no route any more |
+| End moved | The trip now starts or ends more than 50 m away: the street there is gone or closed. If the time changed mostly on another part of the trip, it is Slower or Faster instead |
+| Slower, Faster | The time changed by at least **Smallest Change (%)** and **Smallest Change (minutes)** |
+| Other way | About the same time over other roads |
+
+**Output Places** has one point for all the trips that changed on the same stretch. Start with the point
+that has the most trips. A trip that lost two roads is shown at the first one, so compare again after a repair.
+**Output Changes** has the old and the new stretch of each trip. A change is not
+always a mistake, so look at the place before you repair anything. If the changes are right, run **Save
+Test Routes** again with the saved routes as **Your Trips** and a new output name. That is the new starting
+point. Both tools never replace data, also when overwriting is allowed, so each run needs new output names.
+Do not let another program make a layer with the same name at the moment a tool starts: with overwriting allowed,
+ArcGIS Pro can delete it before the tool can refuse.
+
+Only roads that a trip uses are watched. How the comparison works and how well it finds a cause is in
+[Data quality](quality-and-benchmark.md#test-routes-on-your-own-network).
+
 ### Recover a previous network
 
 **Upgrade current network** creates a unique subfolder under **Backup Folder** with the
