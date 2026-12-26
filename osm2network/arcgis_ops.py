@@ -489,6 +489,8 @@ def _children(fds):
 
     paths = [os.path.join(folder, name) for folder, folders, names in arcpy.da.Walk(fds, onerror=stop, datatype="Any")
              for name in folders + names]
+    if not paths and _is_enterprise(fds):       # Esri does not say what Walk lists in a connection file
+        paths = [os.path.join(fds, child.name) for child in arcpy.Describe(fds).children]
     return [(path, os.path.basename(path), arcpy.Describe(path).dataType) for path in paths]
 
 
@@ -547,20 +549,20 @@ def _sort_dataset(fds, roads):
     layers = [name for name, fields in made.items()
               if name in items and items[name][1] == "FeatureClass" and has_fields(items[name][0], fields)]
     networks, junctions, tied = [], [], [name for name in made if name in items and name not in layers]
+    relations, topologies = {}, {}
     for name, (path, kind) in items.items():
         about = arcpy.Describe(path)
         if kind == "NetworkDataset":
             system = about.systemJunctionSource.name
             sources = [s.name for s in (*about.edgeSources, *about.junctionSources, *about.turnSources) if s.name != system]
         elif kind == "Topology":
-            sources = about.featureClassNames
+            topologies[name] = {_plain(source).lower() for source in about.featureClassNames}
+            continue
         elif kind not in ("FeatureClass", "RelationshipClass"):
             tied.append(name)
             continue
         else:
-            if name in layers:      # a relationship class would be deleted with the layer
-                tied += [_plain(relation) for relation in
-                         getattr(about, "relationshipClassNames", None) or []]
+            relations[name] = [_plain(relation) for relation in getattr(about, "relationshipClassNames", None) or []]
             continue
         used = [_plain(source).lower() in layers for source in sources]
         if kind == "NetworkDataset" and used and all(used):
@@ -568,6 +570,9 @@ def _sort_dataset(fds, roads):
             junctions.append(_plain(system).lower())
         elif any(used):
             tied.append(name)
+    replaced = {*layers, *junctions}        # a relationship class would be deleted with its layer
+    tied += [relation for name in relations if name in replaced for relation in relations[name]]
+    tied += [name for name, members in topologies.items() if members & replaced]
     others = [name for name in items if name not in (*networks, *junctions, *layers, *tied)]
     return [[os.path.basename(items[name][0]) if name in items else name for name in names]
             for names in (networks, layers, others, tied)]

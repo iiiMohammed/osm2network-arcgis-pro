@@ -320,6 +320,24 @@ def test_a_relationship_of_the_signpost_table_stops_an_overwrite(ops, monkeypatc
         ops._check_import("x.gdb/OSM/Roads", True)
 
 
+def test_user_data_on_the_system_junctions_stops_an_overwrite(ops, monkeypatch):
+    _dataset(ops, monkeypatch, {"Rules": SimpleNamespace(dataType="Topology", featureClassNames=["OSM_ND_Junctions"])})
+    with pytest.raises(RuntimeError, match="rules|Rules"):
+        ops._check_import("x.gdb/OSM/Roads", True)
+    _dataset(ops, monkeypatch)
+    ops.arcpy.Describe("x.gdb/OSM/OSM_ND_Junctions").relationshipClassNames = ["Links"]
+    with pytest.raises(RuntimeError, match="Links"):
+        ops._check_import("x.gdb/OSM/Roads", True)
+
+
+def test_an_enterprise_dataset_is_listed_when_walk_finds_nothing(ops, monkeypatch):
+    _dataset(ops, monkeypatch, {"Mine": ("name",)}, enterprise=True)
+    names = ops._sort_dataset("x.gdb/OSM", "x.gdb/OSM/Roads")
+    ops.arcpy.Describe("x.gdb/OSM").children = [SimpleNamespace(name=n) for n in (*MADE, "OSM_ND_Junctions", "OSM_ND", "Mine")]
+    ops.arcpy.da.Walk.side_effect = lambda *a, **k: iter(())
+    assert ops._sort_dataset("x.gdb/OSM", "x.gdb/OSM/Roads") == names and names[0] == ["OSM_ND"]
+
+
 def test_a_dataset_that_cannot_be_read_stops_an_overwrite(ops, monkeypatch):
     _dataset(ops, monkeypatch)
 
