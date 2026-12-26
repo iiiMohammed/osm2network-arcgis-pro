@@ -497,6 +497,8 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
     if arcpy.Exists(fds):
         if not overwrite:
             raise arcpy.ExecuteError("%s already exists. Turn on Overwrite or choose another name." % fds)
+        if arcpy.Describe(fds).dataType != "FeatureDataset":
+            raise arcpy.ExecuteError("%s is not a feature dataset. Choose another name." % fds)
         with arcpy.EnvManager(workspace=gdb):
             replaced = {_plain(name).lower() for name in arcpy.ListFeatureClasses(feature_dataset=fds_name) or []}
     # Names are unique across a whole geodatabase. Look at all of them before anything is deleted.
@@ -598,7 +600,7 @@ def _check_time_zone_table(gdb, time_zone):
     if "MSTIMEZONE" in names:
         with arcpy.da.SearchCursor(table, ["MSTIMEZONE"]) as cur:
             rows = [r[0] for r in cur]
-    if rows != [time_zone] and (names != ["MSTIMEZONE"] or len(rows) > 1):
+    if rows[:1] != [time_zone] and (names != ["MSTIMEZONE"] or len(rows) > 1):
         raise arcpy.ExecuteError("%s holds other data than the one time zone of this toolbox. Use another geodatabase."
                                  % table)
 
@@ -650,6 +652,20 @@ def _has_routing_fields(roads, barriers):
     return True in states
 
 
+def _read_profiles(gdb, traffic, time_zone):
+    """The rows of a traffic profile CSV, or an error that says why the network cannot use it."""
+    from . import traffic as TR
+    if _is_enterprise(gdb):
+        raise arcpy.ExecuteError("Traffic profiles are supported in file geodatabases only")
+    try:
+        profiles = TR.profiles(TR.read_csv(traffic), os.path.splitext(os.path.basename(traffic))[0])
+    except (OSError, TR.ProfileError) as e:
+        raise arcpy.ExecuteError("Traffic profile CSV %s: %s" % (traffic, e)) from e
+    if not time_zone:
+        raise arcpy.ExecuteError("Traffic profiles need a time zone")
+    return profiles
+
+
 def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_zone=DEFAULT_TIME_ZONE,
                    traffic=None, driving_side="Right", use_levels=True):
     """Create and build a network dataset with Driving, Walking and Cycling modes.
@@ -670,15 +686,7 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
         _check_outputs(files=[template_out])
         profiles = None
         if traffic:
-            from . import traffic as TR
-            if _is_enterprise(os.path.dirname(roads)):
-                raise arcpy.ExecuteError("Traffic profiles are supported in file geodatabases only")
-            try:
-                profiles = TR.profiles(TR.read_csv(traffic), os.path.splitext(os.path.basename(traffic))[0])
-            except (OSError, TR.ProfileError) as e:
-                raise arcpy.ExecuteError("Traffic profile CSV %s: %s" % (traffic, e)) from e
-            if not time_zone:
-                raise arcpy.ExecuteError("Traffic profiles need a time zone")
+            profiles = _read_profiles(os.path.dirname(roads), traffic, time_zone)
             if time_zone == DEFAULT_TIME_ZONE:
                 arcpy.AddWarning("Traffic profiles use local hours: set the Time Zone of the roads "
                                  "(it is %s)" % time_zone)
@@ -698,7 +706,7 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
             arcpy.management.Delete(nd)
         work = tempfile.mkdtemp(prefix="osm2network_")
         base_xml = os.path.join(work, "base_template.xml")
-        out_xml = template_out or os.path.join(work, "osm_network.xml")
+        out_xml = os.path.join(work, "osm_network.xml")
 
         junction_source = _dataset_name(barriers) if arcpy.Exists(barriers) else None
         turn_source = _dataset_name(turns) if arcpy.Exists(turns) else None
@@ -723,7 +731,11 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
                      signposts=_signpost_sources(roads) if _has_signposts(roads) else None)
         _msg("Driving side: %s (turn delays)" % (driving_side or "Right"))
 
+        if template_out:
+            open(template_out, "xb").close()        # from here on the file is ours to remove
         with _undo_on_error(file=template_out):
+            if template_out:
+                shutil.copyfile(out_xml, template_out)
             _progress("Creating the network dataset from the template")
             arcpy.na.CreateNetworkDatasetFromTemplate(out_xml, fds)
             if traffic:
@@ -754,6 +766,11 @@ def complete(osm_file, gdb, fds_name=DEFAULT_FDS, network_name=DEFAULT_NETWORK,
              spatial_ref=None, overwrite=False, keep_connected=True, time_zone=DEFAULT_TIME_ZONE,
              speed_profile=rules.DEFAULT_PROFILE, traffic=None, driving_side="Right",
              urban_density=rules.URBAN_DENSITY_DEFAULT, use_levels=True):
+    # what stops create_network must stop here, before the import replaces the old network
+    if arcpy.CheckExtension("Network") != "Available":
+        raise arcpy.ExecuteError("The Network Analyst extension is not available.")
+    if traffic:
+        _read_profiles(gdb, traffic, time_zone)
     if time_zone:
         _check_time_zone_table(gdb, time_zone)
     roads = import_osm(osm_file, gdb, fds_name, DEFAULT_ROADS, spatial_ref, overwrite, keep_connected,

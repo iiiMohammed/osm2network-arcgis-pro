@@ -210,6 +210,10 @@ def test_names_are_checked_before_an_overwrite(ops, monkeypatch, inside, fields,
     monkeypatch.setattr(ops.E, "build_turns", MagicMock(return_value=[]))
     ops.arcpy.Exists.return_value = True
     ops.arcpy.ListFeatureClasses.return_value = inside
+    ops.arcpy.Describe.return_value.dataType = "FeatureClass"
+    with pytest.raises(RuntimeError, match="is not a feature dataset"):
+        ops.import_osm("roads.osm", "project.gdb", spatial_ref=SimpleNamespace(name="UTM"), overwrite=True)
+    ops.arcpy.Describe.return_value.dataType = "FeatureDataset"
     ops.arcpy.ListFields.return_value = [SimpleNamespace(name=n) for n in fields or [f[0] for f in ops.G.STREET_FIELDS]]
     with pytest.raises(RuntimeError, match="Roads_Signposts_Streets" if table_only else "table named Roads already"):
         ops.import_osm("roads.osm", "project.gdb", spatial_ref=SimpleNamespace(name="UTM"), overwrite=True)
@@ -849,9 +853,21 @@ def test_time_zones_of_another_network_stop_the_tool_first(ops):
             with pytest.raises(RuntimeError, match="other data"):
                 run()
     assert not ops.arcpy.management.Delete.called and not ops.import_osm.called
-    for rows, fields in (([("A",)], own), ([], own), ([("UTC",)], noted)):
+    for rows, fields in (([("A",)], own), ([], own), ([("UTC",)], noted), ([("UTC",), ("A",)], own)):
         cursor.return_value, ops.arcpy.ListFields.return_value = rows, fields
         ops._check_time_zone_table("x.gdb", "UTC")
+
+
+def test_nothing_is_imported_when_the_network_cannot_be_made(ops, tmp_path):
+    ops.import_osm = MagicMock()
+    ops.arcpy.CheckExtension.return_value = "Unavailable"
+    with pytest.raises(RuntimeError, match="extension"):
+        ops.complete("a.osm", "x.gdb", overwrite=True)
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops._is_enterprise = lambda _: False
+    with pytest.raises(RuntimeError, match="Traffic profile CSV"):
+        ops.complete("a.osm", "x.gdb", overwrite=True, traffic=str(tmp_path / "gone.csv"))
+    assert not ops.import_osm.called
 
 
 def test_a_file_of_a_failed_run_is_removed(ops, tmp_path, monkeypatch):
