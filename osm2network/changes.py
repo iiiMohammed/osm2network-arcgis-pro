@@ -15,7 +15,8 @@ from typing import NamedTuple, Optional
 # coordinates are stored in steps of the XY resolution.
 # https://pro.arcgis.com/en/pro-app/latest/help/data/geodatabases/overview/the-properties-of-a-spatial-reference.htm
 TOLERANCE = 0.01
-VALUE, SHAPE, ADDED, DELETED = "value", "shape", "added", "deleted"
+# PART is a value on a piece of a street that was cut
+VALUE, PART, SHAPE, ADDED, DELETED = "value", "part", "shape", "added", "deleted"
 
 
 class Change(NamedTuple):
@@ -25,6 +26,7 @@ class Change(NamedTuple):
     original: Optional[str]
     mine: Optional[str]
     shape: Optional[bytes]
+    length: Optional[float] = None      # length_m of the street before the edit
 
 
 def _values(values):
@@ -133,6 +135,8 @@ def _stretch(piece, whole):
 
 def _split_of(row, rows):
     """The rows that together are exactly the given row, cut at new points."""
+    if len(rows) < 2:
+        return []
     found = sorted(((stretch, i) for i, new in enumerate(rows) for stretch in [_stretch(new[1], row[1])] if stretch))
     pieces, at = [], 0.0
     for (begin, end), i in found:
@@ -157,10 +161,14 @@ def _full(row, fields):
                       ensure_ascii=False)
 
 
-def _values_changed(old, new, fields):
+def _length_m(row, fields):
+    return row[2][fields.index("length_m")] if "length_m" in fields else None
+
+
+def _values_changed(old, new, fields, kind=VALUE):
     for field, was, now in zip(fields, old[2], new[2]):
         if was != now:
-            yield Change(VALUE, old[0], field, text(was), text(now), new[1])
+            yield Change(kind, old[0], field, text(was), text(now), new[1], _length_m(old, fields))
 
 
 def find(old, new, fields):
@@ -188,13 +196,13 @@ def find(old, new, fields):
                 left.append(row)
                 continue
             for piece in pieces:
-                out += _values_changed(row, piece, fields)
+                out += _values_changed(row, piece, fields, VALUE if len(pieces) == 1 else PART)
                 del found[next(i for i, r in enumerate(found) if r is piece)]
         if len(left) == len(found) == 1:
             out.append(Change(SHAPE, key, None, None, None, found[0][1]))
             out += _values_changed(left[0], found[0], fields)
         else:
-            out += [Change(DELETED, key, None, _full(row, fields), None, row[1]) for row in left]
+            out += [Change(DELETED, key, None, _full(row, fields), None, row[1], _length_m(row, fields)) for row in left]
             now[key] = found
     out += [Change(ADDED, key, None, None, _full(row, fields), row[1]) for key, rows in now.items() for row in rows]
     return out

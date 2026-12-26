@@ -1,0 +1,190 @@
+"""The edits of a user in new OSM data, without ArcGIS."""
+import pytest
+
+from osm2network import changes as C
+from osm2network import edges as E
+from osm2network import edits as D
+
+import numpy as np
+
+AT = {n: i for i, n in enumerate(E.FIELD_NAMES)}
+# 1-2-3-4 along a street, 5-9 for the side streets that cut it into edges
+NODES = {n: (50.0 + n * 0.001, 26.0) for n in range(1, 5)}
+NODES.update({n: (50.0 + (n - 4) * 0.001, 26.001) for n in range(5, 9)})
+SIDES = [(20 + k, {"highway": "service"}, [k, k + 4]) for k in (1, 4)]
+
+
+def network(ways, **tags):
+    street = {"highway": "residential", "name": "Old", **tags}
+    ways = [(way, tag or street, refs) for way, tag, refs in ways]
+    ids = np.array(sorted(NODES), dtype=np.int64)
+    lons, lats = (np.array([NODES[n][k] for n in sorted(NODES)]) for k in (0, 1))
+    return list(E.build_edges(ways, ids, lons, lats)), ways
+
+
+def rows(edges):
+    keys = [AT[k] for k in D.KEYS]
+    return [(tuple(e.values[k] for k in keys), repr(e.coords).encode(), e.values) for e in edges]
+
+
+def edited(old, way=10, **values):
+    """The changes of a user who sets values on all edges of a way."""
+    was = rows(old)
+    now = [(key, shape, tuple(values.get(n, v) if key[0] == way else v for n, v in zip(E.FIELD_NAMES, row)))
+           for key, shape, row in was]
+    return C.find(was, now, E.FIELD_NAMES)
+
+
+def value(edges, field, way=10):
+    return [e.values[AT[field]] for e in edges if e.values[0] == way]
+
+
+STREET = [(10, None, [1, 2, 3, 4]), *SIDES]
+CUT = [*STREET, (30, {"highway": "service"}, [2, 6])]
+
+
+def run(old, new, changes=None, tags=None, **values):
+    before, _ = network(old)
+    edges, ways = network(new, **(tags or {}))
+    return D.apply(edges, ways, edited(before, **values) if changes is None else changes)
+
+
+def test_a_value_comes_back_and_the_copy_keeps_the_osm_value():
+    edges, edits, original, removed, _ = run(STREET, STREET, name="Mine")
+    assert value(edges, "name") == value(edges, "name_ar") == value(edges, "name_en") == ["Mine"]
+    assert [e.state for e in edits] == [D.KEPT] and removed == []
+    assert list(original.values()) == [{"name": "Old"}]
+
+
+def test_a_real_translation_is_not_replaced_by_the_name():
+    edges, *_ = run(STREET, STREET, tags={"name:ar": "شارع"}, name="Mine")
+    assert value(edges, "name_ar") == ["شارع"] and value(edges, "name_en") == ["Mine"]
+
+
+@pytest.mark.parametrize("now, state", [("Old", D.KEPT), ("Mine", D.SAME), ("Third", D.CHECK)])
+def test_who_wins_when_osm_changed(now, state):
+    edges, (edit,), original, *_ = run(STREET, STREET, tags={"name": now}, name="Mine")
+    assert value(edges, "name") == ["Mine"] and (edit.state, edit.osm_now) == (state, now)
+    assert list(original.values()) == [{"name": now}]
+
+
+def test_a_change_of_another_field_in_osm_stays():
+    edges, (edit,), *_ = run(STREET, STREET, tags={"ref": "7"}, name="Mine")
+    assert value(edges, "ref") == ["7"] and edit.state == D.KEPT
+
+
+def test_a_speed_changes_the_time_that_the_network_reads():
+    edges, *_ = run(STREET, STREET, car_kph=50.0)
+    length, = value(edges, "length_m")
+    assert value(edges, "car_min") == [round(length / 1000 / 50 * 60, 6)]
+    assert run(STREET, STREET, car_kph=0.0)[1][0].state == D.OPEN
+
+
+def test_a_time_is_shared_by_the_pieces_of_a_cut_street():
+    edges, (edit,), *_ = run(STREET, CUT, car_min=9.0)
+    assert len(value(edges, "car_min")) == 2 and sum(value(edges, "car_min")) == pytest.approx(9, abs=1e-4)
+    assert edit.state == D.KEPT
+
+
+def test_a_closed_and_an_opened_mode():
+    edges, *_ = run(STREET, STREET, car_ok=0)
+    assert value(edges, "car_min") == [None] and value(edges, "car_ok") == [0]
+    path = [(10, {"highway": "footway"}, [1, 2, 3, 4]), *SIDES]
+    edges, *_ = run(path, path, car_ok=1, bike_ok=1)
+    assert value(edges, "car_kph")[0] > 0 and value(edges, "car_min")[0] > 0 and value(edges, "bike_min")[0] > 0
+
+
+def test_a_cut_street_gets_the_edit_on_every_piece():
+    edges, (edit,), original, *_ = run(STREET, CUT, name="Mine")
+    assert value(edges, "name") == ["Mine", "Mine"] and edit.state == D.KEPT and len(original) == 2
+
+
+def test_joined_streets_need_the_same_edit():
+    edges, edits, *_ = run(CUT, STREET, name="Mine")
+    assert value(edges, "name") == ["Mine"] and [e.state for e in edits] == [D.KEPT] * 2
+    old, _ = network(CUT)
+    one = edited(old, name="Mine")[:1]
+    edges, edits, original, *_ = run(CUT, STREET, one)
+    assert value(edges, "name") == ["Old"] and edits[0].state == D.OPEN and not original
+    two = [one[0], edited(old, name="Other")[1]]
+    assert [e.state for e in run(CUT, STREET, two)[1]] == [D.OPEN] * 2
+
+
+def test_a_turned_line_turns_the_one_way():
+    turned = [(10, None, [4, 3, 2, 1]), *SIDES]
+    edges, (edit,), *_ = run(STREET, turned, oneway="FT")
+    assert value(edges, "oneway") == ["TF"] and edit.state == D.KEPT
+    assert run(STREET, turned, ft_delay=9.0)[1][0].state == D.OPEN
+
+
+def test_another_way_between_the_same_nodes_is_the_same_street_only_with_the_same_length():
+    renamed = [(11, None, [1, 2, 3, 4]), *SIDES]
+    edges, (edit,), *_ = run(STREET, renamed, name="Mine")
+    assert value(edges, "name", 11) == ["Mine"] and edit.state == D.KEPT
+    detour = [(11, None, [1, 6, 7, 4]), *SIDES]
+    assert run(STREET, detour, name="Mine")[1][0].state == D.OPEN
+
+
+def test_a_deleted_street_stays_deleted():
+    old, _ = network(STREET)
+    changes = C.find(rows(old), [r for r in rows(old) if r[0][0] != 10], E.FIELD_NAMES)
+    edges, (edit,), _, removed, _ = run(STREET, CUT, changes)
+    assert value(edges, "name") == [] and len(removed) == 2 and edit.state == D.KEPT
+    assert run(STREET, SIDES, changes)[1][0].state == D.OPEN
+
+
+def test_a_street_that_left_osm_is_reported():
+    assert run(STREET, SIDES, name="Mine")[1][0].state == D.OPEN
+
+
+def test_keep_edit_needs_no_review_and_own_fields_come_along():
+    old, _ = network(STREET)
+    changes = edited(old, name="Mine")
+    key = changes[0].key
+    changes += [C.Change(C.VALUE, key, f, None, v, b"", 1.0) for f, v in ((D.KEEP_FIELD, "1"), ("my_note", "x"))]
+    edges, edits, _, _, extra = run(STREET, STREET, changes, tags={"name": "Third"})
+    assert {e.state for e in edits} == {D.KEPT} and list(extra.values()) == [{D.KEEP_FIELD: "1", "my_note": "x"}]
+
+
+def test_a_marked_street_of_an_old_network_keeps_all_values():
+    old, _ = network(STREET)
+    row = dict(zip(E.FIELD_NAMES, old[0].values), name="Mine", car_min=4.0)
+    changes = D.from_marked(tuple(row[k] for k in D.KEYS), row["length_m"], list(row), row.values())
+    edges, ways = network(STREET, name="Third", surface="gravel")
+    edges, edits, *_ = D.apply(edges, ways, changes, marked=True)
+    assert value(edges, "name") == ["Mine"] and value(edges, "car_min") == [4.0]
+    assert {e.state for e in edits} <= {D.KEPT, D.SAME}
+
+
+def test_an_edit_that_a_later_step_changes_is_reported():
+    edges, edits, *_ = run(STREET, STREET, car_ok=0)
+    D.verify(edits)
+    assert edits[0].state == D.KEPT
+    e = next(e for e in edges if e.values[0] == 10)
+    e.values = tuple(1 if i == AT["car_ok"] else v for i, v in enumerate(e.values))
+    D.verify(edits)
+    assert edits[0].state == D.OVERRULED
+
+
+@pytest.mark.parametrize("key", [(None, None, None, None), (10.0, "x", "4", 0), (10.0,), ("99", "1", "4", "0")])
+def test_a_key_that_leads_nowhere_changes_nothing(key):
+    edges, (edit,), *_ = run(STREET, STREET, [C.Change(C.VALUE, key, "name", "Old", "Mine", b"")])
+    assert value(edges, "name") == ["Old"] and edit.state == D.OPEN
+
+
+def test_the_same_file_twice_gives_the_same_edits():
+    path = "tests/data/amsterdam-centre-roads.osm.pbf"
+    ways, ids, lons, lats = E.read_osm(path, log=lambda *_: None)
+    osm = rows(E.build_edges(ways, ids, lons, lats))
+    fields = {"name": "Mine", "car_kph": 33.0, "car_min": 1.5, "oneway": "FT", "car_ok": 0}
+    for k, (field, mine) in enumerate(fields.items()):
+        now = [(key, s, tuple(mine if n == field and i % 50 == k else v for n, v in zip(E.FIELD_NAMES, row)))
+               for i, (key, s, row) in enumerate(osm)]
+        changes = C.find(osm, now, E.FIELD_NAMES)
+        edges, edits, original, *_ = D.apply(E.build_edges(ways, ids, lons, lats), ways, changes)
+        assert len(edits) > 100 and {e.state for e in edits} == {D.KEPT}
+        # the copy as the tool writes it: the new values, with the OSM value where the user edited
+        copy = [(r[0], r[1], tuple(original.get(id(e), {}).get(n, v) for n, v in zip(E.FIELD_NAMES, r[2])))
+                for e, r in zip(edges, rows(edges))]
+        again = C.find(copy, rows(edges), E.FIELD_NAMES)
+        assert [c[:5] for c in again] == [c[:5] for c in changes]

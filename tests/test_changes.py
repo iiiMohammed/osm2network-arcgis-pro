@@ -56,7 +56,7 @@ def test_a_street_that_pro_only_cut_in_two_has_not_changed():
 def test_an_edit_on_one_half_of_a_cut_street_keeps_the_line_of_that_half():
     half = [(40.0, 0.0), (100.0, 0.0), (100.0, 80.0)]
     change, = C.find(OLD, [street(1, [(0.0, 0.0), (40.0, 0.0)]), street(1, half, kph=20.0), *OLD[1:]], FIELDS)
-    assert (change.kind, change.field, change.mine, change.shape) == ("value", "car_kph", "20", wkb(half))
+    assert (change.kind, change.field, change.mine, change.shape) == ("part", "car_kph", "20", wkb(half))
 
 
 def test_a_missing_piece_of_a_cut_street_is_not_silent():
