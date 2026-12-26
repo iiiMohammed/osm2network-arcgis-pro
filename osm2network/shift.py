@@ -29,22 +29,29 @@ WEAK = 0.001
 BESIDE_M = 20.0         # another street is looked for up to this far beside the new place
 SHARED_M = 40.0         # a street with this much of its length, or a third of it, beside another one stays
 AGAIN_M = 40.0          # a meeting is the same one when it is at most this much farther along the street
+TOUCH_M = 0.01
+CHUNK = 20000           # rows that are joined at a time
 TILE_M = 1000.0
 
 
-def _join(cells_a, cells_b, reach):
-    """Pairs (a, b) of rows whose cells [(i, j)] differ by at most reach in both directions."""
-    key = cells_b[:, 0] * (1 << 32) + cells_b[:, 1]
-    order = np.argsort(key, kind="stable")
-    key = key[order]
-    left, right = [], []
-    for i in range(-reach, reach + 1):
-        base = (cells_a[:, 0] + i) * (1 << 32) + cells_a[:, 1]
-        lo, hi = np.searchsorted(key, base - reach), np.searchsorted(key, base + reach, side="right")
-        n = hi - lo
-        left.append(np.repeat(np.arange(len(cells_a)), n))
-        right.append(order[np.repeat(lo - np.r_[0, np.cumsum(n)[:-1]], n) + np.arange(n.sum())])
-    return np.concatenate(left), np.concatenate(right)
+class _Cells:
+    """Rows by the cell [(i, j)] that they lie in."""
+
+    def __init__(self, cells):
+        key = cells[:, 0] * (1 << 32) + cells[:, 1]
+        self.order = np.argsort(key, kind="stable")
+        self.key = key[self.order]
+
+    def pairs(self, cells, reach):
+        """Pairs (a, b): a of the given cells and b of the rows here, whose cells differ by at most reach in both directions."""
+        left, right = [], []
+        for i in range(-reach, reach + 1):
+            base = (cells[:, 0] + i) * (1 << 32) + cells[:, 1]
+            lo, hi = np.searchsorted(self.key, base - reach), np.searchsorted(self.key, base + reach, side="right")
+            n = hi - lo
+            left.append(np.repeat(np.arange(len(cells)), n))
+            right.append(self.order[np.repeat(lo - np.r_[0, np.cumsum(n)[:-1]], n) + np.arange(n.sum())])
+        return np.concatenate(left), np.concatenate(right)
 
 
 def _edges(areas):
@@ -85,7 +92,7 @@ def strips(points, across, areas):
     if not len(points) or not len(a):
         return out
     cell = REACH_M
-    p, g = _join(np.floor(points / cell).astype(np.int64), np.floor((a + b) / 2 / cell).astype(np.int64), 2)
+    p, g = _Cells(np.floor((a + b) / 2 / cell).astype(np.int64)).pairs(np.floor(points / cell).astype(np.int64), 2)
     e, v, n = (b - a)[g], a[g] - points[p], across[p]
     den = n[:, 0] * e[:, 1] - n[:, 1] * e[:, 0]
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -140,33 +147,49 @@ def _places(at, v):
     return p[k] + u * (s - c[k])[:, None], u, v[k], v[k + 1], (s - c[k]) / np.maximum(size[k], 1e-9), s
 
 
-def _solve(row, vertex, factor, ask, weight, size):
-    """The displacements that fit best: sum(factor * displacement of vertex) of each row is to be what the row asks for.
+def _solve(terms, size):
+    """The displacements that fit best, from the rows of a least squares problem.
 
-    Conjugate gradients on the normal equations. A few rows weigh far more than the others, so each step is scaled by the
-    2 x 2 block of its vertex.
+    terms: [(ask, weight, [(vertex, factors x and y)])]: the sum of factor * displacement over the vertices of a row is to
+    be what it asks for. Conjugate gradients on the normal equations. A few rows weigh far more than the others, so each
+    step is scaled by the 2 x 2 block of its vertex.
     """
-    w = weight[row]
-    block = np.array([[np.bincount(vertex, w * factor[:, i] * factor[:, j], size) for j in (0, 1)] for i in (0, 1)])
-    block[0, 0] += WEAK
-    block[1, 1] += WEAK
-    det = block[0, 0] * block[1, 1] - block[0, 1] ** 2
-
-    def back(r):
-        return np.column_stack([np.bincount(vertex, (weight * r)[row] * factor[:, j], size) for j in (0, 1)])
+    right, one, two, blocks = np.zeros((size, 2)), [], [], []
+    for ask, weight, parts in terms:
+        for v, f in parts:
+            for j in (0, 1):
+                right[:, j] += np.bincount(v, weight * ask * f[:, j], size)
+            for to, g in parts:
+                one.append(v)
+                two.append(to)
+                blocks.append(np.column_stack([weight * f[:, i] * g[:, j] for i in (0, 1) for j in (0, 1)]))
+    # one block per pair of vertices, however many places lie between them
+    key, at = np.unique(np.concatenate(one) * size + np.concatenate(two), return_inverse=True)
+    blocks = np.concatenate(blocks)
+    blocks = np.column_stack([np.bincount(at, blocks[:, j], len(key)) for j in range(4)])
+    one, two = key // size, key % size
+    own = np.zeros((size, 4))
+    k = one == two
+    own[one[k]] = blocks[k]
+    own[:, 0] += WEAK
+    own[:, 3] += WEAK
+    det = own[:, 0] * own[:, 3] - own[:, 1] ** 2
 
     def scaled(r):
-        return np.column_stack([block[1, 1] * r[:, 0] - block[0, 1] * r[:, 1],
-                                block[0, 0] * r[:, 1] - block[0, 1] * r[:, 0]]) / det[:, None]
+        return np.column_stack([own[:, 3] * r[:, 0] - own[:, 1] * r[:, 1],
+                                own[:, 0] * r[:, 1] - own[:, 1] * r[:, 0]]) / det[:, None]
 
-    d = np.zeros((size, 2))
-    r = back(ask)
+    def times(q):
+        x, y = q[two].T
+        return WEAK * q + np.column_stack([np.bincount(one, blocks[:, j] * x + blocks[:, j + 1] * y, size) for j in (0, 2)])
+
+    d, r = np.zeros((size, 2)), right
     z = scaled(r)
     q, now = z, float((r * z).sum())
     for _ in range(3000):
-        if now < 1e-6:
+        if now < 1e-9 * size + 1e-7:
             break
-        t = back(np.bincount(row, (factor * q[vertex]).sum(1), len(ask))) + WEAK * q
+        t = times(q)
         step = now / float((q * t).sum())
         d += step * q
         r = r - step * t
@@ -176,7 +199,7 @@ def _solve(row, vertex, factor, ask, weight, size):
     return d
 
 
-def displace(at, vid, roads, read, holds=(), ties=(), taken=None):
+def displace(at, vid, roads, read, holds=(), ties=(), taken=None, had=None):
     """Metres to move each vertex: (displacements, lines that asked to move).
 
     at: the vertices in metres; vid: per line its vertices; roads: per line "street", "service", "path" or None for
@@ -184,6 +207,7 @@ def displace(at, vid, roads, read, holds=(), ties=(), taken=None):
     holds: [(vertex, (x, y))], a vertex that must not move in this direction, so that it only slides along the street that
     it ends on. ties: [(vertex, a, b, share)], a vertex that moves with this place between the vertices a and b.
     taken: function of (points, directions), the metres to the nearest other street that runs there in this direction.
+    had: a dictionary that keeps the strips for the next call with nearly the same vertices.
     """
     pieces = _pieces(vid)
     nothing = np.zeros_like(at), set()
@@ -201,9 +225,20 @@ def displace(at, vid, roads, read, holds=(), ties=(), taken=None):
     if not may.any():
         return nothing
     tile = np.floor(p / TILE_M).astype(int)
+    known = np.zeros(len(p), bool)
+    if had:
+        k = np.flatnonzero(had["count"] == count)       # per street, so that one more place elsewhere does not matter
+        first_had = np.r_[0, np.cumsum(had["count"])]
+        new = np.isin(own, k)
+        old = np.concatenate([np.arange(first_had[i], first_had[i + 1]) for i in k] + [np.zeros(0, int)]).astype(int)
+        same = (np.abs(had["p"][old] - p[new]).max(1) < 0.02) & had["done"][old]
+        known[new] = same
+        strip[known] = had["strip"][old[same]]
+    if had is not None:
+        had.update(count=count, p=p, strip=strip, done=may | known)
     order = np.lexsort(tile.T)
-    order = order[may[order]]       # nothing is read around streets that stay
-    for k in np.split(order, np.flatnonzero((np.diff(tile[order], axis=0) != 0).any(1)) + 1):
+    order = order[(may & ~known)[order]]       # nothing is read around streets that stay
+    for k in np.split(order, np.flatnonzero((np.diff(tile[order], axis=0) != 0).any(1)) + 1) if len(order) else ():
         x, y = tile[k[0]] * TILE_M
         strip[k] = strips(p[k], across[k], read((x - REACH_M, y - REACH_M, x + TILE_M + REACH_M, y + TILE_M + REACH_M)))
     has = ~np.isnan(strip[:, 0])
@@ -249,38 +284,20 @@ def displace(at, vid, roads, read, holds=(), ties=(), taken=None):
         if x:
             busy[v] = True
     still = np.setdiff1d(np.concatenate([v for v, x in zip(vs, go.tolist()) if not x] + [np.zeros(0, int)]), np.flatnonzero(busy))
-    rows = _Rows()
-    rows.add(np.where(go[own], np.nan_to_num(line), 0.0), weight, (before, across * (1 - share)[:, None]),
-             (after, across * share[:, None]))
+    terms = [(np.where(go[own], np.nan_to_num(line), 0.0), weight,
+              [(before, across * (1 - share)[:, None]), (after, across * share[:, None])])]
     for axis in np.eye(2):
         one = np.tile(axis, (len(links), 1))
-        rows.add(np.zeros(len(links)), stiff, (links[:, 0], one), (links[:, 1], -one))
-        rows.add(np.zeros(len(still)), np.ones(len(still)), (still, np.tile(axis, (len(still), 1))))
+        terms.append((0.0, stiff, [(links[:, 0], one), (links[:, 1], -one)]))
+        terms.append((0.0, np.ones(len(still)), [(still, np.tile(axis, (len(still), 1)))]))
         if len(ties):
             v, a, b, t = (np.array(c) for c in zip(*ties))
             one = np.tile(axis, (len(v), 1))
-            rows.add(np.zeros(len(v)), np.full(len(v), FIRM), (v, one), (a, -one * (1 - t)[:, None]), (b, -one * t[:, None]))
+            terms.append((0.0, np.full(len(v), FIRM), [(v, one), (a, -one * (1 - t)[:, None]), (b, -one * t[:, None])]))
     if len(holds):
         v, way = np.array([h[0] for h in holds]), np.array([h[1] for h in holds], float)
-        rows.add(np.zeros(len(v)), np.full(len(v), FIRM), (v, way))
-    return _solve(*rows.all(), len(at)), {pieces[i][0] for i in np.flatnonzero(go).tolist()}
-
-
-class _Rows:
-    """The rows of a least squares problem."""
-
-    def __init__(self):
-        self.size, self.parts = 0, []
-
-    def add(self, ask, weight, *terms):
-        """Rows that ask for a sum of terms (vertex, factors x and y)."""
-        row = np.arange(self.size, self.size + len(ask))
-        self.parts.append((np.tile(row, len(terms)), np.concatenate([v for v, _ in terms]),
-                           np.concatenate([f for _, f in terms]), ask, weight))
-        self.size += len(ask)
-
-    def all(self):
-        return [np.concatenate(c) for c in zip(*self.parts)]
+        terms.append((0.0, np.full(len(v), FIRM), [(v, way)]))
+    return _solve(terms, len(at)), {pieces[i][0] for i in np.flatnonzero(go).tolist()}
 
 
 def _shared(p, u, across, line, half, own, s, vs, cars, taken=None):
@@ -290,21 +307,25 @@ def _shared(p, u, across, line, half, own, s, vs, cars, taken=None):
         return
     new = p[k] + across[k] * line[k][:, None]
     far = np.minimum(half + DEEP_M, BESIDE_M)       # the other street may lie on the plots as well
-    i, j = _join(np.floor(new / BESIDE_M).astype(np.int64), np.floor(p / BESIDE_M).astype(np.int64), 1)
-    near = (own[k[i]] != own[j]) & cars[j] & (np.abs((u[k[i]] * u[j]).sum(1)) > 0.94)
-    i, j = i[near], j[near]
-    near = np.hypot(*(new[i] - p[j]).T) <= far[k[i]]
-    i, j = k[i[near]], j[near]
     # two parts of one road are near each other only around the vertex that they share: there, no part is beside the other
     count, gap = np.bincount(own, minlength=len(vs)), _spacing(s, own, len(vs))
     first, last = np.array([v[0] for v in vs]), np.array([v[-1] for v in vs])
     to_end = (count * gap)[own] - s
-    apart = np.ones(len(i), bool)
-    for end_i, way_i in ((first, s), (last, to_end)):
-        for end_j, way_j in ((first, s), (last, to_end)):
-            apart &= (end_i[own[i]] != end_j[own[j]]) | (way_i[i] + way_j[j] > BESIDE_M + STEP_M)
     beside = np.zeros(len(p), bool)
-    beside[i[apart]] = True
+    cells = _Cells(np.floor(p / BESIDE_M).astype(np.int64))
+    for low in range(0, len(k), CHUNK):         # in parts, to bound the memory
+        part = slice(low, low + CHUNK)
+        i, j = cells.pairs(np.floor(new[part] / BESIDE_M).astype(np.int64), 1)
+        i += low
+        near = np.hypot(*(new[i] - p[j]).T) <= far[k[i]]
+        i, j = i[near], j[near]
+        near = (own[k[i]] != own[j]) & cars[j] & (np.abs((u[k[i]] * u[j]).sum(1)) > 0.94)
+        i, j = k[i[near]], j[near]
+        apart = np.ones(len(i), bool)
+        for end_i, way_i in ((first, s), (last, to_end)):
+            for end_j, way_j in ((first, s), (last, to_end)):
+                apart &= (end_i[own[i]] != end_j[own[j]]) | (way_i[i] + way_j[j] > BESIDE_M + STEP_M)
+        beside[i[apart]] = True
     if taken is not None:
         beside[k] |= taken(new, u[k]) <= far[k]
     share = np.bincount(own, beside, len(vs))
@@ -353,29 +374,46 @@ def lost_or_new(before, after, mine, others, other, tips, close, wide):
     tip = np.concatenate([np.column_stack([new, np.r_[new[1:], True]]), tips])
     m = np.flatnonzero(np.isin(line, list(mine)))
 
-    def meetings(a, c, reach, anywhere=False):
-        i, j = _touching(a[m], c[m], tip[m] | anywhere, np.concatenate([a, x]), np.concatenate([c, y]), tip | anywhere, reach)
-        i = m[i]
-        i, j = i[line[i] != street[j]], j[line[i] != street[j]]
-        got = np.unique(np.column_stack([line[i], street[j], place[i]]), axis=0)
-        pairs = defaultdict(list)
-        for n, to, at in zip(*got[:, :2].astype(int).T.tolist(), got[:, 2].tolist()):
-            pairs[n, to].append(at)
-            if to < 0:
-                pairs[n, None].append(at)       # any street of the others: an end may slide from one to the next
-        return pairs
+    low = int(street.min())
+    wide_key = int(street.max()) - low + 2
 
-    was, near, now = meetings(a, c, close), meetings(a, c, wide, True), meetings(b, d, close)
-    # an end that stops short of a street may be joined to it across the gap, which must not grow too wide for that
-    gap, still = meetings(a, c, wide), meetings(b, d, wide, True)
+    def meetings(a, c):
+        """(line, street, metres along the line, metres apart, metres from an end of one to the other)"""
+        i, j, apart, ends = _touching(a[m], c[m], tip[m], np.concatenate([a, x]), np.concatenate([c, y]), tip, wide)
+        i = m[i]
+        keep = line[i] != street[j]
+        return line[i][keep], street[j][keep], place[i][keep], apart[keep], ends[keep]
+
+    def again(one, two, any_other):
+        """Pairs (i, j) of meetings of the same line with the same street at nearly the same place."""
+        keys = []
+        for n, to, *_ in (one, two):
+            to = to - low + 1
+            keys.append(n * wide_key + (np.where(to < 1 - low, 0, to) if any_other else to))    # 0: any of the others
+        order = np.lexsort((two[2], keys[1]))
+        # the places along each line in a row, each line far from the next
+        far = 4 * AGAIN_M + max(one[2].max(initial=0), two[2].max(initial=0))
+        names, code = np.unique(np.concatenate(keys), return_inverse=True)
+        at = code * far + np.concatenate([one[2], two[2]])
+        first, second = at[:len(one[2])], at[len(one[2]):][order]
+        lo, hi = np.searchsorted(second, first - AGAIN_M), np.searchsorted(second, first + AGAIN_M, side="right")
+        i = np.repeat(np.arange(len(first)), hi - lo)
+        return i, order[np.repeat(lo - np.r_[0, np.cumsum(hi - lo)[:-1]], hi - lo) + np.arange(len(i))]
+
+    was, now = meetings(a, c), meetings(b, d)
+    joined_was, joined_now = ((v[3] <= TOUCH_M) | (v[4] <= close) for v in (was, now))
+    i, j = again(was, now, True)
+    kept, held = np.zeros(len(was[0]), bool), np.zeros(len(was[0]), bool)
+    kept[i[joined_now[j]]] = True
+    # an end that stops short of a street may be joined to it across the gap, which must not grow
+    held[i[now[3][j] <= was[4][i] + 1]] = True
+    lost = joined_was & ~kept | (was[4] <= wide) & ~joined_was & ~held
+    i, _ = again(now, was, False)
+    known = np.zeros(len(now[0]), bool)
+    known[i] = True
     out = set()
-    for one, two, lost in ((was, now, True), (gap, still, True), (now, near, False)):
-        for (n, to), places in one.items():
-            if to is None:
-                continue
-            there = np.array(two.get((n, None if lost and to < 0 else to), [np.inf]))
-            if any(np.abs(there - p).min() > AGAIN_M for p in places):
-                out |= {n, to} if to in mine else {n}
+    for met, bad in ((was, lost), (now, joined_now & ~known)):
+        out |= set(met[0][bad].tolist()) | (set(met[1][bad].tolist()) & mine)
     return out
 
 
@@ -399,12 +437,12 @@ def _parts(lines, drawn=None):
 
 
 def _touching(a, b, end, c, d, tip, reach):
-    """Pairs (i, j) of the segments a-b and c-d that cross or touch, or with an end within reach of the other one.
+    """The segments a-b and c-d within reach of each other: (i, j, metres apart, metres from an end of one to the other).
 
     end, tip: which of the two points of each segment are ends.
     """
-    cell, left, right = 2 * BESIDE_M, [np.zeros(0, int)], [np.zeros(0, int)]
-    to = np.floor((c + d) / 2 / cell).astype(np.int64)
+    cell, found = 2 * BESIDE_M, [(np.zeros(0, int), np.zeros(0, int), np.zeros(0), np.zeros(0))]
+    to = _Cells(np.floor((c + d) / 2 / cell).astype(np.int64))
 
     def side(p, q, r):
         return (q[:, 0] - p[:, 0]) * (r[:, 1] - p[:, 1]) - (q[:, 1] - p[:, 1]) * (r[:, 0] - p[:, 0])
@@ -415,13 +453,16 @@ def _touching(a, b, end, c, d, tip, reach):
         t = np.clip(((p - q) * w).sum(1) / np.maximum((w * w).sum(1), 1e-12), 0, 1)
         return np.hypot(*(p - q - w * t[:, None]).T)
 
-    for low in range(0, len(a), 20000):
-        i, j = _join(np.floor((a[low:low + 20000] + b[low:low + 20000]) / 2 / cell).astype(np.int64), to, 1)
+    for low in range(0, len(a), CHUNK):
+        i, j = to.pairs(np.floor((a[low:low + CHUNK] + b[low:low + CHUNK]) / 2 / cell).astype(np.int64), 1)
         i += low
         p, q, r, s = a[i], b[i], c[j], d[j]
-        near = (side(p, q, r) * side(p, q, s) < 0) & (side(r, s, p) * side(r, s, q) < 0)
-        for one, two, three, ends in ((p, r, s, end[i, 0]), (q, r, s, end[i, 1]), (r, p, q, tip[j, 0]), (s, p, q, tip[j, 1])):
-            near |= away(one, two, three) <= np.where(ends, reach, 0.01)
-        left.append(i[near])
-        right.append(j[near])
-    return np.concatenate(left), np.concatenate(right)
+        apart = np.where((side(p, q, r) * side(p, q, s) < 0) & (side(r, s, p) * side(r, s, q) < 0), 0.0, np.inf)
+        ends = np.full(len(i), np.inf)
+        for one, two, three, is_end in ((p, r, s, end[i, 0]), (q, r, s, end[i, 1]), (r, p, q, tip[j, 0]), (s, p, q, tip[j, 1])):
+            far = away(one, two, three)
+            apart = np.minimum(apart, far)
+            ends = np.where(is_end, np.minimum(ends, far), ends)
+        near = apart <= reach
+        found.append((i[near], j[near], apart[near], ends[near]))
+    return tuple(np.concatenate(v) for v in zip(*found))

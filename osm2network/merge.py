@@ -1938,14 +1938,12 @@ def _off_plots(lines, user, areas, twice, index, sp, own, car, join, loose, node
 
     readers = []
     for source, use in areas:
-        def read(box, source=source, use=use, had={}):     # noqa: B006 - every place is read once, however often we try
-            if box not in had:
-                west, south, east, north = box
-                found = source.areas((west / kx + lon0, south / ky + lat0, east / kx + lon0, north / ky + lat0), use)
-                had[box] = [[(np.asarray(ring, float) - (lon0, lat0)) * (kx, ky) for ring in rings] for rings in found]
-            return had[box]
+        def read(box, source=source, use=use):
+            west, south, east, north = box
+            found = source.areas((west / kx + lon0, south / ky + lat0, east / kx + lon0, north / ky + lat0), use)
+            return [[(np.asarray(ring, float) - (lon0, lat0)) * (kx, ky) for ring in rings] for rings in found]
 
-        readers.append(read)
+        readers.append((read, {}))
     reach = np.flatnonzero(np.any([join[n] for n in used], axis=0))
     # only the OSM streets around the user's lines, in pieces that are not longer than those of the lines
     at_end = np.isin(sp[reach], loose)
@@ -1960,8 +1958,8 @@ def _off_plots(lines, user, areas, twice, index, sp, own, car, join, loose, node
     others = np.hstack([start, start + way])[near], own[reach][k][near], tips[near]
     while True:
         moved, asked = np.zeros_like(at), set()
-        for read in readers:
-            d, on = shift.displace(at + moved, vid, roads, read, holds, ties, taken)
+        for read, had in readers:
+            d, on = shift.displace(at + moved, vid, roads, read, holds, ties, taken, had)
             moved += d
             asked |= on
         mine = {k for k, vs in enumerate(vid) if np.abs(moved[vs]).max() > 0.1}
@@ -1971,9 +1969,12 @@ def _off_plots(lines, user, areas, twice, index, sp, own, car, join, loose, node
         if not wrong:
             break
         free = {k for k in mine if roads[k] in shift.MOVES}
+        if not free:
+            return out
         stay = wrong & free
         while not stay:         # it only moved because others pull at it
             touched = {v for k in wrong for v in vid[k]}
+            touched |= {v for tie in ties if touched & set(tie[:3]) for v in tie[:3]}
             more = {k for k in mine if touched & set(vid[k])} - wrong
             stay = more & free if more else free
             wrong |= more

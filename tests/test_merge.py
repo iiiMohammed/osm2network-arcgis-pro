@@ -1842,3 +1842,27 @@ def test_a_street_joined_across_a_gap_stays_joined_when_the_other_moves(short):
     (off, a), (on, b) = moved([[(0, -100), (0, 0), (0, 80)]],
                               [[(0, 8), (200, 8)], [(100, 150), (100, 8 + short)]], *plots)
     assert meet(off) and meet(on) and a["not_connected"] == b["not_connected"] == 0
+
+
+@pytest.mark.parametrize("beside", [0, 0.4, 2, 2.9])
+def test_one_line_that_cannot_move_does_not_stop_the_streets_elsewhere(beside):
+    roads, user, plots = [], [], []
+    for k in range(4):
+        y = 1000 * k
+        roads += [[(x, y - 300), (x, y), (x, y + 300)] for x in (0, 400)]
+        user.append([(0, y + 8), (200, y + 8), (400, y + 8)])
+        plots += [(10, y + 6, 190, y + 60), (210, y + 6, 390, y + 60), (10, y - 60, 390, y - 6)]
+    path = {"highway": "footway"}
+    user += [(path, [(200, 8 + beside), (200, 110)]), (path, [(100, 119), (300, 119)])]
+    (_, _), (_, rep) = moved(roads, user, *plots)
+    assert {n for k, n, _, _ in rep["issues"] if k.startswith("moved")} >= {1, 2, 3}
+
+
+@pytest.mark.parametrize("error", [5, 7, 8, -7])
+@pytest.mark.parametrize("gap", [3.5, 5, 8])
+@pytest.mark.parametrize("join", ["needed", "all"])
+def test_two_halves_in_line_stay_joined_when_only_one_has_plots(error, gap, join):
+    roads = [[(0, -300), (0, 0), (0, 300)], [(400, -300), (400, 0), (400, 300)], [(0, 300), (400, 300)]]
+    user = [[(0, error), (145, error)], [(145 + gap, error), (400, error)]]
+    (off, a), (on, b) = moved(roads, user, (160, 4, 390, 60), (160, -60, 390, -4), join=join)
+    assert meet(off) == meet(on) and a["not_connected"] == b["not_connected"]
