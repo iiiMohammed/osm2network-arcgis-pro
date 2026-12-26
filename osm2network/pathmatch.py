@@ -30,48 +30,62 @@ def follow(points, dirs, cand, segs, seg_dir, seg_len, nodes, allowed, maxd, ang
     good = (d <= maxd) & (np.abs(turn) >= math.cos(math.radians(angle))) & (np.abs(along - t) <= 3.0)
     good &= np.where(turn > 0, allowed[:, 0], allowed[:, 1])
     out = np.full(len(points), -1)
-    best = back = last = None
-    trail = []
+    # the states of each point: up to STATES candidates, the nearest ones
+    row, col = np.nonzero(good)
+    many = np.bincount(row, minlength=len(points))
+    states, k = np.zeros((len(points), STATES), int), np.arange(len(row)) - (np.cumsum(many) - many)[row]
+    few = many[row] <= STATES
+    states[row[few], k[few]] = col[few]
+    for i in np.flatnonzero(many > STATES).tolist():
+        every = np.flatnonzero(good[i])
+        states[i] = every[np.argsort(d[i, every], kind="stable")[:STATES]]
+    many = np.minimum(many, STATES)
+    line = np.arange(len(points))[:, None]
+    here = -0.5 * (d[line, states] / sigma) ** 2
+    # the cost of every step from a state of one point to a state of the next, for all points at once
+    i = np.flatnonzero((many[1:] > 0) & (many[:-1] > 0)) + 1
+    step = np.hypot(*(points[i] - points[i - 1]).T)[:, None, None]
+    last, now = states[i - 1], states[i]
+    t1, t2, s1, s2 = t[i[:, None] - 1, last], t[i[:, None], now], turn[i[:, None] - 1, last], np.sign(turn[i[:, None], now])
+    a, b, ta, tb, sa, sb = last[:, :, None], now[:, None], t1[:, :, None], t2[:, None], s1[:, :, None], s2[:, None]
+    pa, pb = o[last] + v[last] * t1[:, :, None], o[now] + v[now] * t2[:, :, None]
+    straight = np.hypot(*(pa[:, :, None, k] - pb[:, None, :, k] for k in (0, 1)))
+    # through the node in front of the first street into the second one from behind
+    ahead = np.where(sa > 0, nodes[cand[a], 1], nodes[cand[a], 0])
+    behind = np.where(sb > 0, nodes[cand[b], 0], nodes[cand[b], 1])
+    through = np.where(sa > 0, ln[a] - ta, ta) + np.where(sb > 0, tb, ln[b] - tb)
+    same, joined = a == b, ahead == behind
+    way = np.where(same, np.abs(tb - ta), np.where(joined, through, straight))
+    cost = -0.5 * ((way - step) / sigma) ** 2 + np.where(same | joined, 0.0, APART)
+    cost += np.where(same & ((tb - ta) * sb < -0.5), BACK, 0.0)
+    costs = dict(zip(i.tolist(), cost.tolist()))
+    # plain numbers from here on: a handful of states per point
+    best, trail = None, []
 
     def finish():
         if best is None:
             return
-        k = int(best.argmax())
-        for i, states, came in reversed(trail):
-            out[i] = cand[states[k]]
-            k = int(came[k]) if came is not None else 0
+        k = best.index(max(best))
+        for i, came in reversed(trail):
+            out[i] = cand[states[i, k]]
+            k = came[k] if came is not None else 0
         trail.clear()
 
-    for i in range(len(points)):
-        states = np.flatnonzero(good[i])
-        if not len(states):
+    for i, (n, near) in enumerate(zip(many.tolist(), here.tolist())):
+        if not n:
             finish()
             best = None
             continue
-        if len(states) > STATES:
-            states = states[np.argsort(d[i, states], kind="stable")[:STATES]]
-        here = -0.5 * (d[i, states] / sigma) ** 2
         if best is None:
-            best, back = here, None
+            best, back = near[:n], None
         else:
-            step = float(np.hypot(*(points[i] - points[i - 1])))
-            a, b = last[:, None], states[None, :]
-            ta, tb = t[i - 1, last][:, None], t[i, states][None, :]
-            sa, sb = np.sign(turn[i - 1, last])[:, None], np.sign(turn[i, states])[None, :]
-            pa, pb = o[last] + v[last] * t[i - 1, last][:, None], o[states] + v[states] * t[i, states][:, None]
-            straight = np.hypot(*np.moveaxis(pa[:, None] - pb[None], 2, 0))
-            # through the node in front of the first street into the second one from behind
-            ahead = np.where(sa > 0, nodes[cand[a], 1], nodes[cand[a], 0])
-            behind = np.where(sb > 0, nodes[cand[b], 0], nodes[cand[b], 1])
-            through = np.where(sa > 0, ln[a] - ta, ta) + np.where(sb > 0, tb, ln[b] - tb)
-            same, joined = a == b, ahead == behind
-            way = np.where(same, np.abs(tb - ta), np.where(joined, through, straight))
-            cost = -0.5 * ((way - step) / sigma) ** 2 + np.where(same | joined, 0.0, APART)
-            cost += np.where(same & ((tb - ta) * sb < -0.5), BACK, 0.0)
-            total = best[:, None] + cost
-            back = total.argmax(0)
-            best = total.max(0) + here
-        last = states
-        trail.append((i, states, back))
+            back, total = [], []
+            for b in range(n):
+                sums = [x + c[b] for x, c in zip(best, costs[i])]
+                top = max(sums)
+                back.append(sums.index(top))
+                total.append(top + near[b])
+            best = total
+        trail.append((i, back))
     finish()
     return out

@@ -29,6 +29,7 @@ NO_NEW_JUNCTION = {"motorway", "motorway_link", "trunk"}   # never open a new ju
 TAKEN = ("name", "name:ar", "name:en", "maxspeed", rules.SPEED_TAG)   # user values that replace OSM's on a known street
 CELL = 30.0
 PAIRS = 1000000      # points with segments compared at once
+SQUARES = 20000      # squares of the index looked up at once
 # what to look at first: 1 routes may be wrong, 2 the two sources disagree, 3 for information
 PRIORITY = {"new streets not connected": 1, "end not connected": 1, "near miss": 1, "joined in your data, not in OSM": 1,
             "OSM street ends near your street": 1, "passes over or under": 3, "class differs": 3,
@@ -85,21 +86,38 @@ class _Index(object):
 
     def __init__(self, segs):
         self.s = segs
-        cells = defaultdict(list)
-        lo = np.floor(np.minimum(segs[:, :2], segs[:, 2:]) / CELL).astype(int)
-        hi = np.floor(np.maximum(segs[:, :2], segs[:, 2:]) / CELL).astype(int)
-        for k, (a, b, c, d) in enumerate(np.hstack([lo, hi]).tolist()):
-            n = max(c - a, d - b)
-            if n > 3:   # long diagonal: walk along it instead of filling its box
-                x1, y1, x2, y2 = segs[k]
-                m = 2 * n + 1
-                got = {(int((x1 + (x2 - x1) * i / m) // CELL) + p, int((y1 + (y2 - y1) * i / m) // CELL) + q)
-                       for i in range(m + 1) for p in (-1, 0, 1) for q in (-1, 0, 1)}
-            else:
-                got = [(i, j) for i in range(a, c + 1) for j in range(b, d + 1)]
-            for c_ in got:
-                cells[c_].append(k)
-        self.cells = {c: np.array(v) for c, v in cells.items()}
+        lo = np.floor(np.minimum(segs[:, :2], segs[:, 2:]) / CELL).astype(np.int64)
+        hi = np.floor(np.maximum(segs[:, :2], segs[:, 2:]) / CELL).astype(np.int64)
+        size = hi - lo + 1
+        far = size.max(1) > 4
+        many = np.where(far, 0, size[:, 0] * size[:, 1])
+        g = np.repeat(np.arange(len(segs)), many)
+        k = np.arange(len(g)) - np.repeat(np.cumsum(many) - many, many)
+        i, j = lo[g, 0] + k // size[g, 1], lo[g, 1] + k % size[g, 1]
+        # a long diagonal: walk along it instead of filling its box
+        long = np.flatnonzero(far)
+        m = 2 * size[long].max(1) - 1
+        which, n = np.repeat(long, m + 1), np.repeat(m, m + 1)
+        k = np.arange(len(which)) - np.repeat(np.cumsum(m + 1) - (m + 1), m + 1)
+        p, q = (((segs[which, c] + (segs[which, c + 2] - segs[which, c]) * k / n) // CELL).astype(np.int64) for c in (0, 1))
+        new = np.flatnonzero(np.r_[True, (which[1:] != which[:-1]) | (p[1:] != p[:-1]) | (q[1:] != q[:-1])][:len(which)])
+        beside = np.arange(-1, 2)
+        g = np.r_[g, np.repeat(which[new], 9)]
+        i = np.r_[i, (p[new, None] + np.repeat(beside, 3)).ravel()]
+        j = np.r_[j, (q[new, None] + np.tile(beside, 3)).ravel()]
+        # the segments of all squares in one row, and where each square starts in it
+        self.low = np.array([i.min(), j.min()]) if len(g) else np.zeros(2, np.int64)
+        self.wide = int(j.max()) - int(self.low[1]) + 1 if len(g) else 1
+        code = (i - self.low[0]) * self.wide + j - self.low[1]
+        order = np.lexsort((g, code))
+        code, g = code[order], g[order]
+        once = np.flatnonzero(np.r_[True, (code[1:] != code[:-1]) | (g[1:] != g[:-1])]) if len(g) else order
+        code, self.row = code[once], g[once].astype(int)
+        begin = np.flatnonzero(np.r_[True, code[1:] != code[:-1]]) if len(code) else np.zeros(0, int)
+        self.code, self.begin = code[begin], np.r_[begin, len(code)]
+        ij = np.column_stack([self.code // self.wide, self.code % self.wide]) + self.low
+        ends = self.begin.tolist()
+        self.cells = {(i, j): self.row[a:b] for (i, j), a, b in zip(ij.tolist(), ends, ends[1:])}
         self.near = {}
         d = segs[:, 2:] - segs[:, :2]
         self.len = np.hypot(d[:, 0], d[:, 1])
@@ -121,45 +139,73 @@ class _Index(object):
                if c in self.cells]
         return np.unique(np.concatenate(got)) if got else np.empty(0, int)
 
+    def _around_all(self, squares, r):
+        """around() of many squares [(i, j)]: those not asked before are looked up together."""
+        new = [c for c in squares if (*c, r) not in self.near]
+        for lo in range(0, len(new) if len(new) > 8 else 0, SQUARES):
+            part = np.array(new[lo:lo + SQUARES], np.int64) - self.low
+            step = np.arange(-r, r + 1)
+            i, j = part[:, :1] + np.repeat(step, len(step)), part[:, 1:] + np.tile(step, len(step))
+            code = np.where((j >= 0) & (j < self.wide), i * self.wide + j, -1)
+            at = np.minimum(np.searchsorted(self.code, code), max(len(self.code) - 1, 0))
+            square, side = np.nonzero(self.code[at] == code if len(self.code) else np.zeros(code.shape, bool))
+            at = at[square, side]
+            many = self.begin[at + 1] - self.begin[at]
+            row = np.arange(int(many.sum())) + np.repeat(self.begin[at] - (np.cumsum(many) - many), many)
+            # a segment lies in several squares: each once, in order
+            key = np.unique(np.repeat(square, many).astype(np.int64) * len(self.s) + self.row[row])
+            ends = np.searchsorted(key, np.arange(len(part) + 1, dtype=np.int64) * len(self.s)).tolist()
+            hit = (key % max(len(self.s), 1)).astype(int)
+            for (i, j), a, b in zip(new[lo:lo + SQUARES], ends, ends[1:]):
+                self.near[i, j, r] = hit[a:b]
+        return [self.around(i, j, r) for i, j in squares]
+
+    def pairs(self, pts, r=1, ok=None):
+        """Every point with every segment (of those that are ok) in the squares around it, up to about PAIRS pairs at a time.
+
+        Yields (points, segments): the pairs of one point stand together, its segments in order.
+        """
+        n = len(pts)
+        if not n:
+            return
+        at = np.floor(pts / CELL).astype(np.int64)
+        order = np.argsort(at[:, 0] * (1 << 32) + at[:, 1], kind="stable")
+        at = at[order]
+        first = np.flatnonzero(np.r_[True, (at[1:] != at[:-1]).any(1)])
+        cands = self._around_all(list(map(tuple, at[first].tolist())), r)
+        sizes, every = np.array([len(c) for c in cands], np.int64), np.concatenate(cands)
+        if ok is not None:
+            square = np.repeat(np.arange(len(cands)), sizes)[ok[every]]
+            sizes, every = np.bincount(square, minlength=len(cands)), every[ok[every]]
+        start = np.cumsum(sizes) - sizes
+        total, lo = np.cumsum(sizes * np.diff(np.r_[first, n])), 0
+        while lo < len(first):      # whole squares, to bound the memory
+            hi = max(lo + 1, int(np.searchsorted(total, (total[lo - 1] if lo else 0) + PAIRS, "right")))
+            ks = order[first[lo]:first[hi] if hi < len(first) else n]
+            square = np.repeat(np.arange(hi - lo), np.diff(np.r_[first[lo:hi], first[lo] + len(ks)]))
+            many = sizes[lo:hi][square]
+            row = np.arange(int(many.sum())) + np.repeat(start[lo:hi][square] - (np.cumsum(many) - many), many)
+            if len(row):
+                yield np.repeat(ks, many), every[row]
+            lo = hi
+
     def nearest(self, pts, maxd, dirs=None, angle=30.0, ok=None):
         """Per point: (segment or -1, distance, position 0..1 along it)."""
         n = len(pts)
         seg, dist, pos = np.full(n, -1), np.full(n, np.inf), np.zeros(n)
         if not n:
             return seg, dist, pos
-        at = np.floor(pts / CELL).astype(int)
-        order = np.lexsort((at[:, 1], at[:, 0]))
-        at = at[order]
-        first = np.flatnonzero(np.r_[True, (at[1:] != at[:-1]).any(1)])
-        r = int(math.ceil(maxd / CELL))
-        cands = [self.around(i, j, r) for i, j in at[first].tolist()]
-        sizes = np.array([len(c) for c in cands])
-        pairs = np.cumsum(sizes * np.diff(np.r_[first, n]))
-        cos, lo = math.cos(math.radians(angle)), 0
-        while lo < len(first):      # whole squares, up to about PAIRS pairs at a time to bound the memory
-            hi = max(lo + 1, int(np.searchsorted(pairs, (pairs[lo - 1] if lo else 0) + PAIRS, "right")))
-            ks = order[first[lo]:first[hi] if hi < len(first) else n]
-            square = np.repeat(np.arange(hi - lo), np.diff(np.r_[first[lo:hi], first[lo] + len(ks)]))
-            self._nearest(pts, maxd, dirs, cos, ok, ks, square, cands[lo:hi], sizes[lo:hi], seg, dist, pos)
-            lo = hi
+        cos = math.cos(math.radians(angle))
+        for k, g in self.pairs(pts, int(math.ceil(maxd / CELL)), ok):
+            self._nearest(pts, maxd, dirs, cos, k, g, seg, dist, pos)
         return seg, dist, pos
 
-    def _nearest(self, pts, maxd, dirs, cos, ok, ks, square, cands, sizes, seg, dist, pos):
-        """nearest() of the points ks, which lie in the given squares: every point with every segment around it."""
-        many = sizes[square]
-        total = int(many.sum())
-        if not total:
-            return
-        k = np.repeat(ks, many)
-        begin = np.cumsum(sizes) - sizes
-        g = np.concatenate(cands)[np.arange(total) + np.repeat(begin[square] - (np.cumsum(many) - many), many)]
-
+    def _nearest(self, pts, maxd, dirs, cos, k, g, seg, dist, pos):
+        """nearest() of the points k, from their pairs with the segments g."""
         def only(keep, *arrays):
             keep = np.flatnonzero(keep)
             return [x[keep] for x in arrays]
 
-        if ok is not None:
-            g, k = only(ok[g], g, k)
         ux, uy = self.dir[g, 0], self.dir[g, 1]
         if dirs is not None:
             g, k, ux, uy = only(np.abs(dirs[k, 0] * ux + dirs[k, 1] * uy) >= cos, g, k, ux, uy)
@@ -207,6 +253,43 @@ def _sample(xy, step):
     # direction over 15 m, so short noisy segments do not turn it
     u = place(np.minimum(at + 7.5, cum[-1])) - place(np.maximum(at - 7.5, 0))
     return at, place(at), u / np.maximum(np.hypot(*u.T), 1e-9)[:, None], cum
+
+
+def _samples(lines, step):
+    """_sample() of many lines at once, with exactly the same numbers."""
+    if not lines:
+        return []
+    size = np.array([len(q) for q in lines], np.int64)
+    xy, end = np.concatenate(lines), np.cumsum(size)
+    begin = end - size
+    d = np.hypot(*np.diff(xy, axis=0).T)
+    cum = np.zeros(len(xy))
+    for a, b in zip(begin.tolist(), end.tolist()):
+        np.cumsum(d[a:b - 1], out=cum[a + 1:b])
+    long = cum[end - 1]
+    many = np.array([max(1, int(round(v / step))) for v in long.tolist()], np.int64)
+    stop = np.cumsum(many)
+    line = np.repeat(np.arange(len(lines)), many)
+    at = (np.arange(len(line)) - (stop - many)[line] + 0.5) * long[line] / many[line]
+    base = np.cumsum(long + 10.0) - long        # the lines one after the other, to find all positions in one search
+    knots, first, last = cum + np.repeat(base, size), begin[line], end[line] - 1
+
+    def place(at):
+        k = np.clip(np.searchsorted(knots, at + base[line], "right") - 1, first, last)
+        while True:     # base costs the last digits: step to the vertex just before the position
+            down, up = cum[k] > at, (k < last) & (cum[np.minimum(k + 1, last)] <= at)
+            if not (down | up).any():
+                break
+            k += up.astype(np.int64) - down
+        e = np.minimum(k + 1, last)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            part = (xy[e] - xy[k]) / (cum[e] - cum[k])[:, None] * (at - cum[k])[:, None] + xy[k]
+        return np.where(((k == last) | (cum[k] == at))[:, None], xy[k], part)
+
+    u = place(np.minimum(at + 7.5, long[line])) - place(np.maximum(at - 7.5, 0))
+    s, u = place(at), u / np.maximum(np.hypot(*u.T), 1e-9)[:, None]
+    return [(at[a:b], s[a:b], u[a:b], cum[c:e]) for a, b, c, e in
+            zip((stop - many).tolist(), stop.tolist(), begin.tolist(), end.tolist())]
 
 
 def _runs(flags):
@@ -304,16 +387,21 @@ def _fit_bend(samples, dirs, index, ok):
         r = ((index.s[seg[m], :2] - moved[m]) * nrm).sum(1)
         w = 1.0 / np.maximum(1.0, np.abs(r))
         cell = np.floor(samples[m] / grid - lo + 0.5).astype(int)
-        a11, a12, a22, b1, b2 = (np.zeros(len(field)) for _ in range(5))
-        for i in range(-reach, reach + 1):
-            for j in range(-reach, reach + 1):
-                c = cell + (i, j)
-                d2 = (((c + lo) * grid - samples[m]) ** 2).sum(1)
-                g = w * np.exp(-d2 / (2 * 80.0 ** 2))
-                k = c[:, 0] * shape[1] + c[:, 1]
-                for to, val in ((a11, nrm[:, 0] ** 2), (a12, nrm[:, 0] * nrm[:, 1]), (a22, nrm[:, 1] ** 2),
-                                (b1, nrm[:, 0] * r), (b2, nrm[:, 1] * r)):
-                    np.add.at(to, k, g * val)
+        sums, every = np.zeros((5, len(field))), np.arange(len(field))
+        across = nrm[:, 0] ** 2, nrm[:, 0] * nrm[:, 1], nrm[:, 1] ** 2, nrm[:, 0] * r, nrm[:, 1] * r
+        # one pair of arrays for all sums: making new ones takes longer than adding
+        k, v = np.r_[every, np.zeros(len(cell), int)], np.zeros(len(every) + len(cell))
+        steps, at_cell = range(-reach, reach + 1), cell[:, 0] * shape[1] + cell[:, 1]
+        dx2, dy2 = ([((cell[:, k] + i + lo[k]) * grid - samples[m, k]) ** 2 for i in steps] for k in (0, 1))
+        for i in steps:
+            for j in steps:
+                g = w * np.exp(-(dx2[i + reach] + dy2[j + reach]) / (2 * 80.0 ** 2))
+                np.add(at_cell, i * shape[1] + j, out=k[len(every):])
+                for to, val in zip(sums, across):
+                    v[:len(every)] = to         # the sums so far first: bincount adds in this order
+                    np.multiply(g, val, out=v[len(every):])
+                    to[:] = np.bincount(k, v, len(field))
+        a11, a12, a22, b1, b2 = sums
         a11, a22 = a11 + 2.0, a22 + 2.0        # too few streets, or all parallel: hardly any move
         det = a11 * a22 - a12 ** 2
         field += np.column_stack([(a22 * b1 - a12 * b2) / det, (a11 * b2 - a12 * b1) / det])
@@ -526,24 +614,29 @@ def _sides(s, u, index, ok, flow, taken, opt):
     one, two = np.full(len(s), -1), np.full(len(s), -1)
     both = np.zeros(len(s), bool)
     for reach, use in ((opt.divided_m, ok), (opt.divided_major_m, ok & index.major)):
-        side = {}
+        k, a, x = np.flatnonzero(~both), None, None     # the points that may still have two sides: fewer in every step
         for n in (1, -1):
-            q = s + np.column_stack([-u[:, 1], u[:, 0]]) * n * reach / 2
-            seg, _, _ = index.nearest(q, reach / 2, u, opt.angle, use & (flow != 0))
+            q = s[k] + np.column_stack([-u[k, 1], u[k, 0]]) * n * reach / 2
+            seg, _, _ = index.nearest(q, reach / 2, u[k], opt.angle, use & (flow != 0))
             # the search looks in the middle of its reach: is there one of that kind nearer to the line?
-            close, _, _ = index.nearest((s + q) / 2, reach / 4, u, opt.angle, use & (flow != 0))
+            close, _, _ = index.nearest((s[k] + q) / 2, reach / 4, u[k], opt.angle, use & (flow != 0))
             seg = np.where((close >= 0) & ((seg < 0) | (index.kind[close] == index.kind[seg])), close, seg)
-            side[n] = seg, np.where(seg >= 0, (index.dir[seg] * u).sum(1) * flow[seg], 0)
-        (a, x), (b, y) = side[1], side[-1]
+            on = seg >= 0
+            k, seg = k[on], seg[on]
+            way = (index.dir[seg] * u[k]).sum(1) * flow[seg]
+            if n == 1:
+                a, x = seg, way
+        a, b, x, y = a[on], seg, x[on], way
         # in the middle: a line on one of the two sides, or beside both, is not their centreline
-        da, db = index.offset(s, a), index.offset(s, b)
-        good = ~both & (a >= 0) & (b >= 0) & (x * y < 0) & ~(taken[a] | taken[b])
+        da, db = index.offset(s[k], a), index.offset(s[k], b)
         near = np.minimum(da, db)
+        good = (x * y < 0) & ~(taken[a] | taken[b])
         good &= (near >= 0.25 * (da + db)) & (index.kind[a] == index.kind[b]) & (index.kind[a] > 0)
-        _, d0, _ = index.nearest(s, reach, u, opt.angle, use)
-        good &= d0 >= 0.6 * near                # and no other street runs between them
-        one[good], two[good] = a[good], b[good]
-        both |= good
+        k, a, b, near = k[good], a[good], b[good], near[good]
+        _, d0, _ = index.nearest(s[k], reach, u[k], opt.angle, use)
+        good = d0 >= 0.6 * near                 # and no other street runs between them
+        k = k[good]
+        one[k], two[k], both[k] = a[good], b[good], True
     return one, two, both
 
 
@@ -725,8 +818,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     pool = [kinds_of[k] for k in kind]
     join = [car if t.get("highway", "residential") in CAR else foot for _, t in user]
     alls, dirs = [], []
-    for q in lines:
-        _, s, u, _ = _sample(q, opt.step_m)
+    for _, s, u, _ in _samples(lines, opt.step_m):
         alls.append(s)
         dirs.append(u)
     # A line between the two sides of a divided road is no evidence of an error in the drawing.
@@ -800,7 +892,7 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     centre, median = set(), set()       # user lines that stand for both sides of a road; their vertices
     in_median = []                      # the same with the place on its line, before we know whose the two sides are
     sides_at = defaultdict(set)         # such a vertex -> the OSM ways that are the two sides around there
-    parts, taken = [_sample(q, opt.step_m) for q in lines], np.zeros(len(segs), bool)
+    parts, taken = _samples(lines, opt.step_m), np.zeros(len(segs), bool)
     # all lines at once, streets and walking ways apart: one search per place instead of one per line
     count_of = [len(p[0]) for p in parts]
     start = np.concatenate([[0], np.cumsum(count_of)]).astype(int)
@@ -840,31 +932,38 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     open_at = np.zeros(len(all_s), bool)    # the points of known streets that are open to cars
     shut_ends = set()       # (user line, position) where a new street meets a part that OSM closes to cars
 
-    def opposed(n, q, u, w):
-        """The OSM street right under these samples that runs the other way, unless a line of the user has it too.
+    # for the points without a match, all at once: a street right under them, and a way for walking or cycling only
+    against_at, square_at, walked_at = (np.full(len(all_s), -1) for _ in range(3))
+    vague = clear.any() and worst > opt.walked_m
+    k = np.flatnonzero(street[line_of] & (second < 0))
+    against_at[k] = index.nearest(all_s[k], min(max(1.5, worst), opt.walked_m), all_u[k], opt.angle, car & ~taken)[0]
+    square_at[k] = index.nearest(all_s[k], min(worst, opt.match_m) if vague else opt.walked_m, all_u[k], opt.angle, square)[0]
+    walked_at[k] = index.nearest(all_s[k], 1.0, all_u[k], opt.angle, walked)[0]
+
+    def opposed(n, a, b, w):
+        """The OSM street right under the samples a to b of a line that runs the other way, unless a line of the user has it too.
 
         Returns it per sample and the runs [a, b, on it or not]: the rest of the line may be a new street.
         """
-        none = None, [[0, len(q), False]]
+        none = None, [[0, b - a, False]]
         if pool[n] is not car:
             return none
-        g, _, _ = index.nearest(q, min(max(1.5, worst), opt.walked_m), u, opt.angle, car & ~taken)
-        runs = _smooth((g >= 0).tolist(), len(q) * w, opt.min_new_m)
+        g = against_at[start[n] + a:start[n] + b]
+        runs = _smooth((g >= 0).tolist(), len(g) * w, opt.min_new_m)
         # a short stretch may only cross the street or touch it
         runs = _runs([on and ((b - a) * w >= opt.closed_m or (g >= 0).mean() > 0.8) for a, b, on in runs for _ in range(b - a)])
         return (g, runs) if any(on for _, _, on in runs) else none
 
-    def shut(n, q, u, w):
-        """The runs (a, b) of these samples where a street follows an OSM way for walking or cycling only."""
+    def shut(n, a, b, w):
+        """The runs (from, to) of the samples a to b of a line where a street follows an OSM way for walking or cycling only."""
         if pool[n] is not car:
             return []
-        rough = clear.any() and worst > opt.walked_m
-        near = index.nearest(q, min(worst, opt.match_m) if rough else opt.walked_m, u, opt.angle, square)[0] >= 0
-        if not rough and user[n][1].get("highway", "residential") in LOCAL:
+        near = square_at[start[n] + a:start[n] + b] >= 0
+        if not vague and user[n][1].get("highway", "residential") in LOCAL:
             # right on top: a cycle path beside a new street is further off, and in a rough layer who knows
-            near |= index.nearest(q, 1.0, u, opt.angle, walked)[0] >= 0
+            near = near | (walked_at[start[n] + a:start[n] + b] >= 0)
         # a short part of a longer line may only cross the way or touch it
-        return [(a, b) for a, b, on in _smooth(near.tolist(), len(q) * w, min(10.0, len(q) * w))
+        return [(a, b) for a, b, on in _smooth(near.tolist(), len(near) * w, min(10.0, len(near) * w))
                 if on and ((b - a) * w >= opt.closed_m or b - a > 0.5 * len(parts[n][0]))]
 
     for n in range(len(lines)):
@@ -915,13 +1014,13 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                 if got is not None:
                     seg[a:b], flags[a:b] = got, True
                     continue
-                against, runs = opposed(n, s[a:b], u[a:b], w)
+                against, runs = opposed(n, a, b, w)
                 for c, d, on in runs:
                     if on:
                         seg[a + c:a + d], flags[a + c:a + d] = against[c:d], True
                         rep["issues"].append(("opposite direction in OSM", n, None, s[a + (c + d) // 2]))
                         continue
-                    for i, j in shut(n, s[a + c:a + d], u[a + c:a + d], w):
+                    for i, j in shut(n, a + c, a + d, w):
                         flags[a + c + i:a + c + j] = closed[a + c + i:a + c + j] = True
                         rep["issues"].append(("closed to cars in OSM", n, None, s[a + c + (i + j) // 2]))
         for k, v in enumerate(vid[n]):
@@ -1122,6 +1221,8 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
     loose = np.unique(sp[car & joinable])
     loose = loose[count[loose] == 1]
     loose_xy = node_xy[loose]
+    by_x = np.argsort(loose_xy[:, 0], kind="stable")
+    loose_x = loose_xy[by_x, 0]
     at_end = {int(k): g for g in np.flatnonzero(car & joinable).tolist() for k in sp[g] if count[k] == 1}
     points = {}
     for k in loose.tolist():
@@ -1450,8 +1551,9 @@ def _merge(ways, ids, lons, lats, user, options, log, obstacles=None, parcels=No
                 stops.append((pos, None, None, attach(g, uu)))
         if not over and tags["highway"] in CAR and tags["highway"] not in NO_NEW_JUNCTION and len(loose):
             line = np.array([p for _, p, _ in path])
-            box = ((loose_xy >= line.min(0) - opt.report_m) & (loose_xy <= line.max(0) + opt.report_m)).all(1)
-            for k in np.flatnonzero(box).tolist():
+            low, high = line.min(0) - opt.report_m, line.max(0) + opt.report_m
+            box = by_x[np.searchsorted(loose_x, low[0]):np.searchsorted(loose_x, high[0], "right")]
+            for k in np.sort(box[(loose_xy[box, 1] >= low[1]) & (loose_xy[box, 1] <= high[1])]).tolist():
                 d, pos = _project(loose_xy[k], path)
                 to = _at(q, cum, pos) - loose_xy[k]
                 way_out, driveway = points[int(loose[k])]
@@ -1573,22 +1675,68 @@ class _Corners(object):
         self.vid, self.meets, self.segs, self.index, self.sp, self.flow = vid, meets, segs, index, sp, flow
         self.sigma = min(max(spread / 3, 1.0), 5.0)
 
-    def best(self, n, k, p, near, where):
-        top, got = (-1e9, None, 0), self.meets.get(self.vid[n][k], {})
-        for r in near:
-            q, votes, own = where[r], 0, 0
-            for m, gs in got.items():
-                if not gs:
-                    continue
-                g = np.array(gs)
+    def best(self, ends, points, nodes, node_xy):
+        """The node per end (user line, 0 or -1) at a point, or None, and the votes of the other streets there.
+
+        nodes: the ids to choose from, within 15 m; the first of equals. node_xy: where they are.
+        """
+        got = [(None, 0)] * len(ends)
+        if not len(nodes):
+            return got
+        cell = np.floor(node_xy / CELL).astype(np.int64)
+        code = cell[:, 0] * (1 << 32) + cell[:, 1]
+        order = np.argsort(code, kind="stable")
+        code, around = code[order], np.array([(a, b) for a in (-1, 0, 1) for b in (-1, 0, 1)])
+        for lo in range(0, len(ends), SQUARES):
+            some, p = ends[lo:lo + SQUARES], points[lo:lo + SQUARES]
+            at = np.floor(p / CELL).astype(np.int64)
+            want = (at[:, :1] + around[:, 0]) * (1 << 32) + at[:, 1:] + around[:, 1]
+            begin = np.searchsorted(code, want).ravel()
+            many = np.searchsorted(code, want, "right").ravel() - begin
+            r = order[np.arange(int(many.sum())) + np.repeat(begin - (np.cumsum(many) - many), many)]
+            e = np.repeat(np.repeat(np.arange(len(some)), len(around)), many)
+            keep = np.hypot(*(node_xy[r] - p[e]).T) <= 15.0
+            r, e = r[keep], e[keep]
+            if not len(r):
+                continue
+            # the segments that each user line follows at each end
+            segs, line, own, count = [], [], [], []
+            for n, k in some:
+                size = len(segs)
+                for m, gs in self.meets.get(self.vid[n][k], {}).items():
+                    segs += gs
+                    line += [len(own)] * len(gs)
+                    own.append(m == n)
+                count.append(len(segs) - size)
+            count, line, segs, own = np.array(count), np.array(line, np.int64), np.array(segs, int), np.array(own, bool)
+            votes = np.zeros((2, len(r)), int)
+            if len(segs):
+                many = count[e]
+                pair = np.repeat(np.arange(len(r)), many)
+                row = np.arange(len(pair)) + np.repeat((np.cumsum(count) - count)[e] - (np.cumsum(many) - many), many)
+                q, g = node_xy[r[pair]], segs[row]
                 t = np.clip(((q - self.segs[g, :2]) * self.index.dir[g]).sum(1), 0, self.index.len[g])
-                on = np.hypot(*(q - self.segs[g, :2] - self.index.dir[g] * t[:, None]).T).min() < 0.5
-                votes += on and m != n
-                own += on and m == n
-            score = votes + 0.5 * own - 0.5 * float(((q - p) ** 2).sum()) / self.sigma ** 2
-            if score > top[0]:
-                top = (score, r, votes)
-        return top[1], top[2]
+                on = np.hypot(*(q - self.segs[g, :2] - self.index.dir[g] * t[:, None]).T) < 0.5
+                hit = np.unique(pair[on].astype(np.int64) * len(own) + line[row[on]])     # a line votes once
+                pair, mine = hit // len(own), own[hit % len(own)]
+                votes = [np.bincount(pair[mine == same], minlength=len(r)) for same in (False, True)]
+            score = votes[0] + 0.5 * votes[1] - 0.5 * ((node_xy[r] - p[e]) ** 2).sum(1) / self.sigma ** 2
+            top = np.lexsort((-score, e))
+            top = top[np.r_[True, e[top][1:] != e[top][:-1]]]
+            for i, k, v in zip(e[top].tolist(), r[top].tolist(), votes[0][top].tolist()):
+                got[lo + i] = nodes[k], v
+        return got
+
+
+def _flat(rows, ids, node_xy, new_nodes):
+    """The node ids of many ways in one array, with their places, whether they are known, and the row of each."""
+    flat = np.fromiter((r for refs in rows for r in refs), np.int64)
+    way = np.repeat(np.arange(len(rows)), np.array([len(refs) for refs in rows], int))
+    k = np.minimum(np.searchsorted(ids, flat), len(ids) - 1)
+    known, xy = (flat < 0) | (ids[k] == flat), node_xy[k]
+    if new_nodes:
+        xy[flat < 0] = np.array(new_nodes)[-flat[flat < 0] - 1]
+    return flat, xy, known, way
 
 
 def _missing_links(ways, doubt, lines, user, ids, node_xy, new_nodes, weld_node, count, corners, car, unknown, opt, rep):
@@ -1603,44 +1751,53 @@ def _missing_links(ways, doubt, lines, user, ids, node_xy, new_nodes, weld_node,
     def at(r):
         return new_nodes[-r - 1] if r < 0 else node_xy[np.searchsorted(ids, r)]
 
-    graph, where, grid, beside = defaultdict(list), {}, defaultdict(list), defaultdict(set)
+    graph, beside, drives, one = defaultdict(list), defaultdict(set), [], []
     for _, tags, refs in ways:
         if "highway" in tags:       # closed to cars or not: a street that goes on is not a dead end
             for a, b in zip(refs, refs[1:]):
                 beside[a].add(b)
                 beside[b].add(a)
-        if not rules.modes(tags)[0]:
-            continue
-        o = rules.oneway(tags)
-        for r in refs:
-            if r not in where and (r < 0 or ids[min(np.searchsorted(ids, r), len(ids) - 1)] == r):
-                where[r] = at(r)
-                grid[tuple(np.floor(where[r] / CELL).astype(int).tolist())].append(r)
-        for a, b in zip(refs, refs[1:]):
-            if a in where and b in where:
-                d = float(np.hypot(*(where[a] - where[b])))
-                if o != "TF":
-                    graph[a].append((b, d))
-                if o != "FT":
-                    graph[b].append((a, d))
+        if rules.modes(tags)[0]:
+            drives.append(refs)
+            one.append(rules.oneway(tags))
+    flat, spots, known, way = _flat(drives, ids, node_xy, new_nodes)
+    row = np.sort(np.unique(flat, return_index=True)[1])      # each node once, in the order of the ways
+    row = row[known[row]]
+    nodes, nodes_xy = flat[row].tolist(), spots[row]
+    where = dict(zip(nodes, nodes_xy))
+    k = np.flatnonzero(known[:-1] & known[1:] & (way[:-1] == way[1:])) if len(flat) else np.zeros(0, int)
+    size = np.hypot(*(spots[k] - spots[k + 1]).T)
+    for a, b, d, w in zip(flat[k].tolist(), flat[k + 1].tolist(), size.tolist(), way[k].tolist()):
+        if one[w] != "TF":
+            graph[a].append((b, d))
+        if one[w] != "FT":
+            graph[b].append((a, d))
 
-    def node(n, k):
-        """Node for the first (0) or last (-1) vertex of user line n and whether that is certain.
+    def nodes_at(ends):
+        """{end: node} for ends (user line, 0 or -1 for its first or last vertex) and whether that is certain.
 
         (None, True): OSM has nothing there, neither a node nor a street.
         """
-        p, v = lines[n][k], corners.vid[n][k]
-        if v in weld_node and weld_node[v] in where:
-            return weld_node[v], True
-        i, j = np.floor(p / CELL).astype(int).tolist()
-        near = [r for a in (-1, 0, 1) for b in (-1, 0, 1) for r in grid.get((i + a, j + b), ())
-                if np.hypot(*(where[r] - p)) <= 15.0]
-        r, votes = corners.best(n, k, p, near, where)
-        far = 3 * corners.sigma
-        d = 99.0 if r is None else float(np.hypot(*(where[r] - p)))
-        if d > far and corners.index.nearest(p[None], far, ok=car)[0][0] < 0:
-            return None, True
-        return r, bool(votes) or d < 1.0
+        got, look, far = {}, [], 3 * corners.sigma
+        for n, k in ends:
+            v = corners.vid[n][k]
+            if weld_node.get(v) in where:
+                got[n, k] = weld_node[v], True
+            else:
+                look.append((n, k))
+        if not look:
+            return got
+        points, lost = np.array([lines[n][k] for n, k in look]), []
+        for i, (end, (r, votes)) in enumerate(zip(look, corners.best(look, points, nodes, nodes_xy))):
+            d = 99.0 if r is None else float(np.hypot(*(where[r] - points[i])))
+            got[end] = r, bool(votes) or d < 1.0
+            if d > far:
+                lost.append(i)
+        if lost:
+            for i, g in zip(lost, corners.index.nearest(points[lost], far, ok=car)[0].tolist()):
+                if g < 0:
+                    got[look[i]] = None, True
+        return got
 
     def reach(a, b, limit):
         dist, heap = {a: 0.0}, [(0.0, a)]
@@ -1684,12 +1841,12 @@ def _missing_links(ways, doubt, lines, user, ids, node_xy, new_nodes, weld_node,
         rep["new"] += 1
         rep["new_km"] += ln / 1000
 
+    doubt = [n for n in doubt if rules.modes(dict(user[n][1], highway=user[n][1].get("highway", "residential")))[0]]
+    node = nodes_at([(n, k) for n in doubt for k in (0, -1)])
     for n in doubt:
         q, tags = lines[n], user[n][1]
-        if not rules.modes(dict(tags, highway=tags.get("highway", "residential")))[0]:
-            continue
         ln = float(np.hypot(*np.diff(q, axis=0).T).sum())
-        (a, sure_a), (b, sure_b) = node(n, 0), node(n, -1)
+        (a, sure_a), (b, sure_b) = node[n, 0], node[n, -1]
         if opt.links and ((a is None and sure_a) or (b is None and sure_b)):
             chain.append((n, a if sure_a else None, b if sure_b else None, sure_a and sure_b, ln))
             continue
@@ -2156,22 +2313,20 @@ def _t_vertices(lines, tol):
     first = np.concatenate([np.arange(len(q) - 1) for q in lines])
     index = _Index(segs)
     extra = defaultdict(list)
-    for n, q in enumerate(lines):
-        for p in (q[0], q[-1]):
-            c = index.around(*np.floor(p / CELL).astype(int).tolist())
-            c = c[owner[c] != n]
-            if not len(c):
-                continue
-            t = np.clip(((p - segs[c, :2]) * index.dir[c]).sum(1), 0, index.len[c])
-            d = np.hypot(*(p - segs[c, :2] - index.dir[c] * t[:, None]).T)
-            for g, tt in zip(c[d <= tol].tolist(), t[d <= tol].tolist()):
-                if tol < tt < index.len[g] - tol:
-                    extra[int(owner[g])].append((int(first[g]), tt, p))
-    out = []
-    for n, q in enumerate(lines):
-        rows = [(k, 0.0, p) for k, p in enumerate(q)] + extra.get(n, [])
+    tips, got = np.array([q[k] for q in lines for k in (0, -1)]), []
+    for k, g in index.pairs(tips):
+        keep = np.flatnonzero(owner[g] != k // 2)
+        k, g = k[keep], g[keep]
+        t = np.clip(((tips[k] - segs[g, :2]) * index.dir[g]).sum(1), 0, index.len[g])
+        d = np.hypot(*(tips[k] - segs[g, :2] - index.dir[g] * t[:, None]).T)
+        got += zip(*(v[(d <= tol) & (tol < t) & (t < index.len[g] - tol)].tolist() for v in (k, g, t)))
+    for k, g, t in sorted(got):
+        extra[int(owner[g])].append((int(first[g]), t, tips[k]))
+    out = list(lines)
+    for n, more in extra.items():
+        rows = [(k, 0.0, p) for k, p in enumerate(lines[n])] + more
         rows.sort(key=lambda r: r[:2])
-        out.append(np.array([r[2] for r in rows]))
+        out[n] = np.array([r[2] for r in rows])
     return out
 
 
@@ -2213,21 +2368,24 @@ def _meetings(lines, vid, user, twice, pieces, matched_at, degree, pool, car, op
     for k, (n, lo, hi, _) in enumerate(pieces):
         of[n].append((k, lo, hi))
 
-    # crossings, each found once: cell by cell, all pairs
+    # crossings, each found once: square by square, all pairs
     found = set()
-    for c in index.cells.values():
-        if len(c) < 2:
-            continue
-        i, j = np.triu_indices(len(c), 1)
-        a, b = c[i], c[j]
-        a, b = a[owner[a] != owner[b]], b[owner[a] != owner[b]]
-        r, q, w = segs[a, 2:] - segs[a, :2], segs[b, 2:] - segs[b, :2], segs[b, :2] - segs[a, :2]
-        den = r[:, 0] * q[:, 1] - r[:, 1] * q[:, 0]
-        with np.errstate(divide="ignore", invalid="ignore"):
-            t = (w[:, 0] * q[:, 1] - w[:, 1] * q[:, 0]) / den
-            u = (w[:, 0] * r[:, 1] - w[:, 1] * r[:, 0]) / den
-        ok = (den != 0) & (t >= 0) & (t <= 1) & (u >= 0) & (u <= 1)
-        found.update(zip(a[ok].tolist(), b[ok].tolist(), t[ok].tolist(), u[ok].tolist()))
+    many = np.diff(index.begin)
+    for size in np.unique(many[many > 1]).tolist():         # squares with equally many segments together
+        i, j = np.triu_indices(size, 1)
+        begin, step = index.begin[:-1][many == size], max(1, PAIRS // len(i))
+        for lo in range(0, len(begin), step):
+            c = index.row[begin[lo:lo + step, None] + np.arange(size)]
+            a, b = c[:, i].ravel(), c[:, j].ravel()
+            keep = np.flatnonzero(owner[a] != owner[b])
+            a, b = a[keep], b[keep]
+            r, q, w = segs[a, 2:] - segs[a, :2], segs[b, 2:] - segs[b, :2], segs[b, :2] - segs[a, :2]
+            den = r[:, 0] * q[:, 1] - r[:, 1] * q[:, 0]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t = (w[:, 0] * q[:, 1] - w[:, 1] * q[:, 0]) / den
+                u = (w[:, 0] * r[:, 1] - w[:, 1] * r[:, 0]) / den
+            ok = (den != 0) & (t >= 0) & (t <= 1) & (u >= 0) & (u <= 1)
+            found.update(zip(a[ok].tolist(), b[ok].tolist(), t[ok].tolist(), u[ok].tolist()))
 
     def vertex(n, pos):
         """The vertex of line n within 1 m of a position, or None."""
@@ -2302,17 +2460,39 @@ def _meetings(lines, vid, user, twice, pieces, matched_at, degree, pool, car, op
 def _direction_agreement(samples, dirs, user, index, ok, flow):
     """Share of the user's one-way streets that run like the OSM one-way street beside them, or None."""
     good = seen = 0
-    for s, u, (_, tags) in zip(samples, dirs, user):
-        way = rules.oneway(tags)
-        if way == "B":
-            continue
-        seg, _, _ = index.nearest(s, 10.0, u, 20.0, ok)
+    ways = [rules.oneway(tags) for _, tags in user]
+    use = [n for n, way in enumerate(ways) if way != "B"]
+    if not use:
+        return None
+    segs = index.nearest(np.concatenate([samples[n] for n in use]), 10.0, np.concatenate([dirs[n] for n in use]), 20.0, ok)[0]
+    end = np.cumsum([len(samples[n]) for n in use]).tolist()
+    for n, a, b in zip(use, [0] + end, end):
+        way, u, seg = ways[n], dirs[n], segs[a:b]
         m = seg >= 0
         if m.mean() > 0.5:
             seen += 1
             along = (index.dir[seg[m]] * u[m]).sum(1) * flow[seg[m]] * (1 if way == "FT" else -1)
             good += np.median(along) > 0
     return good / seen if seen >= 30 else None
+
+
+def _beside_others(parts, segs, owner, index, sign, kind, tol):
+    """Could each line lie on other lines all along? A quick look at all lines at once, a little too generous."""
+    s, u = (np.concatenate([p[i] for p in parts]) for i in (1, 2))
+    count = np.array([len(p[0]) for p in parts])
+    line, on = np.repeat(np.arange(len(parts)), count), np.zeros(len(s), bool)
+    for k, g in index.pairs(s):
+        n, o = line[k], owner[g]
+        keep = np.flatnonzero((o != n) & (kind[o] == kind[n]) & ((sign[o] == 0) | (sign[n] != 0)))
+        k, g, both = k[keep], g[keep], sign[n[keep]] * sign[o[keep]]
+        same = (u[k] * index.dir[g]).sum(1)
+        keep = np.flatnonzero(np.where(both != 0, same * both, np.abs(same)) >= 0.939)
+        k, g = k[keep], g[keep]
+        to = s[k] - segs[g, :2]
+        t = (to * index.dir[g]).sum(1)
+        d = np.hypot(*(to - index.dir[g] * np.clip(t, 0, index.len[g])[:, None]).T)
+        on[k[(d <= tol + 0.001) & (t >= -0.501) & (t <= index.len[g] + 0.501)]] = True
+    return np.bincount(line, on, len(parts)) >= 0.899 * count
 
 
 def _drop_twice(lines, way, street, opt):
@@ -2328,8 +2508,10 @@ def _drop_twice(lines, way, street, opt):
     size = [float(np.hypot(*np.diff(q, axis=0).T).sum()) for q in lines]
     sign = np.array([{"FT": 1, "TF": -1}.get(w, 0) for w in way])
     kind, alive, twice = np.array(street), np.ones(len(lines), bool), {}
-    for n in np.argsort(size, kind="stable").tolist():
-        _, s, u, _ = _sample(lines[n], opt.step_m)
+    parts = _samples(lines, opt.step_m)
+    maybe = _beside_others(parts, segs, owner, index, sign, kind, tol)
+    for n in (n for n in np.argsort(size, kind="stable").tolist() if maybe[n]):
+        _, s, u, _ = parts[n]
         near = np.unique(np.concatenate([index.around(i, j) for i, j in
                                          set(map(tuple, np.floor(s / CELL).astype(int).tolist()))]))
         o = owner[near]
@@ -2349,9 +2531,14 @@ def _drop_twice(lines, way, street, opt):
     if twice:
         lines = list(lines)
         gone = np.isin(owner, list(twice))
-        for n in range(len(lines)):
-            if n in twice:
-                continue
+        tips = np.array([q[k] for q in lines for k in (0, -1)])
+        touch = set()
+        for k, g in index.pairs(tips):
+            k, g = k[gone[g]], g[gone[g]]
+            t = np.clip(((tips[k] - segs[g, :2]) * index.dir[g]).sum(1), 0, index.len[g])
+            d = np.hypot(*(tips[k] - segs[g, :2] - index.dir[g] * t[:, None]).T)
+            touch.update((k[d <= opt.weld_m + 0.001] // 2).tolist())
+        for n in sorted(touch - set(twice)):
             for k in (0, -1):
                 p = lines[n][k]
                 c = index.around(*np.floor(p / CELL).astype(int).tolist())
@@ -2486,23 +2673,33 @@ def _confidence(followed, direct, s, u, line_of, user, ways, own, index, car, si
 
     def levels(rows, seg, dist, beside, rival):
         rows, seg, dist, turn, pair, first, last = group(rows, seg, dist)
-        out, keys = [], []
-        for a, b in zip(first.tolist(), last.tolist()):
-            n, w = pair[a].tolist()
+        out, keys, size = [], [], last - first
+        if not len(first):
+            return np.zeros((0, len(confidence.SIGNS)), int), keys
+        which = np.repeat(np.arange(len(first)), size)
+
+        def median(v):
+            v = v[np.lexsort((v, which))]
+            return (v[first + (size - 1) // 2] + v[first + size // 2]) / 2
+
+        def share(flags):
+            return np.add.reduceat(flags.astype(int), first) / size
+
+        near = rival[rows]
+        far = np.searchsorted((sigma, 2 * sigma, 3 * sigma, 5 * sigma), median(dist))
+        turned = np.searchsorted((5, 12), median(turn))
+        # a line that is far off is not beside the street either: that counts once
+        off = np.where(far > 2, -1, np.searchsorted((0.05, 0.3), 1 - share(beside[rows])))
+        shared = np.where(share(near == 2) > 0.5, 2, np.where(share(near > 0) > 0.5, 1, 0))
+        long = 3 - np.searchsorted((25.0, 80.0, 200.0), size * step_m, "right")
+        for (n, w), k, f, t, o, r, m in zip(pair[first].tolist(), size.tolist(), far.tolist(), turned.tolist(), off.tolist(),
+                                            shared.tolist(), long.tolist()):
             mine, theirs = user[n][1], ways[w][1]
-            d, t = float(np.median(dist[a:b])), float(np.median(turn[a:b]))
             x, y = name(mine), name(theirs)
             c, e = step(mine), step(theirs)
-            near = rival[rows[a:b]]
-            far = int(np.searchsorted((sigma, 2 * sigma, 3 * sigma, 5 * sigma), d))
-            out.append((far, int(np.searchsorted((5, 12), t)),
-                        # a line that is far off is not beside the street either: that counts once
-                        -1 if far > 2 else int(np.searchsorted((0.05, 0.3), 1 - float(beside[rows[a:b]].mean()))),
-                        -1 if not x or not y else 0 if x & y else 2 if x & around(n, w) else 1,
-                        -1 if c is None or e is None else min(abs(c - e), 2),
-                        2 if (near == 2).mean() > 0.5 else 1 if (near > 0).mean() > 0.5 else 0,
-                        3 - int(np.searchsorted((25.0, 80.0, 200.0), (b - a) * step_m, "right"))))
-            keys.append((n, w, b - a))
+            out.append((f, t, o, -1 if not x or not y else 0 if x & y else 2 if x & around(n, w) else 1,
+                        -1 if c is None or e is None else min(abs(c - e), 2), r, m))
+            keys.append((n, w, k))
         return np.array(out, int).reshape(-1, len(confidence.SIGNS)), keys
 
     lookup = {}
@@ -2575,6 +2772,26 @@ def _weak(pairs, parts, opt, rep):
     return weak
 
 
+def _ways_near(ways, ids, node_xy, new_nodes, spots, reach):
+    """Positions of the streets and paths with a part within reach of one of the spots, and of some more."""
+    if not spots:
+        return []
+    look = [w for w, way in enumerate(ways) if "highway" in way[1]]
+    flat, xy, known, way = _flat([ways[w][2] for w in look], ids, node_xy, new_nodes)
+    k = np.flatnonzero(known[:-1] & known[1:] & (way[:-1] == way[1:]))
+    spots, reach = np.array(spots), reach + 1.0
+    low = spots.min(0)
+    size = max(reach, float((spots.max(0) - low).max()) / 2000)
+    at = ((spots - low) // size).astype(int)
+    many = np.zeros(at.max(0) + 2, int)         # how many squares with a spot lie before each corner
+    many[at[:, 0] + 1, at[:, 1] + 1] = 1
+    many = many.cumsum(0).cumsum(1)
+    (i, j), (p, q) = (np.clip((v - low) // size + n, 0, np.array(many.shape) - 1).astype(int).T
+                      for v, n in ((np.minimum(xy[k], xy[k + 1]) - reach, 0), (np.maximum(xy[k], xy[k + 1]) + reach, 1)))
+    hit = many[p, q] - many[i, q] - many[p, j] + many[i, j] > 0
+    return [look[w] for w in np.unique(way[k[hit]]).tolist()]
+
+
 def _join_gaps(ways, closed_off, ids, node_xy, new_nodes, opt, rep, blocks):
     """Join loose ends of new streets to the street straight ahead, where the network needs it (see gaps.py).
 
@@ -2603,11 +2820,14 @@ def _join_gaps(ways, closed_off, ids, node_xy, new_nodes, opt, rep, blocks):
     ends = [(w, end) for w, (wid, tags, refs) in enumerate(ways) for end in (0, -1)
             if wid < 0 and _drives(tags) and not _bridge(tags) and count[refs[end]] == 1
             and (wid, 0 if end == 0 else 1) not in closed_off]
-    found = gaps.find(ways, at, ends, opt.report_m, is_car, is_closed, _drives)
+    look = _ways_near(ways, ids, node_xy, new_nodes, [at(ways[w][2][end]) for w, end in ends],
+                      max(gaps.AROUND_M, 4 * opt.report_m, opt.divided_major_m))
+    found = gaps.find(ways, at, ends, opt.report_m, is_car, is_closed, _drives, look)
     groups = _Groups(ways)
     line_of = dict(zip((w[0] for w in ways if w[0] < 0), rep["new_ways"]))
     sides = defaultdict(list)       # node -> the one-way streets there, as (way, direction)
-    for w, (_, tags, refs) in enumerate(ways):
+    for w in look:
+        _, tags, refs = ways[w]
         flow = {"FT": 1, "TF": -1}.get(rules.oneway(tags), 0) if is_car(tags) else 0
         for a, b in zip(refs, refs[1:]) if flow else ():
             p, q = at(a), at(b)
