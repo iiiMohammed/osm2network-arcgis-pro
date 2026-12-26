@@ -206,6 +206,16 @@ def main(work):
 
     create()
     create()        # nothing else in the dataset
+    for label, open_layer in (("network", lambda: arcpy.na.MakeNetworkDatasetLayer(os.path.join(inside, "OSM_ND"), "opened")),
+                              ("roads", lambda: arcpy.management.MakeFeatureLayer(os.path.join(inside, "Roads"), "opened"))):
+        open_layer()
+        try:
+            create()
+            said = ""
+        except Exception as e:
+            said = str(e)
+        check("overwrite while a layer of the %s is open" % label, not said, said)
+        arcpy.management.Delete("opened")
     mine = make(again, "Mine", folder=inside)
     arcpy.management.CreateTopology(inside, "Rules")
     arcpy.management.AddFeatureClassToTopology(os.path.join(inside, "Rules"), mine, 1)

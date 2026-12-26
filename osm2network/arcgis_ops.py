@@ -478,11 +478,25 @@ def _own_layers(roads):
     return {_plain(path).lower(): fields for path, fields in marks.items()}
 
 
+def _children(fds):
+    """(path, name, data type) of everything in a feature dataset.
+
+    Not Describe(fds).children: when a layer of the old network is open in the same process, Pro then keeps the old
+    definition and exports an incomplete template of the new network. Measured in Pro 3.8.
+    """
+    def stop(error):        # Walk passes over an error by default: the dataset would look empty, and be deleted
+        raise error
+
+    paths = [os.path.join(folder, name) for folder, folders, names in arcpy.da.Walk(fds, onerror=stop, datatype="Any")
+             for name in folders + names]
+    return [(path, os.path.basename(path), arcpy.Describe(path).dataType) for path in paths]
+
+
 def _dataset_items(fds):
     """{lower-case name: (path, data type)} of everything in a feature dataset."""
     with arcpy.EnvManager(workspace=os.path.dirname(fds)):
         items = {name: "FeatureClass" for name in arcpy.ListFeatureClasses(feature_dataset=os.path.basename(fds)) or []}
-    items.update((child.name, child.dataType) for child in arcpy.Describe(fds).children)
+    items.update((name, kind) for _, name, kind in _children(fds))
     return {_plain(name).lower(): (os.path.join(fds, name), kind) for name, kind in items.items()}
 
 
@@ -512,9 +526,8 @@ def _check_shared(gdb, names, gone, advice="Delete that network first, or use an
     # plain names: the database lists a dataset by its qualified name, also when a path holds the plain one
     names, gone = ({_plain(name).lower() for name in group} for group in (names, gone))
     for fds in _own_datasets(gdb) if names else ():
-        for child in arcpy.Describe(fds).children:
-            path = os.path.join(fds, child.name)
-            if child.dataType == "NetworkDataset" and _plain(path).lower() not in gone:
+        for path, _, kind in _children(fds):
+            if kind == "NetworkDataset" and _plain(path).lower() not in gone:
                 used = names & _network_uses(arcpy.Describe(path))
                 if used:
                     raise arcpy.ExecuteError("Nothing was changed. The network %s uses %s, which would be replaced. %s"
@@ -1704,7 +1717,7 @@ def output_problem(path, validating=False, geodatabase_only=False):
     database = in_dataset or (about.dataType == "Workspace" and not folder.lower().endswith(".gpkg")
                               and about.workspaceType in ("LocalDatabase", "RemoteDatabase"))
     if geodatabase_only:
-        if in_dataset and any(child.dataType == "NetworkDataset" for child in about.children):
+        if in_dataset and any(kind == "NetworkDataset" for *_, kind in _children(folder)):
             return ("Save the result outside the feature dataset of a network, which is replaced when the network is "
                     "created again.")
         if not database:
