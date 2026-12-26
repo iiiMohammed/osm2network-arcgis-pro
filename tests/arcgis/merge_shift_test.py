@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 import arcpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fresh import fresh  # noqa: E402
 from merge_parcels_test import UTM, X, Y, lonlat  # noqa: E402
 from merge_test import REPO, WGS84, write_osm  # noqa: E402
 
@@ -81,7 +82,7 @@ def main(work):
     plots = {"in_parcels": land, "parcel_use_field": "LANDUSE"}
     for case, extra, want in (("off", plots, {}), ("plots", dict(plots, shift_streets=True), {"plots"}),
                               ("both", dict(plots, shift_streets=True, in_sidewalks=walks), {"plots", "sidewalks"})):
-        review, merged = os.path.join(gdb, "Review_" + case), os.path.join(work, "merged_%s.osm" % case)
+        review, merged = os.path.join(gdb, "Review_" + case), fresh(work, "merged_%s.osm" % case)
         ran = arcpy.osm2network.MergeStreetsWithOSM(osm, lines, merged, out_review=review, **extra)
         got = places(merged)
         with arcpy.da.SearchCursor(review, ["issue", "detail"]) as cur:

@@ -16,6 +16,7 @@ import sys
 import arcpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fresh import fresh  # noqa: E402
 from merge_test import REPO, WGS84, times, write_osm  # noqa: E402
 from osm2network import edges as E, merge as M  # noqa: E402
 
@@ -54,7 +55,7 @@ def main(work, source):
     ways = [w for w in ways if all(r in nodes for r in w[2])]
     hidden = [w for w in ways if kind(w[1])]
     kept = [w for w in ways if not kind(w[1])]
-    full, less, merged = (os.path.join(work, n) for n in ("full.osm", "less.osm", "merged.osm"))
+    full, less, merged = (fresh(work, n) for n in ("full.osm", "less.osm", "merged.osm"))
     write_osm(full, ways, nodes)
     write_osm(less, kept, nodes)
     networks, gdbs = {}, {}

@@ -66,6 +66,7 @@ def download_extract(url, out_file):
     """Download an OSM extract (.osm.pbf or .osm) from a URL to a local file."""
     if not url.lower().startswith(("https://", "http://")):
         raise arcpy.ExecuteError("URL must start with https:// or http://")
+    _check_outputs(files=[out_file])
     _progress("Downloading " + url)
     req = urllib.request.Request(url, headers={"User-Agent": "osm2network-arcgis-pro"})
     tmp = out_file + ".part"
@@ -642,6 +643,7 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
     _check_na()
     work = None
     try:
+        _check_outputs(files=[template_out])
         profiles = None
         if traffic:
             from . import traffic as TR
@@ -693,18 +695,19 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
                      signposts=_signpost_sources(roads) if _has_signposts(roads) else None)
         _msg("Driving side: %s (turn delays)" % (driving_side or "Right"))
 
-        _progress("Creating the network dataset from the template")
-        arcpy.na.CreateNetworkDatasetFromTemplate(out_xml, fds)
-        if traffic:
-            _fill_traffic_join(nd, roads)
-        _progress("Building the network dataset")
-        t = time.time()
-        arcpy.na.BuildNetwork(nd)
-        if _is_enterprise(fds):
-            _register_as_versioned(fds)
-        if turn_source and _has_rows(turns):
-            # a second, full build: only needed when there are turns to link
-            _relink_turns(nd, turns)
+        with _undo_on_error(file=template_out):
+            _progress("Creating the network dataset from the template")
+            arcpy.na.CreateNetworkDatasetFromTemplate(out_xml, fds)
+            if traffic:
+                _fill_traffic_join(nd, roads)
+            _progress("Building the network dataset")
+            t = time.time()
+            arcpy.na.BuildNetwork(nd)
+            if _is_enterprise(fds):
+                _register_as_versioned(fds)
+            if turn_source and _has_rows(turns):
+                # a second, full build: only needed when there are turns to link
+                _relink_turns(nd, turns)
         _msg("Built %s in %.1f s" % (nd, time.time() - t))
         modes = list(arcpy.nax.GetTravelModes(nd).keys())
         _msg("Travel modes: " + ", ".join(modes))
@@ -1184,6 +1187,7 @@ def check_network(nd, pairs=50, seed=42, out_routes=None, modes=TRAVEL_MODES):
     """
     _check_na()
     try:
+        _check_outputs(out_routes)
         roads = _line_source(nd)
         rnd = random.Random(seed)
         all_modes = arcpy.nax.GetTravelModes(nd)
@@ -1222,18 +1226,9 @@ def check_network(nd, pairs=50, seed=42, out_routes=None, modes=TRAVEL_MODES):
             results[mode] = (solved, pairs)
             _msg("%s: %d of %d routes solved (%.2f s)" % (mode, solved, pairs, secs))
         if out_routes and route_rows:
-            folder, name = os.path.split(out_routes)
-            if arcpy.Exists(out_routes):
-                arcpy.management.Delete(out_routes)
-            arcpy.management.CreateFeatureclass(folder, name, "POLYLINE",
-                                                spatial_reference=arcpy.Describe(roads).spatialReference)
-            arcpy.management.AddField(out_routes, "TravelMode", "TEXT", field_length=16)
-            arcpy.management.AddField(out_routes, "RouteName", "TEXT", field_length=64)
-            arcpy.management.AddField(out_routes, "Minutes", "DOUBLE")
-            arcpy.management.AddField(out_routes, "Meters", "DOUBLE")
-            with arcpy.da.InsertCursor(out_routes, ["TravelMode", "RouteName", "Minutes", "Meters", "SHAPE@"]) as cur:
-                for r in route_rows:
-                    cur.insertRow(r)
+            _write_features(out_routes, "POLYLINE", [
+                ("TravelMode", "TEXT", 16, None), ("RouteName", "TEXT", 64, None), ("Minutes", "DOUBLE", None, None),
+                ("Meters", "DOUBLE", None, None)], arcpy.Describe(roads).spatialReference, route_rows)
             _msg("Routes written to " + out_routes)
         return results
     finally:
@@ -1406,19 +1401,23 @@ def _travel_modes(nd, names):
     return {name: have[name] for name in names}
 
 
-def output_problem(path, validating=False):
-    """Why the test route tools cannot write to a path, or None.
+_EXISTS = "%s exists. This tool never replaces data: choose a new name, or delete the old one first."
+_DATABASE = re.compile(r"(.*\.(?:gdb|sde|geodatabase|gpkg))[\\/](.+)", re.IGNORECASE)
+
+
+def output_problem(path, validating=False, geodatabase_only=False):
+    """Why a tool cannot write a feature class or table to a path, or None.
 
     validating: a geodatabase that does not exist yet is no problem, as an earlier step of a model can make it.
+    geodatabase_only: the result belongs in a geodatabase, outside the feature dataset of a network.
 
-    They never replace data. With arcpy.env.overwriteOutput, ArcGIS Pro deletes an existing output after the validation
-    and before a tool runs, so the old result is lost even when the run fails, and the user's trips when they are
-    named by another spelling of their path. So the toolbox asks this in its validation too.
+    The tools never replace data. With arcpy.env.overwriteOutput, ArcGIS Pro deletes an existing output after the
+    validation and before a tool runs, so the old result is lost even when the run fails, and an input when the output
+    names it by another spelling of its path. So the toolbox asks this in its validation too.
     """
-    exists = "%s exists. This tool never replaces data: choose a new name, or delete the old one first."
     path = path.rstrip("\\/")
     if arcpy.Exists(path):
-        return exists % path
+        return _EXISTS % path
     folder, name = os.path.split(path)
     if folder.lower() in ("memory", "in_memory"):
         return None
@@ -1426,52 +1425,103 @@ def output_problem(path, validating=False):
         about = arcpy.Describe(folder)
     except (OSError, RuntimeError):
         return None if validating else "%s does not exist." % (folder or path)
-    if about.dataType == "FeatureDataset":
-        if any(child.dataType == "NetworkDataset" for child in about.children):
+    in_dataset = about.dataType == "FeatureDataset"
+    database = in_dataset or (about.dataType == "Workspace" and not folder.lower().endswith(".gpkg")
+                              and about.workspaceType in ("LocalDatabase", "RemoteDatabase"))
+    if geodatabase_only:
+        if in_dataset and any(child.dataType == "NetworkDataset" for child in about.children):
             return ("Save the result outside the feature dataset of a network, which is replaced when the network is "
                     "created again.")
-    elif about.dataType != "Workspace" or about.workspaceType not in ("LocalDatabase", "RemoteDatabase") or (
-            folder.lower().endswith(".gpkg")):
-        return "Save the result in a geodatabase. A shapefile or GeoPackage does not work here: %s" % path
+        if not database:
+            return "Save the result in a geodatabase. A shapefile or GeoPackage does not work here: %s" % path
+    if not database:        # a name without its extension becomes a shapefile or a dBASE table
+        return next((_EXISTS % (path + end) for end in (".shp", ".dbf") if os.path.exists(path + end)), None)
     # A name is unique in the whole geodatabase. Pro finds a feature class of a feature dataset without the name of the
     # dataset, but not a network dataset or a topology.
-    base = os.path.dirname(folder) if about.dataType == "FeatureDataset" else folder
+    base = os.path.dirname(folder) if in_dataset else folder
     with arcpy.EnvManager(workspace=base):
         places = [base] + [os.path.join(base, d) for d in arcpy.ListDatasets("", "Feature") or []]
     for place in places:
         if arcpy.Exists(os.path.join(place, name)):
-            return exists % os.path.join(place, name)
+            return _EXISTS % os.path.join(place, name)
     return None
 
 
+def _output_key(path):
+    """The same for two outputs that would be one item: a name is unique in a geodatabase, also between datasets."""
+    path = os.path.realpath(path.rstrip("\\/"))
+    found = _DATABASE.fullmatch(path)
+    if not found:       # New and New.shp are one shapefile
+        return re.sub(r"\.(shp|dbf)$", "", path.lower())
+    base, name = found[1].lower(), re.split(r"[\\/]", found[2])[-1].lower()
+    return base, name.split(".")[-1] if base.endswith(".sde") else name
+
+
+def output_problems(paths, files=(), validating=False, geodatabase_only=False):
+    """{path: why it cannot be written} for the outputs of one tool: feature classes or tables, and files."""
+    found, seen = {}, set()
+    for path in filter(None, paths):
+        problem = output_problem(path, validating, geodatabase_only)
+        key = _output_key(path)
+        if not problem and key in seen:
+            problem = "Give each output its own name: %s is used twice." % path
+        seen.add(key)
+        if problem:
+            found[path] = problem
+    for path in filter(None, files):
+        if os.path.lexists(path):
+            found[path] = _EXISTS % path
+    return found
+
+
+def _check_outputs(*paths, files=(), geodatabase_only=False):
+    """Stop before any work when an output cannot be written."""
+    for problem in output_problems(paths, files, geodatabase_only=geodatabase_only).values():
+        raise arcpy.ExecuteError(problem)
+
+
 def _check_paths(nd, *outputs):
-    """Stop before a long solve when the network or an output cannot be used."""
+    """Stop before a long solve when the network or an output of the test routes cannot be used."""
     if arcpy.Describe(nd).dataType != "NetworkDataset":
         raise arcpy.ExecuteError("%s is not a network dataset" % nd)
-    outputs = [path for path in outputs if path]
-    for path in outputs:
-        problem = output_problem(path)
-        if problem:
-            raise arcpy.ExecuteError(problem)
-    names = {re.split(r"[\\/.]", path.rstrip("\\/"))[-1].lower() for path in outputs}
-    if len(names) < len(outputs):
-        raise arcpy.ExecuteError("The outputs must be two feature classes with their own names")
+    _check_outputs(*outputs, geodatabase_only=True)
 
 
-def _write_features(path, shape_type, fields, spatial_ref, rows, has_m="DISABLED"):
-    """Write a new feature class; nothing is left of it when that fails."""
-    rows = list(rows)
+def _write_features(path, shape_type, fields, spatial_ref, rows, shape="SHAPE@", has_m="DISABLED"):
+    """Write a new feature class; nothing is left of it when that fails. A row ends with its shape."""
     folder, name = os.path.split(path)
     with arcpy.EnvManager(overwriteOutput=False):
         arcpy.management.CreateFeatureclass(folder, name, shape_type, has_m=has_m, spatial_reference=spatial_ref)
     try:
         _add_fields(path, fields)
-        with arcpy.da.InsertCursor(path, [f[0] for f in fields] + ["SHAPE@"]) as cur:
+        with arcpy.da.InsertCursor(path, [f[0] for f in fields] + [shape]) as cur:
             for row in rows:
                 cur.insertRow(row)
     except Exception:
         arcpy.management.Delete(path)       # made a moment ago by this function
         raise
+
+
+@contextmanager
+def _undo_on_error(layers=(), file=None):
+    """Remove what this run has written when a later step fails: left behind, it would refuse the same run again."""
+    try:
+        yield
+    except Exception:
+        for path in layers:
+            arcpy.management.Delete(path)
+        if file and os.path.exists(file):
+            os.remove(file)
+        raise
+
+
+def _write_together(*outputs):
+    """Write several feature classes (arguments of _write_features), or none."""
+    made = []
+    with _undo_on_error(made):
+        for output in outputs:
+            _write_features(*output)
+            made.append(output[0])
 
 
 def _solve_by_mode(nd, modes, trips):
@@ -1604,18 +1654,12 @@ def _write_changes(nd, rows, solved, changes, places, out_changes, out_places):
                     yield (name, mode, c.kind, part, before, after, c.minutes, pct, meters, new_meters, c.place,
                            line(points))
 
-    _write_features(out_changes, "POLYLINE", CHANGE_FIELDS, sr, lines())
-    if not out_places:
-        return
     kinds = (W.BROKEN, W.MOVED, W.SLOWER, W.FASTER, W.OTHER)
-    try:
-        _write_features(out_places, "POINT", PLACE_FIELDS, sr, (
-            (number, len(p.members)) + tuple(sum(c.kind == kind for c in p.members) for kind in kinds)
-            + (max((c.minutes for c in p.members if c.minutes is not None), key=abs, default=None), p.meters,
-               _wgs(*p.point).projectAs(sr)) for number, p in enumerate(places, 1)))
-    except Exception:
-        arcpy.management.Delete(out_changes)    # made above; left behind, it would refuse the same run again
-        raise
+    points = ((number, len(p.members)) + tuple(sum(c.kind == kind for c in p.members) for kind in kinds)
+              + (max((c.minutes for c in p.members if c.minutes is not None), key=abs, default=None), p.meters,
+                 _wgs(*p.point).projectAs(sr)) for number, p in enumerate(places, 1))
+    _write_together(*[out for out in ((out_changes, "POLYLINE", CHANGE_FIELDS, sr, lines()),
+                                      (out_places, "POINT", PLACE_FIELDS, sr, points)) if out[0]])
 
 
 def _report_changes(rows, solved, changes, places):
@@ -1847,6 +1891,7 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
                   names="user", out_streets=None, out_review=None, join="needed", out_links=None,
                   parcels=None, parcel_use_field=None, parcel_uses=None, shift=False, sidewalks=None):
     """Write a copy of an OSM file that also has the user's streets. Returns the merge report."""
+    _check_outputs(out_streets, out_review, out_links, files=[out_osm])
     if field_table is None:
         field_table, value_table = suggest_streets(streets)
     by_name = {f.name.lower(): f.name for f in arcpy.ListFields(streets)}
@@ -1912,24 +1957,20 @@ def merge_streets(osm_file, streets, out_osm, field_table=None, value_table=None
         arcpy.AddWarning("Your streets were moved to fit OpenStreetMap, but your parcels were not. If both come from the "
                          "same source, check the links of the loose ends.")
     wgs84 = arcpy.SpatialReference(4326)
-    if out_links:
-        _new_points_or_lines(out_links, "POLYLINE", _LINK_FIELDS)
-        with arcpy.da.InsertCursor(out_links, [f[0] for f in _LINK_FIELDS] + ["SHAPE@"]) as cur:
-            for n, gap, joined, why, a, b in rep["links"]:
-                line = arcpy.Polyline(arcpy.Array([arcpy.Point(*a), arcpy.Point(*b)]), wgs84)
-                cur.insertRow((None if n is None else oids[n], "joined" if joined else "suggested", round(gap, 1), why, line))
-    if out_streets:
-        _new_points_or_lines(out_streets, "POLYLINE", _STREET_FIELDS)
-        with arcpy.da.InsertCursor(out_streets, [f[0] for f in _STREET_FIELDS] + ["SHAPE@"]) as cur:
-            for n, tags, coords in added:
-                line = arcpy.Polyline(arcpy.Array([arcpy.Point(*c) for c in coords]), wgs84)
-                cur.insertRow((oids[n], tags.get("highway"), (tags.get("name") or "")[:255], tags.get("oneway"), line))
-    if out_review:
-        _new_points_or_lines(out_review, "POINT", _REVIEW_FIELDS)
-        with arcpy.da.InsertCursor(out_review, [f[0] for f in _REVIEW_FIELDS] + ["SHAPE@XY"]) as cur:
-            for kind, priority, n, detail, place in issues:
-                cur.insertRow((priority, kind, None if n is None else oids[n], None if detail is None else str(detail),
-                               M.ADVICE.get(kind), place))
+
+    def polyline(coords):
+        return arcpy.Polyline(arcpy.Array([arcpy.Point(*c) for c in coords]), wgs84)
+
+    links = ((None if n is None else oids[n], "joined" if joined else "suggested", round(gap, 1), why, polyline((a, b)))
+             for n, gap, joined, why, a, b in rep["links"])
+    new = ((oids[n], tags.get("highway"), (tags.get("name") or "")[:255], tags.get("oneway"), polyline(coords))
+           for n, tags, coords in added)
+    review = ((priority, kind, None if n is None else oids[n], None if detail is None else str(detail),
+               M.ADVICE.get(kind), place) for kind, priority, n, detail, place in issues)
+    with _undo_on_error(file=out_osm):
+        _write_together(*[out for out in ((out_links, "POLYLINE", _LINK_FIELDS, wgs84, links),
+                                          (out_streets, "POLYLINE", _STREET_FIELDS, wgs84, new),
+                                          (out_review, "POINT", _REVIEW_FIELDS, wgs84, review, "SHAPE@XY")) if out[0]])
     _msg("Wrote %s. Use it as the OSM file of Create or Update OSM Network Dataset." % out_osm)
     return rep
 
@@ -1945,46 +1986,35 @@ _REVIEW_FIELDS = [("priority", "SHORT", None, "Priority (1 first)"), ("issue", "
 
 def import_stations(osm_file, out_stations, types=S.TYPES):
     """Write the stations, entrances and stops of an OSM file as WGS 84 points. Returns their number."""
+    _check_outputs(out_stations)
     _progress("Reading stations, entrances and stops")
     places = S.read_stations(osm_file, types, log=_msg)
     if not places:
         raise arcpy.ExecuteError("No stations of the chosen types found in " + osm_file)
-    _new_points_or_lines(out_stations, "POINT", S.FIELDS)
-    with arcpy.da.InsertCursor(out_stations, ["SHAPE@XY"] + S.FIELD_NAMES) as cur:
-        for p in places:
-            cur.insertRow([(p.lon, p.lat)] + list(p.values))
+    _write_features(out_stations, "POINT", S.FIELDS, arcpy.SpatialReference(4326),
+                    (tuple(p.values) + ((p.lon, p.lat),) for p in places), "SHAPE@XY")
     _msg("%d points written to %s; routes can end at %d of them"
          % (len(places), out_stations, sum(p.access_pt for p in places)))
     return len(places)
 
 
-def _new_points_or_lines(path, shape_type, fields):
-    """Create a WGS 84 feature class, replacing an existing one."""
-    folder, name = os.path.split(path)
-    if arcpy.Exists(path):
-        arcpy.management.Delete(path)
-    arcpy.management.CreateFeatureclass(folder, name, shape_type, spatial_reference=arcpy.SpatialReference(4326))
-    _add_fields(path, fields)
-
-
 def import_lines(osm_file, out_lines, out_stops, types=S.TYPES):
     """Write the transit lines of an OSM file and their stops in travel order. Returns the number of lines."""
+    _check_outputs(out_lines, out_stops)
     _progress("Reading transit lines and their stops")
     found = L.read_lines(osm_file, types, log=_msg)
     if not found:
         raise arcpy.ExecuteError("No transit lines of the chosen types found in " + osm_file)
     wgs84 = arcpy.SpatialReference(4326)
-    _new_points_or_lines(out_lines, "POLYLINE", L.LINE_FIELDS)
-    with arcpy.da.InsertCursor(out_lines, [f[0] for f in L.LINE_FIELDS] + ["SHAPE@"]) as cur:
-        for line in found:
-            shape = arcpy.Polyline(arcpy.Array([arcpy.Array([arcpy.Point(*p) for p in part]) for part in line.parts]),
-                                   wgs84) if line.parts else None
-            cur.insertRow(line.values + (shape,))
-    _new_points_or_lines(out_stops, "POINT", L.STOP_FIELDS)
-    with arcpy.da.InsertCursor(out_stops, [f[0] for f in L.STOP_FIELDS] + ["SHAPE@XY"]) as cur:
-        for line in found:
-            for stop, values in line.stop_values:
-                cur.insertRow(values + ((stop.lon, stop.lat),))
+
+    def shape(line):
+        return arcpy.Polyline(arcpy.Array([arcpy.Array([arcpy.Point(*p) for p in part]) for part in line.parts]),
+                              wgs84) if line.parts else None
+
+    _write_together(
+        (out_lines, "POLYLINE", L.LINE_FIELDS, wgs84, (line.values + (shape(line),) for line in found)),
+        (out_stops, "POINT", L.STOP_FIELDS, wgs84, (values + ((stop.lon, stop.lat),) for line in found
+                                                    for stop, values in line.stop_values), "SHAPE@XY"))
     _msg("%d lines written to %s and %d stops to %s"
          % (len(found), out_lines, sum(len(n.stops) for n in found), out_stops))
     return len(found)
@@ -1999,6 +2029,7 @@ def _line_key(values):
 
 def order_line_stops(in_lines, line_fields, in_stops, stop_fields, out_stops, name_field=None, driving_side="Right"):
     """Write the user's stops in travel order along the user's lines. Returns the number of rows."""
+    _check_outputs(out_stops)
     if len(line_fields) != len(stop_fields):
         raise arcpy.ExecuteError("Choose as many line fields for the stops as for the lines, in the same order")
     wgs84 = arcpy.SpatialReference(4326)
@@ -2020,14 +2051,10 @@ def order_line_stops(in_lines, line_fields, in_stops, stop_fields, out_stops, na
                 stops[oid] = xy + (_line_key(values[:len(stop_fields)]),)
                 names[oid] = str(values[-1]) if name_field and values[-1] is not None else None
     order, lost = L.order_stops(lines, stops, driving_side)
-    _new_points_or_lines(out_stops, "POINT", L.ORDER_FIELDS)
-    count = 0
-    with arcpy.da.InsertCursor(out_stops, [f[0] for f in L.ORDER_FIELDS] + ["SHAPE@XY"]) as cur:
-        for key, rows in order.items():
-            for k, (oid, along, off) in enumerate(rows, 1):
-                cur.insertRow((key[:255], k, oid, names[oid] and names[oid][:255], int(stops[oid][2] == key), along, off,
-                               stops[oid][:2]))
-            count += len(rows)
+    _write_features(out_stops, "POINT", L.ORDER_FIELDS, wgs84, (
+        (key[:255], k, oid, names[oid] and names[oid][:255], int(stops[oid][2] == key), along, off, stops[oid][:2])
+        for key, rows in order.items() for k, (oid, along, off) in enumerate(rows, 1)), "SHAPE@XY")
+    count = sum(map(len, order.values()))
     _msg("%d stops in order on %d lines written to %s" % (count, sum(bool(r) for r in order.values()), out_stops))
     if lost:
         unknown = sum(stops[s][2] not in lines for s in lost)
@@ -2186,6 +2213,7 @@ def nearest_stations(nd, origins, stations, out_routes, mode="Walking", count=1,
     """
     _check_na()
     try:
+        _check_outputs(out_routes)
         points = _access_points(stations, types)
         if not points:
             raise arcpy.ExecuteError("Input Stations has no point of the chosen types that a route can end at")
@@ -2212,15 +2240,7 @@ def nearest_stations(nd, origins, stations, out_routes, mode="Walking", count=1,
                 rows.append((origin, rank) + tuple(attributes) + (
                     mode, minutes, km * 1000.0, _gap(starts[origin], shape, "firstPoint"),
                     _gap(point, shape, "lastPoint"), shape))
-        folder, name = os.path.split(out_routes)
-        if arcpy.Exists(out_routes):
-            arcpy.management.Delete(out_routes)
-        arcpy.management.CreateFeatureclass(folder, name, "POLYLINE",
-                                            spatial_reference=arcpy.Describe(nd).spatialReference)
-        _add_fields(out_routes, ROUTE_FIELDS)
-        with arcpy.da.InsertCursor(out_routes, [f[0] for f in ROUTE_FIELDS] + ["SHAPE@"]) as cur:
-            for row in rows:
-                cur.insertRow(row)
+        _write_features(out_routes, "POLYLINE", ROUTE_FIELDS, arcpy.Describe(nd).spatialReference, rows)
         _msg("%d of %d origins reach a station; %d routes written to %s"
              % (len(reached), len(starts), len(rows), out_routes))
         if len(reached) < len(starts):
@@ -2265,6 +2285,7 @@ def _read_places(layer, name_field, capacity_field):
 
 def import_parking(osm_file, out_parking, own=None, name_field=None, capacity_field=None):
     """Write the parking places of an OSM file and of the user's layer as WGS 84 points. Returns their number."""
+    _check_outputs(out_parking)
     _progress("Reading parking places")
     osm = K.read_parking(osm_file, log=_msg)
     mine = _read_places(own, name_field, capacity_field) if own else []
@@ -2274,10 +2295,8 @@ def import_parking(osm_file, out_parking, own=None, name_field=None, capacity_fi
                                  "original one or give your own layer.")
     _progress("Finding the road of each parking place")
     K.find_access(lots, K.read_roads(osm_file, log=_msg), log=_msg)
-    _new_points_or_lines(out_parking, "POINT", K.FIELDS)
-    with arcpy.da.InsertCursor(out_parking, ["SHAPE@XY"] + K.FIELD_NAMES) as cur:
-        for lot in lots:
-            cur.insertRow([(lot.lon, lot.lat)] + list(lot.values))
+    _write_features(out_parking, "POINT", K.FIELDS, arcpy.SpatialReference(4326),
+                    (tuple(lot.values) + ((lot.lon, lot.lat),) for lot in lots), "SHAPE@XY")
     lost = sum(lot.source == "yours" and lot.reached == "nothing near" for lot in lots)
     if lost:
         arcpy.AddWarning("%d places of yours have no road within %d m. Look at the points with reached = 'nothing near'."
@@ -2323,20 +2342,21 @@ def _edit_url(osm_id, coords):
     return "https://www.openstreetmap.org/edit#map=19/%.6f/%.6f" % coords[len(coords) // 2][::-1]
 
 
-def _write_lines(path, fields, rows, credit):
+def _drive_lines(path, fields, rows):
+    """The arguments of _write_features for lines given as (values, coordinates)."""
     wgs84 = arcpy.SpatialReference(4326)
-    _new_points_or_lines(path, "POLYLINE", fields)
-    with arcpy.da.InsertCursor(path, [f[0] for f in fields] + ["SHAPE@"]) as cur:
-        for values, coords in rows:
-            values = [v[:f[2]] if isinstance(v, str) else v for v, f in zip(values, fields)]
-            cur.insertRow(values + [arcpy.Polyline(arcpy.Array([arcpy.Point(*c) for c in coords]), wgs84)])
-    if credit:
-        try:
-            about = arcpy.metadata.Metadata(path)
-            about.credits = credit
-            about.save()
-        except Exception:       # an enterprise geodatabase may refuse it; the message names the source too
-            arcpy.AddWarning("Name the source when you share %s: %s" % (path, credit))
+    return path, "POLYLINE", fields, wgs84, (
+        [v[:f[2]] if isinstance(v, str) else v for v, f in zip(values, fields)]
+        + [arcpy.Polyline(arcpy.Array([arcpy.Point(*c) for c in coords]), wgs84)] for values, coords in rows)
+
+
+def _name_source(path, credit):
+    try:
+        about = arcpy.metadata.Metadata(path)
+        about.credits = credit
+        about.save()
+    except Exception:       # an enterprise geodatabase may refuse it; the message names the source too
+        arcpy.AddWarning("Name the source when you share %s: %s" % (path, credit))
 
 
 GPS_ERRORS = (ValueError, OSError, zlib.error, ElementTree.ParseError)
@@ -2360,6 +2380,7 @@ def check_with_gps(osm_file, gpx=(), token=None, box=None, since=None, out_stree
     """
     if not (gpx or token or points):
         raise arcpy.ExecuteError("Give your own GPS tracks, a Mapillary access token, or both.")
+    _check_outputs(out_streets, out_repairs, files=[out_osm])
     oldest = (since if since.tzinfo else since.replace(tzinfo=datetime.timezone.utc)).timestamp() if since else None
 
     def tick(k, n):
@@ -2389,20 +2410,23 @@ def check_with_gps(osm_file, gpx=(), token=None, box=None, since=None, out_stree
              "against it, %(off_pct).1f%% away from every street" % rep)
         _msg("Driven: %.0f of %.0f km of streets (%.1f%%). A street without a drive is not wrong, it is only not confirmed."
              % (rep["driven_km"], rep["street_km"], 100 * rep["driven_km"] / rep["street_km"]))
-    credit = MAPILLARY_CREDIT if token else None
-    if out_streets:
-        _write_lines(out_streets, DRIVEN_FIELDS, [
+    made = [out for out in (
+        _drive_lines(out_streets, DRIVEN_FIELDS, (
             ([r[k] for k in ("status", "drives", "against", "own", "mapillary", "last")]
-             + [float(r["osm_id"]), r["highway"], r["name"]], r["coords"]) for r in streets], credit)
-    if out_repairs:
-        _write_lines(out_repairs, REPAIR_FIELDS, [
+             + [float(r["osm_id"]), r["highway"], r["name"]], r["coords"]) for r in streets)),
+        _drive_lines(out_repairs, REPAIR_FIELDS, (
             ([r.kind, r.source, int(r.sure), r.note, r.drives, r.back, r.last, r.osm_id and float(r.osm_id), r.name,
-              _edit_url(r.osm_id, r.coords)], r.coords) for r in repairs], credit)
+              _edit_url(r.osm_id, r.coords)], r.coords) for r in repairs))) if out[0]]
+    _write_together(*made)
+    if token:
+        for out in made:
+            _name_source(out[0], MAPILLARY_CREDIT)
     for kind in (gps.REVERSE, gps.LINK, gps.STREET):
         got = [r for r in repairs if r.kind == kind]
         _msg("Proposed, %s: %d lines, %d of them sure" % (kind, len(got), sum(r.sure for r in got)))
     if out_osm:
-        rep["applied"] = _repair(osm_file, out_osm, [r for r in repairs if r.sure], highway)
+        with _undo_on_error([out[0] for out in made]):
+            rep["applied"] = _repair(osm_file, out_osm, [r for r in repairs if r.sure], highway)
     return rep
 
 
@@ -2445,6 +2469,7 @@ def _repair(osm_file, out_osm, repairs, highway):
 
 def apply_gps_repairs(osm_file, proposals, out_osm, highway="residential"):
     """Write a copy of an OSM file with the proposals of a layer. A selection or definition query of the layer counts."""
+    _check_outputs(files=[out_osm])
     names = ["kind", "source", "drives", "back", "osm_id", "name"]
     if not has_fields(proposals, names):
         raise arcpy.ExecuteError("Use the Output Proposed Repairs of Check Streets With GPS Tracks.")
@@ -2533,6 +2558,7 @@ def park_and_walk(nd, origins, destinations, parking, out_routes, max_walk=10.0,
     """
     _check_na()
     try:
+        _check_outputs(out_routes)
         if not has_fields(parking, K.FIELD_NAMES):
             raise arcpy.ExecuteError("Input Parking must be made by Import Parking")
         columns = ["parking", "name", "capacity"]
@@ -2570,22 +2596,16 @@ def park_and_walk(nd, origins, destinations, parking, out_routes, max_walk=10.0,
                 ("Drive", "Driving", {(o, r[1]) for o, _, _, *r in chosen}, starts, places),
                 ("Walk", "Walking", {(r[1], d) for _, d, _, *r in chosen}, places, goals, 5 * max_walk)):
             legs[leg] = _routes(nd, modes[mode], pairs, *how) if pairs else {}
-        folder, name = os.path.split(out_routes)
-        if arcpy.Exists(out_routes):
-            arcpy.management.Delete(out_routes)
-        arcpy.management.CreateFeatureclass(folder, name, "POLYLINE",
-                                            spatial_reference=arcpy.Describe(nd).spatialReference)
-        _add_fields(out_routes, PARK_FIELDS)
-        unsolved = 0
-        with arcpy.da.InsertCursor(out_routes, [f[0] for f in PARK_FIELDS] + ["SHAPE@"]) as cur:
-            for o, d, rank, total, p, _, _ in chosen:
-                for leg, pair, goal in (("Drive", (o, p), places[p]), ("Walk", (p, d), goals[d])):
-                    if pair not in legs[leg]:
-                        unsolved += 1
-                        continue
-                    minutes, km, shape = legs[leg][pair]
-                    cur.insertRow((o, d, rank, leg) + tuple(lots[p][1]) + (
-                        minutes, km * 1000.0, total, _gap(goal, shape, "lastPoint"), shape))
+        rows, unsolved = [], 0
+        for o, d, rank, total, p, _, _ in chosen:
+            for leg, pair, goal in (("Drive", (o, p), places[p]), ("Walk", (p, d), goals[d])):
+                if pair not in legs[leg]:
+                    unsolved += 1
+                    continue
+                minutes, km, shape = legs[leg][pair]
+                rows.append((o, d, rank, leg) + tuple(lots[p][1]) + (
+                    minutes, km * 1000.0, total, _gap(goal, shape, "lastPoint"), shape))
+        _write_features(out_routes, "POLYLINE", PARK_FIELDS, arcpy.Describe(nd).spatialReference, rows)
         asked = len(starts) * len(goals)
         _msg("%d of %d trips have a parking place; written to %s" % (len(trips), asked, out_routes))
         if len(trips) < asked:
@@ -2921,6 +2941,7 @@ def quality_report(osm_file, out_issues=None, out_report=None):
     Markdown to out_report when given. Returns the summary dict.
     """
     from . import quality as Q
+    _check_outputs(out_issues, files=[out_report])
     _progress("Reading OSM ways and nodes")
     es, tags, barriers = Q.build_inputs(osm_file, log=_msg)
     if not es:
@@ -2952,22 +2973,17 @@ def quality_report(osm_file, out_issues=None, out_report=None):
          % (t["pairs"], t["flagged"], t["ratio"], t["suspect_ways"]))
     _msg("Issues: " + ", ".join("%s %d" % kv for kv in sorted(summary["issue_counts"].items())))
     if out_report:
-        with open(out_report, "w", encoding="utf-8") as f:
+        with open(out_report, "x", encoding="utf-8") as f:
             f.write(Q.to_markdown(summary, "OSM data quality: " + os.path.basename(osm_file)))
         _msg("Report written to " + out_report)
     if out_issues:
-        folder, name = os.path.split(out_issues)
-        if arcpy.Exists(out_issues):
-            arcpy.management.Delete(out_issues)
-        arcpy.management.CreateFeatureclass(folder, name, "POINT", spatial_reference=arcpy.SpatialReference(4326))
-        arcpy.management.AddField(out_issues, "issue", "TEXT", field_length=32, field_alias="Issue")
-        arcpy.management.AddField(out_issues, "osm_id", "DOUBLE", field_alias="OSM id (way, or relation for restriction_invalid)")
-        arcpy.management.AddField(out_issues, "highway", "TEXT", field_length=32,
-                                  field_alias="Highway class (restriction value for restriction_invalid)")
-        arcpy.management.AddField(out_issues, "detail", "TEXT", field_length=255, field_alias="Detail")
-        with arcpy.da.InsertCursor(out_issues, ["SHAPE@XY", "issue", "osm_id", "highway", "detail"]) as cur:
-            for i in issues:
-                cur.insertRow([(i["lon"], i["lat"]), i["issue"], float(i["osm_id"]), i["highway"], i["detail"][:255]])
+        with _undo_on_error(file=out_report):
+            _write_features(out_issues, "POINT", [
+                ("issue", "TEXT", 32, "Issue"), ("osm_id", "DOUBLE", None, "OSM id (way, or relation for restriction_invalid)"),
+                ("highway", "TEXT", 32, "Highway class (restriction value for restriction_invalid)"),
+                ("detail", "TEXT", 255, "Detail")], arcpy.SpatialReference(4326), (
+                    (i["issue"], float(i["osm_id"]), i["highway"], i["detail"][:255], (i["lon"], i["lat"])) for i in issues),
+                "SHAPE@XY")
         _msg("%d issues written to %s" % (len(issues), out_issues))
     return summary
 
@@ -3129,11 +3145,10 @@ def solve_od_matrix(nd, origins, destinations, out_table, mode=od_matrix.DEFAULT
     """Write the exact cost of every origin-destination pair to a table. Returns the number of pairs."""
     _check_na()
     try:
+        _check_outputs(out_table)
         network = arcpy.Describe(nd).catalogPath
         if mode not in arcpy.nax.GetTravelModes(network):
             raise arcpy.ExecuteError("The network has no travel mode named %s." % mode)
-        if arcpy.Exists(out_table) and not arcpy.env.overwriteOutput:
-            raise arcpy.ExecuteError("The output table already exists: " + out_table)
         start, start_sr = _points(origins, "Origins")
         end, end_sr = _points(destinations, "Destinations")
         count = od_matrix.worker_count(workers, len(start))
@@ -3158,8 +3173,6 @@ def solve_od_matrix(nd, origins, destinations, out_table, mode=od_matrix.DEFAULT
         if not len(table):
             raise arcpy.ExecuteError("No origin reaches a destination.")
         _msg("%d of %d pairs solved (%.1f s)" % (len(table), len(start) * len(end), time.time() - t))
-        if arcpy.Exists(out_table):
-            arcpy.management.Delete(out_table)
         arcpy.da.NumPyArrayToTable(table, out_table)
         _msg("Table written to " + out_table)
         return len(table)

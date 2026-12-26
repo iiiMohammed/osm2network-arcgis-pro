@@ -348,7 +348,7 @@ file before you create or update the network. To try it first, follow the
 3. Give a feature class for **Output Review Points** and, if you like, **Output New Streets**, and
    run the tool.
 4. Look at the review points with `priority` 1. The `advice` field says what to do. Fix your layer
-   and run the tool again until you are satisfied.
+   and run the tool again, with new output names, until you are satisfied.
 5. Use the output file in **Create OSM Network Dataset** or **Update OSM Network Dataset**.
 
 How it decides:
@@ -427,7 +427,7 @@ The better your lines are drawn, the better the result. With lines within about 
 street, most routes match a complete network. Lines that are 3 m off, or that stop short of the
 junctions, leave more gaps to review.
 
-When you get newer OpenStreetMap data, run the tool again on the new file with the same layer. The
+When you get newer OpenStreetMap data, run the tool again on the new file with the same layer and a new output name. The
 merged file is derived from OpenStreetMap: if you publish it, the
 [ODbL](https://opendatacommons.org/licenses/odbl/) applies. Do not upload it to OpenStreetMap.
 
@@ -541,9 +541,7 @@ that has the most trips. A trip that lost two roads is shown at the first one, s
 **Output Changes** has the old and the new stretch of each trip. A change is not
 always a mistake, so look at the place before you repair anything. If the changes are right, run **Save
 Test Routes** again with the saved routes as **Your Trips** and a new output name. That is the new starting
-point. Both tools never replace data, also when overwriting is allowed, so each run needs new output names.
-Do not let another program make a layer with the same name at the moment a tool starts: with overwriting allowed,
-ArcGIS Pro can delete it before the tool can refuse.
+point. Each run needs [new output names](#output-names).
 
 Only roads that a trip uses are watched. How the comparison works and how well it finds a cause is in
 [Data quality](quality-and-benchmark.md#test-routes-on-your-own-network).
@@ -584,6 +582,15 @@ areas.
 **4. Build OSM Network Dataset** can also save the network template XML (*Save Template As*). You
 can review it, or reuse it with Esri's **Create Network Dataset From Template** tool.
 
+## Output names
+
+A tool where you name an output layer, table or file never replaces data, also when overwriting is allowed in the
+geoprocessing options. Choose a new name for each run, or delete the old result first. With overwriting allowed,
+ArcGIS Pro deletes an existing output before a tool starts, so a run that fails would leave you with neither the old
+nor the new result. Do not let another program make a layer with the same name at the moment a tool starts: ArcGIS Pro
+can delete it before the tool can refuse. The networks have their own options: **Overwrite Existing Feature Dataset**
+and **Update OSM Network Dataset**.
+
 ## Troubleshooting
 
 | Message or symptom | Cause and fix |
@@ -591,6 +598,7 @@ can review it, or reuse it with Esri's **Create Network Dataset From Template** 
 | The tools are not listed, or the toolbox shows a red mark | `OSM2Network.pyt` was moved away from the `osm2network` folder, or you answered **No** to the trust question. Extract the whole ZIP again, then remove and add the toolbox |
 | The tool is greyed out or says it is not licensed | The Network Analyst extension is not available. Check **Project** > **Licensing**, or ask your ArcGIS administrator |
 | `already exists` when creating | The geodatabase already has a network from an earlier run. Tick **Overwrite Existing Feature Dataset** or use a new geodatabase |
+| `exists. This tool never replaces data` | Choose a new [output name](#output-names), or delete the old result first |
 | ERROR 000732: the geodatabase does not exist | Create the file geodatabase first (step 4) |
 | `was not created by OSM2Network (missing fields: ...)` | **Update** only works on networks made by this toolbox. Use **Create** for other networks |
 | Update fails because data is locked | Check the named source. Close maps, tables and edit sessions and stop only services that use it. Keep the data store registered. Retry once the lock is released |

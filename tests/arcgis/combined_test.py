@@ -23,6 +23,7 @@ import arcpy
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(os.path.dirname(HERE))]
+from fresh import fresh  # noqa: E402
 import parking_test  # noqa: E402
 import stations_test  # noqa: E402
 from merge_test import REPO, WGS84, times  # noqa: E402
@@ -151,7 +152,7 @@ def main(work, source):
     ways, ids, lons, lats = E.read_osm(source, extra_tags=merge.WAY_TAGS)
     nodes = {int(i): (float(x), float(y)) for i, x, y in zip(ids, lons, lats)}
     hidden, mine = split_case(ways)
-    less, merged = os.path.join(work, "less.osm.pbf"), os.path.join(work, "merged.osm.pbf")
+    less, merged = os.path.join(work, "less.osm.pbf"), fresh(work, "merged.osm.pbf")
     timed("hide", hide, source, less, ways, hidden)
 
     gdb = stations_test.new_gdb(work, "layer.gdb")
