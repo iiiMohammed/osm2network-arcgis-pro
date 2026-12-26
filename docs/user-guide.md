@@ -459,7 +459,7 @@ A copied service needs its own data update.
 | **Create upgraded copy** | You want to compare results before switching over | Writes the upgraded network in a separate geodatabase and leaves the original in place |
 
 All three actions load roads, barriers and turn restrictions from the extract into the
-destination. Local edits to those rows are not in the new roads: see [Your own edits](#your-own-edits).
+destination. For local edits to those rows, see [Your own edits](#your-own-edits).
 For [historical traffic](traffic-profiles.md#updating-roads-and-profiles), keep the destination in
 a file geodatabase.
 
@@ -585,21 +585,40 @@ can review it, or reuse it with Esri's **Create Network Dataset From Template** 
 ## Your own edits
 
 The toolbox writes `Roads`, `Roads_Barriers` and `Roads_Turns` again each time you create the network with **Overwrite
-Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geodatabase it first saves what you edited there:
+Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geodatabase it keeps what you edited in the roads:
 
 - Beside each layer is a copy of what the toolbox wrote, for example `Roads_Original`. The network does not use the copies.
-  Do not edit or delete them.
-- Before the roads are replaced, the tool compares them with the copy and adds each edit to `Roads_Edits` at the root of the
-  geodatabase: `change` is `value`, `shape`, `added` or `deleted`, `field` names the edited field, and `original` and `mine`
-  hold both values. New and deleted streets have all their values in one text. Edits of earlier runs stay in the layer.
-- An edited barrier or turn layer is saved whole, with `_Edited_` and the time in its name.
+  Do not edit or delete them: the tool compares the roads with them to find your edits.
+- Changed values, deleted streets and the values in fields that you added go into the new roads, before the tool looks for
+  the largest connected network and builds the turns. The other values of a street still follow OpenStreetMap.
+- The tool finds a street by its OSM way and the OSM nodes at its ends. So it also finds one that OpenStreetMap has cut,
+  joined to another street, drawn the other way around or given another way id.
+- A car speed that you change in `car_kph` also changes `car_min`, which the network reads, unless you edited `car_min`
+  yourself. A new `name` also changes `name_ar` and `name_en` where these only repeat the name.
+- New streets, moved lines and values on a piece of a street that you cut are saved but not put back yet. An edited
+  barrier or turn layer is saved whole, with `_Edited_` and the time in its name.
 - A street that ArcGIS Pro only cut in two, where you [snapped a new street to
   it](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/network-dataset-street-editing.html), is not an edit.
 
-The edits are not put back into the new roads: do that yourself from `Roads_Edits`. A network from an earlier version has no
-copies, so nobody can tell its edits from OpenStreetMap values. The first time, the tool saves its old layers whole, with
-`_Before_` and the time in their names. **Create upgraded copy** leaves the edits in the original network. In an enterprise geodatabase
-edits are not saved: copy the layers yourself first.
+All edits are in the layer `Roads_Edits` at the root of the geodatabase. `field`, `original` and `mine` name the edited field
+and hold both values. New and deleted streets have all their values in one text. The field `state` says what became of the edit:
+
+| `state` | Meaning | What to do |
+|---|---|---|
+| `in the network` | Your value is in the new roads | Nothing |
+| `now in OSM too` | OpenStreetMap has your value now, and the street follows it from here on | Nothing |
+| `in the network, but OSM changed it too` | Your value won. `osm_now` holds the other one | Compare them. Delete the row to keep yours, or type the value of `osm_now` in the roads |
+| `changed again by the tool` | A later step replaced your value. For example, a street that you opened for cars is not connected to the largest car network | Connect the street in OpenStreetMap, or turn off **Keep Only the Largest Connected Network** |
+| `not in the network` | The street is gone from the file, or the edit cannot be put back yet | The tool tries again in each run. Delete the row to give the edit up |
+
+To take an edit back, type the old value in `Roads` again. To keep your values without a review when OpenStreetMap changes the
+same field, set `keep_edit` to 1 on the street in `Roads`.
+
+A network from an earlier version has no copies, so nobody can tell its edits from OpenStreetMap values. The first time, the
+tool saves its old layers whole, with `_Before_` and the time in their names. To keep streets that you edited in such a network,
+add a short integer field `keep_edit` to its `Roads` first and set it to 1 on them: they keep all their values. This needs a network
+that has the fields `from_node`, `to_node` and `way_pos`. **Create upgraded copy** puts the edits of the roads into the copy and leaves the
+original network as it is. In an enterprise geodatabase edits are not kept: copy the layers yourself first.
 
 ## Output names
 

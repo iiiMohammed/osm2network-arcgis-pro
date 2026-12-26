@@ -74,9 +74,9 @@ _SR = ("The projected coordinate system of the feature dataset. Leave it empty t
        "Spatial reference. None (default) picks the UTM zone at the center of the data.")
 _OVERWRITE = ("Replace the roads that this toolbox made in the feature dataset, and the networks built on them. "
               "Your own layers in it stay where they are. The tool stops before it deletes anything when your data uses "
-              "the roads or has the name of a layer that the tool writes. In a file geodatabase, edits that you made in "
-              "the roads are first saved in the layer Roads_Edits. When unchecked (the default), the tool stops "
-              "instead of replacing existing data.", None)
+              "the roads or has the name of a layer that the tool writes. In a file geodatabase, values that you edited "
+              "and streets that you deleted in the roads stay so, and the layer Roads_Edits lists all edits. "
+              "When unchecked (the default), the tool stops instead of replacing existing data.", None)
 _ND_NAME = ("The name of the network dataset. Default: OSM_ND.", None)
 
 TOOLS = {
@@ -133,8 +133,8 @@ TOOLS = {
         "usage": [
             "Use an OSM extract covering the same area as the current network. All actions use "
             "the selected car speed profile to calculate travel times.",
-            "In a file geodatabase, edits that you made by hand in the roads are saved in the layer Roads_Edits "
-            "before the roads are replaced. They are not put back into the new roads.",
+            "In a file geodatabase, values that you edited by hand in the roads and streets that you deleted stay so. "
+            "The layer Roads_Edits lists all edits and says which ones need a look or could not be put back.",
             "Refresh existing network keeps the current network definition and travel modes. "
             "Choose an upgrade for exit signs, endpoint levels, source keys, strict travel modes, directional signal "
             "costs, ferry directions or longer turn restrictions.",

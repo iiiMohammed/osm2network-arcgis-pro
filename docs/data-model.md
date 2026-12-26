@@ -8,7 +8,7 @@
 ├── OSM_DailyProfiles        hourly speed factors by day (with historical traffic)
 ├── OSM_Roads_DailyProfiles  road directions linked to profiles (with historical traffic)
 ├── Roads_Signposts_Streets  road edges of each exit sign (file geodatabase)
-├── Roads_Edits              your edits from before the last replacements (file geodatabase, when there are any)
+├── Roads_Edits              your edits and what became of them (file geodatabase, when there are any)
 └── OSM                      feature dataset (projected coordinate system)
     ├── Roads                line feature class, one feature per edge
     ├── Roads_Barriers       point feature class, barrier nodes on the roads (junction source)
@@ -46,6 +46,9 @@ Names in *italics* below are tool defaults; you can change the feature dataset a
 | `limited` | Short | 1 on a limited access road: `highway=motorway`, `motorway_link`, or `motorroad=yes` ([OSM wiki: Key:motorroad](https://wiki.openstreetmap.org/wiki/Key:motorroad)) |
 | `name_ar`, `name_en` | Text | Street names for directions: `name:ar` / `name:en`, each falling back to `name` |
 | `lang_ar`, `lang_en` | Text | `ar` and `en`, the language of those names for directions |
+
+In a file geodatabase `Roads` also has `keep_edit` (Short), empty until you set it to 1 to
+[keep your edits](user-guide.md#your-own-edits) of the street when OpenStreetMap changes.
 
 ### Endpoint levels
 
