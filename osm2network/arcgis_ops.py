@@ -1399,6 +1399,7 @@ def output_problem(path, validating=False):
     named by another spelling of their path. So the toolbox asks this in its validation too.
     """
     exists = "%s exists. This tool never replaces data: choose a new name, or delete the old one first."
+    path = path.rstrip("\\/")
     if arcpy.Exists(path):
         return exists % path
     folder, name = os.path.split(path)
@@ -1409,15 +1410,20 @@ def output_problem(path, validating=False):
     except (OSError, RuntimeError):
         return None if validating else "%s does not exist." % (folder or path)
     if about.dataType == "FeatureDataset":
-        elsewhere = os.path.join(os.path.dirname(folder), name)     # a name is unique in the whole geodatabase
-        if arcpy.Exists(elsewhere):
-            return exists % elsewhere
         if any(child.dataType == "NetworkDataset" for child in about.children):
             return ("Save the result outside the feature dataset of a network, which is replaced when the network is "
                     "created again.")
     elif about.dataType != "Workspace" or about.workspaceType not in ("LocalDatabase", "RemoteDatabase") or (
             folder.lower().endswith(".gpkg")):
         return "Save the result in a geodatabase. A shapefile or GeoPackage does not work here: %s" % path
+    # A name is unique in the whole geodatabase. Pro finds a feature class of a feature dataset without the name of the
+    # dataset, but not a network dataset or a topology.
+    base = os.path.dirname(folder) if about.dataType == "FeatureDataset" else folder
+    with arcpy.EnvManager(workspace=base):
+        places = [base] + [os.path.join(base, d) for d in arcpy.ListDatasets("", "Feature") or []]
+    for place in places:
+        if arcpy.Exists(os.path.join(place, name)):
+            return exists % os.path.join(place, name)
     return None
 
 
@@ -1437,7 +1443,7 @@ def _check_paths(nd, *outputs):
 
 def _write_features(path, shape_type, fields, spatial_ref, rows, has_m="DISABLED"):
     """Write a new feature class; nothing is left of it when that fails."""
-    rows = list(rows)
+    rows, path = list(rows), path.rstrip("\\/")
     folder, name = os.path.split(path)
     with arcpy.EnvManager(overwriteOutput=False):
         arcpy.management.CreateFeatureclass(folder, name, shape_type, has_m=has_m, spatial_reference=spatial_ref)

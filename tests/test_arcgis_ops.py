@@ -612,6 +612,7 @@ def _files(ops, *existing):
                                workspaceType="FileSystem" if path.endswith("folder") else "LocalDatabase",
                                children=[SimpleNamespace(dataType="NetworkDataset")] if path.endswith("OSM") else [])
     ops.arcpy.CheckExtension.return_value = "Available"
+    ops.arcpy.ListDatasets.return_value = ["OSM", "Tests"]
     ops.arcpy.Exists.side_effect = lambda path: path in existing
     ops.arcpy.Describe.side_effect = describe
 
@@ -620,13 +621,16 @@ def _files(ops, *existing):
     ("x.gdb/Trips", "never replaces data"),
     ("x.gdb/OSM", "never replaces data"),
     ("x.gdb/Tests/Trips", "never replaces data"),
+    ("x.gdb/Trips/", "never replaces data"),
+    ("x.gdb/nd", "x.gdb/OSM/nd exists"),            # Pro would allow a second item with the name of the network
+    ("x.gdb/Tests/nd", "x.gdb/OSM/nd exists"),
     ("x.gdb/OSM/New", "outside the feature dataset"),
     ("folder/New.shp", "in a geodatabase"),
     ("x.gpkg/New", "in a geodatabase"),
     ("gone.gdb/New", "gone.gdb does not exist"),
 ])
 def test_test_routes_refuse_an_output(ops, path, text):
-    _files(ops, "x.gdb/Trips", "x.gdb/OSM")
+    _files(ops, "x.gdb/Trips", "x.gdb/OSM", "x.gdb/OSM/nd")
     assert text in ops.output_problem(path)
     with pytest.raises(RuntimeError, match=text):
         ops.save_test_routes("x.gdb/OSM/nd", path)
