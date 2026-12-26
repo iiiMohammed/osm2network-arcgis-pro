@@ -324,6 +324,10 @@ TOOLS = {
             "Add your land parcels to keep joins off private land. A building plot stops cars and walkers, a park or a "
             "passage stops cars only, and a street stops nobody. Across a parcel without a known use a join is only "
             "suggested. A passage without a path is in the review points.",
+            "Turn on Move Streets off Plots and Sidewalks when new streets of yours are drawn some metres off and "
+            "your plots or sidewalks are not. A new street that runs up to 3 m deep over them is moved to the middle of the free "
+            "strip between the two sides, and its junctions move with it. Streets that OpenStreetMap has, bridges, tunnels and "
+            "paths stay. Each street moved sideways by 1 m or more is in the review points.",
             "The tool works out how likely each match with an OpenStreetMap street is, from the distance, the angle, the "
             "length, the name, the class and your other lines. A match below 50% gives OpenStreetMap neither a name "
             "nor a speed. A line with such a match on more than half of its known part is in the review points.",
@@ -374,6 +378,10 @@ TOOLS = {
                                  "joins across parcels are only suggested.", None),
             "parcel_uses": ("What each land use means: Building plot, Park, Passage for walking, Street or Unknown. The tool "
                             "proposes it from the words in the value. Correct it where needed.", None),
+            "shift_streets": ("Move your new streets that run over building plots or sidewalks into the free strip between "
+                              "them. Off by default. Your layer is not changed.", None),
+            "in_sidewalks": ("Polygons of the sidewalks beside your streets, in their right place on "
+                             "OpenStreetMap. Only used to move streets. Leave out medians and paths through parks.", None),
         },
         "examples": [(
             "MergeStreetsWithOSM example (stand-alone script)",

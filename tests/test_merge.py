@@ -1598,3 +1598,367 @@ def test_a_street_that_crosses_a_one_way_street_keeps_a_longer_first_step_betwee
         kept, _ = M._off_one_ways([(-1, ROAD, refs)], {}, ways, [np.array([(1.0, 80.0), (0, 0), (-1, -9)])],
                                       np.array(sorted(at)), lambda n: np.array(at[n], float), M.Options(), rep)
         assert [w[2] for w in kept] == [refs] and rep["new"] == 1 and not rep["issues"]
+
+
+def plots_beside(x1, x2, wide=12.0):
+    """Building plots on both sides of a street along y = 100 (metres)."""
+    from osm2network.parcels import Parcels
+    half = wide / 2
+    return Parcels([([[ll(x, y) for x, y in ((x1, a), (x2, a), (x2, b), (x1, b))]], "plot")
+                    for a, b in ((100 + half, 150), (50, 100 - half))])
+
+
+def test_streets_drawn_over_plots_move_off_them_only_when_asked():
+    user = [([ll(210, 108), ll(400, 108)], {"highway": "residential"}), ([ll(0, 1), ll(400, 1)], {"highway": "residential"})]
+    data = osm(GRID)
+    ys = {}
+    for on in (False, True):
+        ways, ids, _, lats, rep = M.merge(*data, user, M.Options(align=False, shift=on), log=quiet,
+                                          parcels=plots_beside(210, 410))
+        where = dict(zip(ids, lats))
+        ys[on] = [(where[r] - ll(0, 0)[1]) / (ll(0, 1)[1] - ll(0, 0)[1]) for w in ways if w[0] < 0 for r in w[2]]
+        found = [i for i in rep["issues"] if i[0] == "moved off plots or sidewalks"]
+        assert [i[1] for i in found] == ([0] if on else []) and rep.get("shifted") == (1 if on else None)
+        assert not on or 7 < found[0][2] < 9
+    assert max(ys[False]) == pytest.approx(108, abs=0.5) and max(ys[True]) == pytest.approx(100, abs=1)
+
+
+def test_a_street_that_osm_has_and_a_bridge_do_not_move():
+    data = osm(GRID + [(12, {"highway": "residential"}, [(210, 108), (400, 108)])])
+    line = [ll(210, 108), ll(400, 108)]
+    for ways, tags in ((data, {"highway": "residential"}), (osm(GRID), {"highway": "residential", "bridge": "yes"}),
+                       (osm(GRID), {"highway": "footway"})):
+        rep = M.merge(*ways, [(line, tags)], M.Options(align=False, shift=True), log=quiet, parcels=plots_beside(210, 410))[4]
+        assert rep["shifted"] == 0 and "moved off plots or sidewalks" not in kinds(rep)
+
+
+def test_shift_without_parcels_changes_nothing():
+    user = [([(210, 108), (400, 108)], {"highway": "residential"})]
+    assert run(GRID, user, shift=True)[1][0] == run(GRID, user)[1][0]
+
+
+HOME = {"highway": "residential"}
+
+
+def moved(osm_streets, user, *plots, obstacles=None, **options):
+    """The merge without and with the shift: [(ways of the user as points in metres, touching OSM or not, report)]."""
+    from osm2network.parcels import Parcels
+    land = Parcels([([[ll(*p) for p in ((a, b), (c, b), (c, d), (a, d))]], "plot") for a, b, c, d in plots])
+    out = []
+    for on in (False, True):
+        ways, ids, lons, lats, rep = M.merge(*osm([(n + 1, HOME, s) if type(s) is list else (n + 1, *s)
+                                                   for n, s in enumerate(osm_streets)]),
+                                             [([ll(*p) for p in u], HOME) if type(u) is list else ([ll(*p) for p in u[1]], u[0])
+                                              for u in user], M.Options(shift=on, **{"align": False, **options}),
+                                             log=quiet, obstacles=obstacles, parcels=land)
+        (x0, y0), (x1, y1) = ll(0, 0), ll(1, 1)
+        at = {r: (round((x - x0) / (x1 - x0), 1), round((y - y0) / (y1 - y0), 1)) for r, x, y in zip(ids, lons, lats)}
+        old = {r for w in ways if w[0] > 0 for r in w[2]}
+        out.append(([([at[r] for r in w[2]], sum(r in old for r in w[2])) for w in ways if w[0] < 0], rep))
+    return out
+
+
+NORTH = (10, 6, 400, 60), (10, -60, 400, -6)        # plots on both sides of y = 0
+
+
+@pytest.mark.parametrize("side", [8, -8])
+@pytest.mark.parametrize("tags", [HOME, {"highway": "footway"}])
+@pytest.mark.parametrize("points", [2, 13])
+def test_a_side_street_of_a_moved_street_stays_on_the_street_it_ends_on(side, tags, points):
+    up = [(200, side + (200 - side) * k / (points - 1)) for k in range(points)]
+    (_, off), (new, rep) = moved(
+        [[(0, -300), (0, 0), (0, 300)], [(0, 200), (400, 200)], [(0, -200), (400, -200)]],
+        [[(0, side), (200, side), (390, side)], (tags, up)],
+        (10, 6, 190, 190), (210, 6, 390, 190), (10, -190, 190, -6), (210, -190, 390, -6))
+    assert kinds(rep).count("near miss") == 0 and rep["not_connected"] == 0
+    assert any(p[-1] == (200, 200) or p[0] == (200, 200) for p, _ in new)
+    assert all(abs(y) < 0.7 for p, _ in new for x, y in p if x not in (0, 200)) and max(y for p, _ in new for _, y in p) == 200
+
+
+@pytest.mark.parametrize("degrees", [30, 45, 60, 90])
+@pytest.mark.parametrize("side", [8, -8])
+def test_a_moved_street_that_meets_osm_at_an_angle_stays_on_it(degrees, side):
+    from osm2network.parcels import Parcels
+    a = np.radians(degrees)
+    u, n = np.array([np.sin(a), -np.cos(a)]), np.array([np.cos(a), np.sin(a)])
+    wide = 280 * np.sin(a)
+    data = osm([(1, HOME, [(0, -500), (0, 500)]), (2, HOME, [(wide, -500), (wide, 500)]), (3, HOME, [(0, 500), (wide, 500)])])
+    shift = side / n[1] if degrees != 90 else side
+    line = [(0, shift), (wide, shift - 280 * np.cos(a))]
+    land = Parcels([([[ll(*(u * s + n * t)) for s, t in ((20, 6 * z), (260, 6 * z), (260, 60 * z), (20, 60 * z))]], "plot")
+                    for z in (-1, 1)])
+    for on in (False, True):
+        ways, ids, lons, lats, rep = M.merge(*data, [([ll(*p) for p in line], HOME)], M.Options(align=False, shift=on), log=quiet,
+                                             parcels=land)
+        old = {r for w in ways if w[0] > 0 for r in w[2]}
+        new = [w for w in ways if w[0] < 0]
+        assert len(new) == 1 and new[0][2][0] in old and new[0][2][-1] in old and len(new[0][2]) == 2
+        assert rep["not_connected"] == 0 and "near miss" not in kinds(rep)
+    assert rep["shifted"] == 1
+
+
+def test_a_street_that_stops_just_beside_a_moved_street_or_goes_on_from_osm_stays_joined():
+    main = [(0, -300), (0, 0), (0, 300)]
+    (_, off), (new, rep) = moved([main], [[(0, 8), (390, 8)], [(200, 8.8), (200, 200)]], *NORTH)
+    assert off["not_connected"] == rep["not_connected"] == 0 and rep["shifted"] == 1
+    (_, off), (new, rep) = moved([main, [(0, 7), (150, 7)]], [[(151, 8), (400, 8)]], *NORTH)
+    assert off["not_connected"] == rep["not_connected"] == 0
+
+
+def test_a_street_does_not_move_onto_an_osm_street_in_the_same_strip():
+    ends = [(0, -300), (0, 0), (0, 300)], [(400, -300), (400, 0), (400, 300)]
+    plots = (10, 12, 390, 60), (10, -60, 390, -12)
+    for y, own, m in ((0, 14, 6.0), (-6, 13, 6.0), (-4, 13.5, None)):
+        (off, _), (on, rep) = moved([*ends, [(0, y), (400, y)]], [[(0, own), (400, own)]], *plots, match_m=m)
+        assert off == on and rep["shifted"] == 0
+    (off, _), (on, rep) = moved([*ends, ({"highway": "primary", "oneway": "yes"}, [(0, -5), (400, -5)])],
+                                [({"highway": "primary", "oneway": "yes"}, [(400, 14), (0, 14)])], *plots)
+    assert off == on and rep["shifted"] == 0
+
+
+def test_a_bridge_stays_and_every_street_that_moved_aside_is_listed():
+    road = [[(0, -300), (0, 0), (0, 300)]]
+    bridge = dict(HOME, bridge="yes", layer="1")
+    _, (new, rep) = moved(road, [[(0, 8), (200, 8)], (bridge, [(200, 8), (260, 8)]), [(260, 8), (400, 8)]], *NORTH)
+    assert {p for ps, _ in new for p in ps} >= {(200, 8), (260, 8)}
+    assert 1 not in [n for k, n, _, _ in rep["issues"] if k.startswith("moved")]
+    _, (new, rep) = moved(road, [[(0, 8), (200, 8)], [(200, 8), (240, 8)], [(240, 8), (240, 100)]],
+                          (10, 6, 200, 60), (10, -60, 200, -6))
+    assert [n for k, n, _, _ in rep["issues"] if k.startswith("moved")] == [0, 1] and rep["shifted"] == 2
+
+
+def test_lines_drawn_twice_count_once_and_odd_input_does_not_stop_the_shift():
+    from osm2network.parcels import Parcels
+    road = [[(0, -300), (0, 0), (0, 300)]]
+    assert moved(road, [[(0, 8), (390, 8)], [(0, 9), (390, 9)]], *NORTH)[1][1]["shifted"] == 1
+    assert Parcels([([], "plot"), ([[]], "plot"), ([[(0, 0), (1, 0), (1, 1)]], "plot")]).areas((0, 0, 2, 2), "plot")
+    assert moved(road, [], *NORTH)[1][1]["shifted"] == 0
+
+
+def test_a_grid_keeps_its_connections_when_its_streets_move():
+    n, s = 4, 112
+    streets = [[(k * s, 2 * j * s) for k in range(n + 1)] for j in range(n // 2 + 1)] + [[(0, j * s) for j in range(n + 1)]]
+    user = []
+    for j in range(1, n, 2):
+        y = j * s + (8 if j % 4 == 1 else -8)
+        user += [[(k * s, y), ((k + 1) * s, y)] for k in range(n)]
+        user += [[(k * s, y), (k * s, i * s)] for k in range(1, n + 1) for i in (j - 1, j + 1)]
+    plots = [(i * s + 6, j * s + 6, i * s + 106, j * s + 106) for i in range(n) for j in range(n)]
+    (off, _), (on, rep) = moved(streets, user, *plots)
+    assert sum(t for _, t in off) == sum(t for _, t in on) and rep["shifted"] == 2 * n
+    assert kinds(rep).count("near miss") == 0 and rep["not_connected"] == 0
+    assert all(min(abs(y - j * s) for j in range(n + 1)) < 1 for p, _ in on for _, y in p)
+
+
+def turned(degrees, lines):
+    """The lines [(tags, points)] turned around (0, 0)."""
+    c, z = np.cos(np.radians(degrees)), np.sin(np.radians(degrees))
+    return [(t, [(x * c - y * z, x * z + y * c) for x, y in ps]) for t, ps in lines]
+
+
+def turned_merge(degrees, roads, user, plots, **options):
+    from osm2network.parcels import Parcels
+    boxes = turned(degrees, [("plot", [(a, b), (c, b), (c, d), (a, d)]) for a, b, c, d in plots])
+    land = Parcels([([[ll(*p) for p in ps]], use) for use, ps in boxes])
+    data = osm([(n + 1, t, ps) for n, (t, ps) in enumerate(turned(degrees, [(HOME, r) for r in roads]))])
+    return [M.merge(*data, [([ll(*p) for p in ps], t) for t, ps in turned(degrees, user)],
+                    M.Options(shift=on, **{"align": False, **options}), log=quiet, parcels=land) for on in (False, True)]
+
+
+ENDS = [[(0, -300), (0, 0), (0, 300)], [(400, -300), (400, 0), (400, 300)]]
+
+
+@pytest.mark.parametrize("lean", [6, 0, -1])
+@pytest.mark.parametrize("degrees", [0, 17, 33, 71])
+@pytest.mark.parametrize("both", [True, False])
+def test_a_frontage_road_does_not_move_onto_the_street_it_leaves(lean, degrees, both):
+    front = [(50, 0), (50 + lean, 11), (200, 11)] + ([(350 - lean, 11), (350, 0)] if both else [(400, 11)])
+    user = [(dict(HOME, highway="primary"), [(0, 0), (50, 0), (350, 0), (400, 0)]), (HOME, front),
+            (HOME, [(200, 11), (200, 200)])]
+    plots = (10, 10, 190, 60), (210, 10, 390, 60), (10, -60, 390, -10)
+    for options in ({}, {"align": True}):
+        off, on = turned_merge(degrees, ENDS, user, plots, **options)
+        assert off[0] == on[0] and (off[2] == on[2]).all() and (off[3] == on[3]).all() and on[4]["shifted"] == 0
+
+
+@pytest.mark.parametrize("lean", [12, 0, -1])
+@pytest.mark.parametrize("wide", [16, 24])
+@pytest.mark.parametrize("degrees", [0, 33])
+def test_two_sides_of_a_road_stay_apart(lean, wide, degrees):
+    one, h = {"highway": "primary", "oneway": "yes"}, wide / 2
+    split = [(one, [(20, 2), (20 + lean, h + 1), (380 - lean, h + 1), (380, 2)]),
+             (one, [(380, 2), (380 - lean, 3 - h), (20 + lean, 3 - h), (20, 2)]),
+             (HOME, [(0, 2), (20, 2)]), (HOME, [(380, 2), (400, 2)])]
+    off, on = turned_merge(degrees, ENDS, split, ((30, h, 370, 60), (30, -60, 370, -h)))
+    assert off[0] == on[0] and (off[3] == on[3]).all() and on[4]["shifted"] == 0
+
+
+@pytest.mark.parametrize("wide,deep", [(12, 1), (16, 3), (20, 1), (24, 3), (26, 2), (28, 1), (29, 0.5)])
+def test_two_streets_on_the_plots_of_both_sides_do_not_meet_in_the_middle(wide, deep):
+    one, y = {"highway": "primary", "oneway": "yes"}, wide / 2 + deep
+    plots = (10, wide / 2, 390, 60), (10, -60, 390, -wide / 2)
+    off, on = turned_merge(0, ENDS, [(one, [(0, y), (400, y)]), (one, [(400, -y), (0, -y)])], plots)
+    assert off[0] == on[0] and (off[3] == on[3]).all() and on[4]["shifted"] == 0
+
+
+@pytest.mark.parametrize("in_osm", [True, False])
+def test_a_long_street_does_not_move_onto_a_short_one(in_osm):
+    short, long = (HOME, [(150, 0), (250, 0)]), (HOME, [(0, 11), (400, 11)])
+    roads, user = (ENDS + [short[1]], [long]) if in_osm else (ENDS, [long, short])
+    assert turned_merge(0, roads, user, ((10, 10, 390, 60), (10, -60, 390, -10)))[1][4]["shifted"] == 0
+
+
+def test_the_parts_of_one_curved_street_still_move_together():
+    angle = np.linspace(0, np.pi / 2, 25)
+    ring = [[(r * np.cos(a), r * np.sin(a)) for a in angle] for r in (94, 106, 40, 160)]
+    from osm2network.parcels import Parcels
+    land = Parcels([([[ll(*p) for p in ring[a] + ring[b][::-1]]], "plot") for a, b in ((0, 2), (1, 3))])
+    line = [(108 * np.cos(a), 108 * np.sin(a)) for a in angle]
+    data = osm([(1, HOME, [(0, 0), (300, 0)]), (2, HOME, [(0, 0), (0, 300)])])
+    ways, ids, lons, lats, rep = M.merge(*data, [([ll(*p) for p in ps], HOME) for ps in (line[:9], line[8:17][::-1], line[16:])],
+                                         M.Options(align=False, shift=True), log=quiet, parcels=land)
+    k = np.array(ll(1, 1)) - ll(0, 0)
+    at = dict(zip(ids, (np.column_stack([lons, lats]) - ll(0, 0)) / k))
+    far = [np.hypot(*at[r]) for w in ways if w[0] < 0 for r in w[2]]
+    assert rep["shifted"] == 3 and np.median(np.abs(np.array(far) - 100)) < 1
+
+
+def meet(new):
+    """Do two of the user's streets share a point?"""
+    return any(set(p) & set(q) for i, (p, _) in enumerate(new) for q, _ in new[i + 1:])
+
+
+@pytest.mark.parametrize("past", [0, 3, 3.5, 4, 4.5, 6, 9])
+def test_a_street_drawn_a_little_past_the_street_it_crosses_stays_joined(past):
+    roads = [(0, -100), (0, 0), (0, 80)], [(0, 80), (200, 80)]
+    plots = (10, 6, 92, 74), (108, 6, 200, 74), (10, -60, 200, -6)
+    (off, _), (on, rep) = moved(roads, [[(0, 8), (200, 8)], [(100, 80), (100, 8 - past)]], *plots)
+    assert meet(off) and meet(on) and "near miss" not in kinds(rep)
+
+
+@pytest.mark.parametrize("short", [0, 2, 3.5, 6, 9])
+def test_a_street_joined_across_a_gap_stays_joined_when_the_other_moves(short):
+    plots = (10, 6, 92, 190), (108, 6, 200, 190), (10, -60, 200, -6)
+    (off, a), (on, b) = moved([[(0, -100), (0, 0), (0, 80)]],
+                              [[(0, 8), (200, 8)], [(100, 150), (100, 8 + short)]], *plots)
+    assert meet(off) and meet(on) and a["not_connected"] == b["not_connected"] == 0
+
+
+@pytest.mark.parametrize("beside", [0, 0.4, 2, 2.9])
+def test_one_line_that_cannot_move_does_not_stop_the_streets_elsewhere(beside):
+    roads, user, plots = [], [], []
+    for k in range(4):
+        y = 1000 * k
+        roads += [[(x, y - 300), (x, y), (x, y + 300)] for x in (0, 400)]
+        user.append([(0, y + 8), (200, y + 8), (400, y + 8)])
+        plots += [(10, y + 6, 190, y + 60), (210, y + 6, 390, y + 60), (10, y - 60, 390, y - 6)]
+    path = {"highway": "footway"}
+    user += [(path, [(200, 8 + beside), (200, 110)]), (path, [(100, 119), (300, 119)])]
+    (_, _), (_, rep) = moved(roads, user, *plots)
+    assert {n for k, n, _, _ in rep["issues"] if k.startswith("moved")} >= {1, 2, 3}
+
+
+@pytest.mark.parametrize("error", [5, 7, 8, -7])
+@pytest.mark.parametrize("gap", [3.5, 5, 8])
+@pytest.mark.parametrize("join", ["needed", "all"])
+def test_two_halves_in_line_stay_joined_when_only_one_has_plots(error, gap, join):
+    roads = [[(0, -300), (0, 0), (0, 300)], [(400, -300), (400, 0), (400, 300)], [(0, 300), (400, 300)]]
+    user = [[(0, error), (145, error)], [(145 + gap, error), (400, error)]]
+    (off, a), (on, b) = moved(roads, user, (160, 4, 390, 60), (160, -60, 390, -4), join=join)
+    assert meet(off) == meet(on) and a["not_connected"] == b["not_connected"]
+
+
+@pytest.mark.parametrize("long", [12, 15, 20, 25, 30, 60])
+@pytest.mark.parametrize("away", [11, 13, 14, 17])
+def test_a_street_does_not_move_onto_a_short_stretch(long, away):
+    x, h = 9 - away, long / 2
+    roads = ([(-60, 100), (100, 100)], [(-60, -100), (100, -100)], [(-60, 100), (-60, h), (-60, -h), (-60, -100)],
+             [(-60, h), (x, h), (x, -h), (-60, -h)])
+    (off, _), (on, _) = moved(roads, [[(9, 100), (9, -100)]], (7, -92, 27, 92), (-27, -92, -7, 92), match_m=6)
+    assert len(off) == 1 and len(on) == 1
+    assert not any(p[0] == x for q, _ in on for p in q)
+
+
+@pytest.mark.parametrize("side", [300, -300])
+@pytest.mark.parametrize("error", [7, -7])
+@pytest.mark.parametrize("gap", [3.5, 5, 8])
+def test_two_halves_in_line_stay_joined_beside_a_side_street(side, error, gap):
+    roads = [[(0, -300), (0, 0), (0, 300)], [(400, -300), (400, 0), (400, 300)], [(0, side), (200, side), (400, side)]]
+    user = [[(0, error), (100, error), (200, error)], [(200 + gap, error), (400, error)], [(200, error), (200, side)]]
+    plots = (8, 6, 190, 50), (8, -50, 190, -6), (210, 6, 392, 50), (210, -50, 392, -6)
+    (off, a), (on, b) = moved(roads, user, *plots, join="all")
+    assert meet(off) == meet(on) and a["not_connected"] == b["not_connected"]
+
+
+@pytest.mark.parametrize("kind", ["building", "water", "wall"])
+@pytest.mark.parametrize("at", ["in the strip", "beside it", "crossed before"])
+def test_a_street_does_not_move_into_a_building_or_water(kind, at):
+    low, high = {"in the strip": (-4, 4), "beside it": (20, 30), "crossed before": (-20, 20)}[at]
+    ring = [(150, low), (170, low), (170, high), (150, high), (150, low)]
+    walls = [ll(*p) + ll(*q) + (kind,) for p, q in zip(ring, ring[1:])]
+    roads = [[(0, -300), (0, 300)], [(400, -300), (400, 300)]]
+    (_, _), (_, rep) = moved(roads, [[(0, 8), (400, 8)]], (10, 7, 390, 27), (10, -27, 390, -7), obstacles=lambda _: walls)
+    assert rep["shifted"] == (0 if at == "in the strip" else 1)
+
+
+def test_a_street_stays_when_it_would_leave_one_building_for_another():
+    walls = [ll(*p) + ll(*q) + ("building",) for x, y in ((100, 9), (300, 0))
+             for p, q in (((x, y - 2), (x, y + 2)), ((x + 20, y - 2), (x + 20, y + 2)))]
+    roads = [[(0, -300), (0, 300)], [(400, -300), (400, 300)]]
+    (_, _), (_, rep) = moved(roads, [[(0, 8), (400, 8)]], (10, 7, 390, 27), (10, -27, 390, -7), obstacles=lambda _: walls)
+    assert rep["shifted"] == 0
+
+
+SIDES = [[(0, -300), (0, 300)], [(400, -300), (400, 300)]]
+
+
+def test_a_street_does_not_move_onto_a_pedestrian_street_that_swallows_it():
+    walk = {"highway": "pedestrian"}, [(20, 0), (380, 0)]
+    (off, _), (on, _) = moved([*SIDES, walk], [[(0, 8), (400, 8)]], (10, 7, 390, 60), (10, -60, 390, -7), match_m=6)
+    assert meet(off) == meet(on) and len(on) == 1
+
+
+def test_a_move_joins_no_street_that_was_not_joined_before():
+    roads = [*SIDES, [(0, -30), (30, -30)]]
+    user = [[(0, 9), (400, 9)], [(30, -30), (30, -4)]]
+    (off, _), (on, _) = moved(roads, user, (40, 7, 390, 27), (40, -27, 390, -7))
+    assert meet(off) == meet(on)
+
+
+def test_no_end_slides_farther_than_a_street_may_move():
+    a = np.radians(20)
+    far = [(round(k * np.cos(a), 3), round(k * np.sin(a), 3)) for k in (-300, 0, 300)]
+    (_, _), (_, rep) = moved([far], [[(24.7, 9), (600, 9)]], (84.7, 7, 590, 60), (84.7, -60, 590, -7))
+    assert all(v <= 25 for k, _, v, _ in rep["issues"] if k.startswith("moved"))
+
+
+def test_networks_are_compared_by_where_streets_meet():
+    from osm2network import meets
+    lon, lat = zip(*[ll(*p) for p in [(0, 0), (100, 0), (100, 20), (0, 100), (200, 0)]])
+
+    def network(*new, lines=None, **tags):
+        old = [(1, dict(HOME, **tags), [1, 2, 3]), (2, HOME, [1, 4])]
+        ways = old + [(-1 - k, HOME, refs) for k, refs in enumerate(new)]
+        return meets.Network(ways, np.arange(1, 6), lon, lat, lines or range(len(new)), lambda t: t["highway"] in M.CAR, lat[0])
+
+    at_corner, beside = network([2, 5]), network([3, 5])
+    assert meets.changed(at_corner, at_corner) == []
+    assert meets.changed(at_corner, beside) == []                   # the same street, 20 m farther
+    lost = meets.changed(at_corner, network([4, 5]))
+    assert {s for s, _ in lost} >= {(-1, 1), (-1, 2)}
+    assert [s for s, _ in meets.changed(network([3, 5], [2, 4]), network([2, 5], [2, 4]))] == []    # 20 m round
+    one_way = network([3, 5], [2, 4], oneway="yes"), network([2, 5], [2, 4], oneway="yes")
+    assert [s for s, _ in meets.changed(*one_way)] == [(-2, -1)]        # 20 m, but against the one-way
+
+
+def test_a_gap_in_the_middle_of_a_street_is_a_change():
+    from osm2network import meets
+    lon, lat = zip(*[ll(*p) for p in [(0, 0), (100, 0), (130, 0), (300, 0)]])
+
+    def network(*new):
+        ways = [(-1 - k, HOME, refs) for k, refs in enumerate(new)]
+        return meets.Network(ways, np.arange(1, 5), lon, lat, [7] * len(new), lambda t: True, lat[0])
+
+    whole, cut = network([1, 2, 3], [3, 4]), network([1, 2], [3, 4])
+    assert [s for s, _ in meets.changed(whole, cut)] == [(-8,)]
+    assert meets.changed(cut, whole) == [] == meets.changed(whole, network([1, 2, 3, 4]))
