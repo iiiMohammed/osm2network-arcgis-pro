@@ -1480,7 +1480,8 @@ def output_problem(path, validating=False, geodatabase_only=False):
             return "Save the result in a geodatabase. A shapefile or GeoPackage does not work here: %s" % path
     if not database:        # a name without its extension becomes a shapefile, whose attributes are a dBASE table
         if re.search(r"\.gdb([\\/]|$)", os.path.realpath(folder), re.IGNORECASE):
-            return "%s leads into a geodatabase but is not one. Use the path of the geodatabase itself." % folder
+            return ("ArcGIS Pro reads %s as a folder, not as a geodatabase. Use the path of the geodatabase itself. If it "
+                    "was made in this session, restart ArcGIS Pro or Python." % folder)
         part = _shapefile_part(path)
         return _EXISTS % part if part else None
     # A name is unique in the whole geodatabase. Pro finds a feature class of a feature dataset without the name of the

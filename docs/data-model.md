@@ -317,7 +317,8 @@ All update actions preserve the driving side. To change sides, use Create or Bui
 Directions read street names from `name_ar` (Arabic), then `name_en` (English), then `ref`;
 each name carries its language, so directions in Arabic or English pick the matching name. The **Time Zone** parameter writes a
 one-row `TimeZones` table (field `MSTIMEZONE`, a Windows time zone name such as
-`Arab Standard Time`) at the root of the geodatabase; all networks in one geodatabase share it.
+`Arab Standard Time`) at the root of the geodatabase; all networks in one geodatabase share it,
+and a network with another time zone replaces the row.
 Only **Driving With Hierarchy** uses the hierarchy; every other mode solves exactly, and the
 hierarchy is there for that mode and for clients and services that ask for it.
 

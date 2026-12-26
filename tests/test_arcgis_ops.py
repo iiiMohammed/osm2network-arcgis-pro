@@ -724,7 +724,7 @@ def test_no_shapefile_is_written_into_a_geodatabase(ops, tmp_path):
     _files(ops)
     (tmp_path / "x.gdb").mkdir()
     (tmp_path / "link").symlink_to(tmp_path / "x.gdb", target_is_directory=True)
-    assert "leads into a geodatabase" in ops.output_problem(str(tmp_path / "link" / "New"))
+    assert "as a folder, not as a geodatabase" in ops.output_problem(str(tmp_path / "link" / "New"))
 
 
 def test_the_dialog_does_not_look_into_every_dataset(ops):
