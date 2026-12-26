@@ -553,6 +553,34 @@ def test_a_trip_with_both_ends_at_one_place_is_not_broken(ops):
     assert result == (1, 0) and written["x.gdb/changes"][0]["change"] == "End moved"
 
 
+@pytest.mark.parametrize("place, lost", [(0.03, 0.0), (0.0, 0.03)])
+def test_the_end_that_moved_to_the_other_end_is_shown(ops, place, lost):
+    point = SimpleNamespace(pointCount=1, x=place)
+    timed = ops._timed_line
+    ops._timed_line = lambda shape, minutes: [] if shape is point else timed(shape, minutes)
+    ops._lonlat = lambda shape: (shape.x, 0.0)
+    spots = []
+    group = ops.W.group
+    ops.W.group = lambda changes: spots.extend(c.spot[0][0] for c in changes) or group(changes)
+    try:
+        _compare(ops, {}, solve=lambda nd, mode, trips, errors=None: {k: (0.0, 0.0, point) for k in trips})
+    finally:
+        ops.W.group = group
+    assert spots == [lost]
+
+
+def test_a_route_without_a_line_gets_the_place_of_its_stops(ops):
+    line = SimpleNamespace(pointCount=2)
+    result = ops.arcpy.nax.Route.return_value.solve.return_value
+    result.solverMessages.return_value = []
+    result.searchCursor.return_value.__enter__.side_effect = [
+        [("0", 0.0, 0.0, None), ("1", 6.0, 3.3, line)], [("0", 5.0, 6.0), ("0", 5.0, 6.0), ("1", 1.0, 2.0)]]
+    ops.arcpy.Point = lambda x, y: (x, y)
+    ops.arcpy.PointGeometry = lambda point, sr: point
+    solved = ops._solve_trips("nd", "mode", {0: ((0, 0), (1, 1)), 1: ((0, 0), (1, 1))})
+    assert solved == {0: (0.0, 0.0, (5.0, 6.0)), 1: (6.0, 3300.0, line)}
+
+
 def test_saved_routes_without_measures_are_left_out(ops):
     flat = [p[:2] for p in OLD]
     for bad in (flat, OLD[:1] + [(0.01, 0.0, None)] + OLD[2:], OLD[:1] + [(0.01, 0.0, "NaN")] + OLD[2:]):

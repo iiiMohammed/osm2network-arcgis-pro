@@ -1306,9 +1306,19 @@ def _timed_line(shape, minutes):
 def _solve_trips(nd, mode, trips, errors=None):
     """{id: (minutes, meters, shape)} of the trips {id: ((lon, lat), (lon, lat))} that have a route.
 
-    A route between two ends at one place has no line, see _has_line.
+    A route between two ends at one place has no line, see _has_line. Its shape is that place on the network.
     errors: a list that gets the solver's errors when the whole solve fails.
     """
+    places = {}
+
+    def find_places(result, rows):
+        lost = {name for name, _, _, shape in rows if not shape or not shape.pointCount}
+        if lost:        # SnapX and SnapY are "in the coordinate system of the network dataset" (Route output data types)
+            sr = arcpy.Describe(nd).spatialReference
+            with result.searchCursor(arcpy.nax.RouteOutputDataType.Stops, ["RouteName", "SnapX", "SnapY"]) as cur:
+                places.update((name, arcpy.PointGeometry(arcpy.Point(x, y), sr)) for name, x, y in cur
+                              if name in lost and x is not None and y is not None)
+
     route = arcpy.nax.Route(nd)
     route.travelMode = mode
     route.timeUnits = arcpy.nax.TimeUnits.Minutes
@@ -1318,8 +1328,8 @@ def _solve_trips(nd, mode, trips, errors=None):
     stops = [(str(k), n, _wgs(*point)) for k, ends in trips.items() for n, point in enumerate(ends, 1)]
     rows = _solve(route, [(arcpy.nax.RouteInputDataType.Stops, ["RouteName", "Sequence", "SHAPE@"], stops)],
                   arcpy.nax.RouteOutputDataType.Routes, ["Name", "Total_Minutes", "Total_Kilometers", "SHAPE@"],
-                  quiet=_NO_ROUTE, errors=errors)
-    return {int(k): (minutes, km * 1000.0, shape) for k, minutes, km, shape in rows if minutes is not None}
+                  quiet=_NO_ROUTE, errors=errors, then=find_places)
+    return {int(k): (minutes, km * 1000.0, places.get(k, shape)) for k, minutes, km, shape in rows if minutes is not None}
 
 
 def _has_line(route):
@@ -1536,7 +1546,7 @@ def compare_test_routes(nd, saved, out_changes, out_places=None, min_percent=10.
         for k, row in enumerate(rows):
             now = solved.get(k)
             if now:     # both ends at one place: when the solver does not say where, the start is taken
-                now = _timed_line(now[2], now[0]) or [row[2:4] + (now[0],)]
+                now = _timed_line(now[2], now[0]) or [(_lonlat(now[2]) if now[2] else row[2:4]) + (now[0],)]
             change = W.compare(_timed_line(row[-1], row[6]), now,
                                min_percent, min_minutes)
             if change:
@@ -2040,10 +2050,11 @@ def _access_points(stations, types):
                 if row[1] is not None and wanted & set(row[6].split("; "))}
 
 
-def _solve(solver, inputs, output, fields, quiet=None, errors=None):
+def _solve(solver, inputs, output, fields, quiet=None, errors=None, then=None):
     """Rows of a solved analysis; inputs: [(input type, fields, rows)]. No rows when nothing was found.
 
     quiet: the start of warnings that are not passed on. errors: a list that gets the errors of a failed solve.
+    then: called with the result and its rows, to read more from it.
     """
     for kind, names, rows in inputs:
         with solver.insertCursor(kind, names) as cur:
@@ -2058,7 +2069,10 @@ def _solve(solver, inputs, output, fields, quiet=None, errors=None):
             errors += [text for _, text in res.solverMessages(arcpy.nax.MessageSeverity.Error)]
         return []
     with res.searchCursor(output, fields) as cur:
-        return list(cur)
+        rows = list(cur)
+    if then:
+        then(res, rows)
+    return rows
 
 
 def _without_avoid(mode):

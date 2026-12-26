@@ -263,6 +263,12 @@ def test_the_same_road_with_another_end_or_drawing_is_no_other_way():
     assert W.compare(line((0, 0), (2500, 12, 2.5), (5000, 0, 2.5), (10000, 0, 5)), long) is None
 
 
+def test_a_trip_that_is_slower_everywhere_is_slower_when_an_end_moved_too():
+    old = line((0, 0), *((1000 * k, 0, 2) for k in range(1, 11)))
+    new = line((0, 60), (1000, 0, 3), *((1000 * k, 0, 3) for k in range(2, 11)))
+    assert W.compare(old, new).kind == W.SLOWER
+
+
 def test_the_moved_end_that_explains_the_time_is_reported():
     # the start moved further, but the time is lost where the trip now stops 60 m before its old end
     old = line((0, 0), (1000, 0, 1), (2000, 0, 1), (2060, 0, 4))

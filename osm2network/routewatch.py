@@ -249,13 +249,12 @@ def compare(before, after, min_percent=10.0, min_minutes=1.0):
         kind = SLOWER if minutes > 0 else FASTER
         sign = 1 if minutes > 0 else -1
         a, b = _shortest(sign * gained, np.maximum(long_old, long_new), MAIN_SHARE * abs(minutes))
-    # an end that moved explains the change, unless a road elsewhere gained or lost most of the time
-    moved = [(meters, k) for meters, k in zip(shift, (0, len(gained) - 1))
-             if meters > END_SHIFT_M and (not enough or a <= k <= b)]
-    if moved:
-        far = max(moved, key=lambda m: m[0])
-        kind, a, b = MOVED, far[1], far[1]
-        spot = [tuple(before[0 if far[0] == shift[0] else -1])]
+    # ends that moved explain the change, unless the roads between them gained or lost most of the time
+    moved = {end: k for end, k in ((0, 0), (-1, len(gained) - 1)) if shift[end] > END_SHIFT_M}
+    if moved and (not enough or sign * sum(gained[k] for k in set(moved.values())) >= abs(minutes) / 2):
+        end = max(moved, key=lambda e: (sign * gained[moved[e]] if enough else 0.0, shift[e]))
+        kind, a, b = MOVED, moved[end], moved[end]
+        spot = [tuple(before[end])]
     elif not enough:
         other[other <= MATCH_M] = 0.0
         if not other.any() or other.sum() < min_percent / 100.0 * s_old[-1]:

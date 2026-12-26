@@ -267,6 +267,14 @@ def town(work):
     check("town: the bridge is found when the only trip is broken", len(places) == 1 and off(places[0], inner) < 5
           and 500 < places[0]["stretch_m"] < 1300, [(round(off(p, inner)), round(p["stretch_m"])) for p in places])
 
+    # one end of the trip is on the lost bridge, so the solver puts both ends on the corner beside it
+    arcpy.CheckOutExtension("Network")
+    solved = arcgis_ops._solve_trips(nd, arcpy.nax.GetTravelModes(nd)["Driving"], {
+        0: (at(1100, 0), at(1000, 0)), 1: (at(1000, 0), at(1100, 0))})
+    arcpy.CheckInExtension("Network")
+    apart = [round(E.haversine(*arcgis_ops._lonlat(shape), *at(1000, 0)), 1) for _, _, shape in solved.values()]
+    check("town: the place of a route without a line", len(apart) == 2 and max(apart) < 1, apart)
+
     again = os.path.join(gdb, "SavedCut")
     tb.SaveTestRoutes(nd, again, saved)
     print(arcpy.GetMessages())
