@@ -16,12 +16,12 @@ import time
 import urllib.request
 from xml.etree import ElementTree
 import zlib
-from collections import Counter
 
 import arcpy
 import numpy as np
 
 from . import changes as C
+from . import edits as D
 from . import edges as E
 from . import fieldmap as F
 from . import merge as M
@@ -47,9 +47,8 @@ DEFAULT_TIME_ZONE = "UTC"
 TRAVEL_MODES = ("Driving", "Walking", "Cycling")
 INDEXED = ("highway", "oneway", "bike_oneway", "car_ok", "foot_ok", "bike_ok")
 ORIGINAL_MARK = "osm2network_original"     # a field that only the copies of _save_originals have
-EDIT_KEYS = ("osm_id", "from_node", "to_node", "way_pos")
 EDIT_FIELDS = [
-    ("change", "TEXT", 16, "Change (value, shape, added, deleted)"),
+    ("change", "TEXT", 16, "Change (value, part, shape, added, deleted)"),
     ("osm_id", "TEXT", 20, "OSM way id"),
     ("from_node", "TEXT", 20, "First OSM node id"),
     ("to_node", "TEXT", 20, "Last OSM node id"),
@@ -58,7 +57,13 @@ EDIT_FIELDS = [
     ("original", "TEXT", 32000, "Value from OSM"),
     ("mine", "TEXT", 32000, "Your value"),
     ("saved", "DATE", None, "Saved on"),
+    ("osm_now", "TEXT", 32000, "Value from OSM now"),
+    ("state", "TEXT", 64, "What became of the edit"),
+    ("length_m", "DOUBLE", None, "Length of the street (m)"),
 ]
+KEEP_FIELDS = [(D.KEEP_FIELD, "SHORT", None, "1 = keep my edits, also when OSM changes")]
+_FIELD_TYPES = {"String": "TEXT", "Integer": "LONG", "SmallInteger": "SHORT", "Double": "DOUBLE", "Single": "FLOAT",
+                "Date": "DATE", "Guid": "GUID", "BigInteger": "BIGINTEGER", "DateOnly": "DATEONLY", "TimeOnly": "TIMEONLY"}
 _MODE_FIELD = {"Driving": "car_ok", "Walking": "foot_ok", "Cycling": "bike_ok"}
 
 
@@ -314,13 +319,19 @@ def _add_fields(table, fields):
 
 
 def _make_edges(ways, ids, lons, lats, keep_connected, barriers=(), profile=rules.DEFAULT_PROFILE,
-                urban_density=rules.URBAN_DENSITY_DEFAULT):
-    """Split ways into edges with per-mode times; returns the list of edges."""
+                urban_density=rules.URBAN_DENSITY_DEFAULT, edits=None):
+    """Split ways into edges with per-mode times; returns the list of edges.
+
+    edits: the edits of the user (D.Edits). They come before everything that depends on the values of all edges.
+    """
     _progress("Splitting ways at intersections and computing travel times")
     density_mode = ("on" if urban_density else "off") if rules.uses_density(profile) else "not used"
     _msg("Car speed profile: %s, urban density speeds: %s" % (profile, density_mode))
     edge_list = list(E.build_edges(ways, ids, lons, lats, profile=profile, barriers=barriers,
                                    urban_density=urban_density))
+    if edits:
+        _progress("Putting your edits into the new roads")
+        edge_list = edits.apply(edge_list, ways, profile)
     if keep_connected:
         _progress("Keeping the largest connected network for each travel mode")
         edge_list = E.keep_largest_components(edge_list, log=_msg, barriers=barriers)
@@ -336,6 +347,9 @@ def _make_edges(ways, ids, lons, lats, keep_connected, barriers=(), profile=rule
     uncertain = sum(b.values[state] in ("ambiguous", "unsupported", "no_approach") for b in barriers)
     if uncertain:
         arcpy.AddWarning("Review %d controls with unclear directions or no matching approach in control_state." % uncertain)
+    if edits and edits.edits:
+        edits.verify()
+        _msg("Your edits: " + ", ".join("%d %s" % (n, state) for state, n in sorted(edits.counts().items())))
     _msg("Edges: %d" % len(edge_list))
     return edge_list
 
@@ -362,10 +376,13 @@ def _insert_edges(fc, edge_list):
     return oids
 
 
-def _new_roads_fc(fds, name, spatial_ref):
+def _new_roads_fc(fds, name, spatial_ref, own=()):
+    """own: the fields that the user added to the old roads, as rows for the Add Fields tool."""
     arcpy.management.CreateFeatureclass(fds, name, "POLYLINE", spatial_reference=spatial_ref)
     path = os.path.join(fds, name)
     _add_fields(path, E.FIELDS)
+    if own:
+        arcpy.management.AddFields(path, [list(field) for field in own])
     return path
 
 
@@ -401,15 +418,34 @@ def _copy_layer(source, target):
         raise arcpy.ExecuteError("The copy %s has %d of %d features." % (target, counts[1], counts[0]))
 
 
-def _save_originals(roads):
-    """Keep a copy of the layers that were just written, to find what the user edits in them later."""
+def _save_originals(roads, edits=None):
+    """Keep a copy of the layers that were just written, to find what the user edits in them later.
+
+    The roads hold the edits already. The copy gets the values of OSM there, so it shows the same edits next time.
+    """
     if _is_enterprise(roads):
         return
+    if not has_fields(roads, [D.KEEP_FIELD]):
+        _add_fields(roads, KEEP_FIELDS)
     _progress("Saving the original roads, to find your edits later")
     for layer in (roads, *extra_names(roads)):
         if arcpy.Exists(layer):
             _copy_layer(layer, original_name(layer))
             _add_fields(original_name(layer), [(ORIGINAL_MARK, "SHORT", None, "Copy made by OSM2Network, do not edit")])
+    if not edits:
+        return
+    copy, at = original_name(roads), [E.FIELD_NAMES.index(name) for name in ("osm_id", "way_pos")]
+    if edits.original:
+        values = {tuple(int(e.values[k]) for k in at): edits.original[id(e)] for e in edits.edges if id(e) in edits.original}
+        have = {f.name.lower() for f in arcpy.ListFields(copy)}
+        names = sorted({name for fields in values.values() for name in fields if name in have})
+        with arcpy.da.UpdateCursor(copy, ["osm_id", "way_pos"] + names) as cursor:
+            for way, start, *row in cursor:
+                osm = values.get((int(way), int(start)))
+                if osm:
+                    cursor.updateRow([way, start] + [osm.get(name, value) for name, value in zip(names, row)])
+    if edits.removed:       # a deleted street is in the copy and not in the roads
+        _insert_edges(copy, edits.removed)
 
 
 def _delete_originals(roads):
@@ -428,20 +464,24 @@ def _layer_rows(layer, fields, keys):
             yield tuple(values[i] for i in keys), bytes(shape or b""), values
 
 
+def _value_fields(path):
+    """{lower-case name: field} of the fields whose values can be compared and written again."""
+    about = arcpy.Describe(path)
+    # ArcGIS fills these itself, the last four when editor tracking is on
+    skip = {str(getattr(about, kind + "FieldName", "")).lower()
+            for kind in ("OID", "shape", "length", "area", "creator", "createdAt", "editor", "editedAt")}
+    skip.add(ORIGINAL_MARK)
+    # Update By Geometry fills the edges of a turn after the copy was made
+    return {f.name.lower(): f for f in arcpy.ListFields(path)
+            if f.name.lower() not in skip and f.type not in ("OID", "Geometry", "Blob", "Raster", "GlobalID")
+            and not re.fullmatch(r"edge\d*(end|fcid|fid|pos)", f.name.lower())}
+
+
 def _compared_fields(layer, original):
     """(fields of the original, the same fields of the layer, keys): a field that the user added has no original."""
-    def fields(path):
-        about = arcpy.Describe(path)
-        skip = {str(getattr(about, kind + "FieldName", "")).lower() for kind in ("OID", "shape", "length", "area")}
-        skip.add(ORIGINAL_MARK)
-        # Update By Geometry fills the edges of a turn after the copy was made
-        return {f.name.lower(): f.name for f in arcpy.ListFields(path)
-                if f.name.lower() not in skip and f.type not in ("Geometry", "Blob", "Raster")
-                and not re.fullmatch(r"edge\d*(end|fcid|fid|pos)", f.name.lower())}
-
-    now, was = fields(layer), fields(original)
+    now, was = ({key: f.name for key, f in _value_fields(path).items()} for path in (layer, original))
     names = [n for n in was if n in now] + [n for n in now if n not in was]
-    return [was.get(n) for n in names], [now[n] for n in names], [names.index(k) for k in EDIT_KEYS if k in names and k in was]
+    return [was.get(n) for n in names], [now[n] for n in names], [names.index(k) for k in D.KEYS if k in names and k in was]
 
 
 def _new_table_name(gdb, name):
@@ -458,50 +498,125 @@ def _edits_layer(roads):
     return os.path.join(os.path.dirname(os.path.dirname(roads)), os.path.basename(roads) + "_Edits")
 
 
+def _is_edits_layer(path):
+    return has_fields(path, ["change", *D.KEYS, "field", "original", "mine"])
+
+
 def _check_edit_names(roads):
     """Stop, before anything is replaced, when other data has a name that saving the edits needs."""
     if _is_enterprise(roads):
         return
-    wanted = [(_edits_layer(roads), [f[0] for f in EDIT_FIELDS])]
-    wanted += [(original_name(path), ["osm_id", ORIGINAL_MARK]) for path in (roads, *extra_names(roads))]
     gdb = os.path.dirname(os.path.dirname(roads))
-    for path, fields in wanted:
+    wanted = {_edits_layer(roads): _is_edits_layer}
+    wanted.update((original_name(path), lambda found: has_fields(found, ["osm_id", ORIGINAL_MARK]))
+                  for path in (roads, *extra_names(roads)))
+    for path, ours in wanted.items():
         # names are unique across a whole geodatabase
         found = path if arcpy.Exists(path) else os.path.join(gdb, os.path.basename(path))
-        if arcpy.Exists(found) and not has_fields(found, fields):
+        if arcpy.Exists(found) and not ours(found):
             raise arcpy.ExecuteError("Nothing was changed. %s is not a layer of this toolbox, but the tool needs its name to "
                                      "save your edits. Rename it first." % found)
 
 
-def _write_edits(roads, changes):
-    """Add the changes to the layer of edits, which keeps the ones of earlier runs."""
+def _fingerprinted(rows, mark):
+    """The rows as they are; mark[0] then tells whether a later read gives the same."""
+    for row in rows:
+        mark[0] = hash((mark[0], row[1], row[2]))
+        yield row
+
+
+def _find_edits(roads):
+    """What the user edited in the roads since the toolbox wrote them, with the edits of earlier runs. Writes nothing.
+
+    Returns D.Edits, or None when there can be none. A network without an original copy, from an older version, cannot
+    show which values are edits. There a street with 1 in the field keep_edit keeps all its values.
+    """
+    if _is_enterprise(roads):
+        return None
+    path, exists = _edits_layer(roads), arcpy.Exists(roads)
+    saved = arcpy.Exists(path) and _is_edits_layer(path)
+    if not exists and not saved:
+        return None
+    original, found, mark, own = original_name(roads), [], None, []
+    known = exists and original in _originals(roads)
+    if exists:
+        _progress("Looking for your own edits in the roads")
+        fields = _value_fields(roads)
+        own = [[f.name, _FIELD_TYPES[f.type], f.aliasName, f.length, f.defaultValue or "", f.domain or ""]
+               for name, f in fields.items()
+               if name not in E.FIELD_NAMES and name != D.KEEP_FIELD and f.type in _FIELD_TYPES]
+    if known:
+        was, now, keys = _compared_fields(roads, original)
+        mark = [0]
+        found = C.find(_layer_rows(original, was, keys), _fingerprinted(_layer_rows(roads, now, keys), mark), now)
+    elif exists and all(name in fields for name in (*D.KEYS, "length_m", D.KEEP_FIELD)):
+        names = list(fields)
+        for key, _, values in _layer_rows(roads, names, [names.index(k) for k in D.KEYS]):
+            if values[names.index(D.KEEP_FIELD)] == 1:
+                found += D.from_marked(key, values[names.index("length_m")], names, values)
+    edits = D.Edits(found, _saved_edits(path, roads if exists else path) if saved else (), everything=not known)
+    edits.mark, edits.own = mark, own
+    return edits
+
+
+def _saved_edits(path, like):
+    """(ObjectID, change, state) of the layer of edits, with the lines in the coordinate system of another layer."""
+    have = {f.name.lower() for f in arcpy.ListFields(path)}
+    names = ["change", *D.KEYS, "field", "original", "mine"] + [n for n in ("length_m", "state") if n in have]
+    with arcpy.da.SearchCursor(path, ["OID@", "SHAPE@WKB"] + names,
+                               spatial_reference=arcpy.Describe(like).spatialReference) as cursor:
+        for oid, shape, *row in cursor:
+            values = dict(zip(names, row))
+            change = C.Change(values["change"], tuple(values[k] for k in D.KEYS), values["field"], values["original"],
+                              values["mine"], bytes(shape or b""), values.get("length_m"))
+            yield oid, change, values.get("state")
+
+
+def _write_edits(roads, edits):
+    """Write all edits to the layer of edits, as not in the network until _finish_edits says otherwise.
+
+    Rows of earlier runs go when the network shows the edit again, or when the user took it back.
+    """
     path = _edits_layer(roads)
+    new = [edit for edit in edits.edits if edit.oid is None]
+    size = {name: length for name, _, length, _ in EDIT_FIELDS}["mine"]
+    if any(len(value or "") > size for edit in new for value in (edit.change.original, edit.change.mine)):
+        raise arcpy.ExecuteError("Nothing was changed. A street has more values than %s can hold." % path)
+    if not new and not edits.old_rows:
+        return
     if not arcpy.Exists(path):
         arcpy.management.CreateFeatureclass(*os.path.split(path), "POLYLINE",
                                             spatial_reference=arcpy.Describe(roads).spatialReference)
         _add_fields(path, EDIT_FIELDS)
-    now, reference = datetime.datetime.now().replace(microsecond=0), arcpy.Describe(roads).spatialReference
-    size = {name: length for name, _, length, _ in EDIT_FIELDS}
-    same_place = arcpy.Describe(path).spatialReference.exportToString() == reference.exportToString()
-    with _editing(os.path.dirname(path)), arcpy.da.InsertCursor(path, ["SHAPE@"] + [f[0] for f in EDIT_FIELDS]) as cursor:
-        for c in changes:
-            # the coordinate system can differ from the one of an earlier run
-            shape = arcpy.FromWKB(bytearray(c.shape), reference) if c.shape else None
-            if shape and not same_place:
-                shape = shape.projectAs(arcpy.Describe(path).spatialReference)
-            keys = [C.text(value) for value in c.key] + [None] * (len(EDIT_KEYS) - len(c.key))
-            for value in (c.original, c.mine):
-                if value and len(value) > size["mine"]:
-                    raise arcpy.ExecuteError("Nothing was changed. A street has more values than %s can hold." % path)
-            cursor.insertRow([shape, c.kind, *keys, c.field, c.original, c.mine, now])
-    return path
+    have = {f.name.lower() for f in arcpy.ListFields(path)}
+    missing = [f for f in EDIT_FIELDS if f[0] not in have]
+    if missing:
+        _add_fields(path, missing)
+    now, target = datetime.datetime.now().replace(microsecond=0), arcpy.Describe(path).spatialReference
+    reference = arcpy.Describe(roads).spatialReference if new else target
+    same_place, old = target.exportToString() == reference.exportToString(), set(edits.old_rows)
+    with _editing(os.path.dirname(path)):
+        if old:
+            with arcpy.da.UpdateCursor(path, ["OID@"]) as cursor:
+                for (oid,) in cursor:
+                    if oid in old:
+                        cursor.deleteRow()
+        with arcpy.da.InsertCursor(path, ["SHAPE@"] + [f[0] for f in EDIT_FIELDS]) as cursor:
+            for edit in new:
+                c = edit.change
+                # the coordinate system can differ from the one of an earlier run
+                shape = arcpy.FromWKB(bytearray(c.shape), reference) if c.shape else None
+                if shape and not same_place:
+                    shape = shape.projectAs(target)
+                keys = [C.text(value) for value in c.key] + [None] * (len(D.KEYS) - len(c.key))
+                edit.oid = cursor.insertRow([shape, c.kind, *keys, c.field, c.original, c.mine, now, None, D.OPEN, c.length])
 
 
-def _save_edits(roads):
-    """Save what the user edited in the layers of the toolbox, before they are replaced. Nothing is put back yet.
+def _save_edits(roads, edits):
+    """Save what the user edited in the layers of the toolbox, before they are replaced.
 
-    Networks without an original copy, from an older version, get a full copy of their layers instead: nobody can tell
-    there which values are edits.
+    Edited barriers and turns are saved as a full copy of their layer. A network without an original copy, from an older
+    version, gets a full copy of all its layers.
     """
     if not arcpy.Exists(roads):
         return
@@ -511,28 +626,91 @@ def _save_edits(roads):
         return
     gdb, saved = os.path.dirname(os.path.dirname(roads)), []
     known = set(_originals(roads))
-    _progress("Looking for your own edits in the roads")
+    if edits.mark:
+        # splitting the streets took a while, and the roads were not locked
+        now, again = _compared_fields(roads, original_name(roads))[1:], [0]
+        for _ in _fingerprinted(_layer_rows(roads, *now), again):
+            pass
+        if again != edits.mark:
+            raise arcpy.ExecuteError("Nothing was changed. The roads were edited while this tool ran. Run it again.")
     for layer in (roads, *extra_names(roads)):
         original = original_name(layer)
-        if not arcpy.Exists(layer) or original in known and layer != roads and not _edited(layer, original):
-            continue
-        if original not in known or layer != roads:
+        if arcpy.Exists(layer) and (original not in known or layer != roads and _edited(layer, original)):
             copy = _new_table_name(gdb, os.path.basename(layer) + ("_Edited" if original in known else "_Before"))
             _copy_layer(layer, copy)
             saved.append(copy)
-            continue
-        was, now, keys = _compared_fields(layer, original)
-        changes = C.find(_layer_rows(original, was, keys), _layer_rows(layer, now, keys), now)
-        if changes:
-            saved.append(_write_edits(roads, changes))
-            count = Counter(c.kind for c in changes)
-            _msg("Your edits in %s: %d values, %d lines, %d new streets, %d deleted streets"
-                 % (roads, *(count[kind] for kind in (C.VALUE, C.SHAPE, C.ADDED, C.DELETED))))
-    if not known:
-        arcpy.AddWarning("This network is from a version that kept no original copy of the roads, so the tool cannot tell "
-                         "which values you edited. It saved the old layers: " + ", ".join(saved))
+    _write_edits(roads, edits)
+    if original_name(roads) not in known:
+        arcpy.AddWarning("This network has no original copy of the roads, so the tool cannot tell which values you edited. "
+                         "Only streets with 1 in the field keep_edit keep theirs. The old layers are saved in: "
+                         + ", ".join(saved))
     elif saved:
-        arcpy.AddWarning("Your edits are not in the new roads. They are saved in: " + ", ".join(saved))
+        arcpy.AddWarning("Your edits of barriers and turns are not in the new network. The edited layers are saved in: "
+                         + ", ".join(saved))
+
+
+def _typed(value, kind):
+    """The value for a field of the user from its text. Raises ValueError when it does not fit."""
+    if value is None or kind in ("String", "Guid"):
+        return value
+    if kind in ("Integer", "SmallInteger", "BigInteger"):
+        return int(float(value)) if "." in value else int(value)
+    if kind in ("Double", "Single"):
+        return float(value)
+    moment = {"Date": datetime.datetime, "DateOnly": datetime.date, "TimeOnly": datetime.time}[kind]
+    return moment.fromisoformat(value)
+
+
+def _write_own_fields(roads, edits, edge_list, oids):
+    """Write the values of the fields that the user added."""
+    names = sorted({name for values in edits.extra.values() for name in values})
+    have = _value_fields(roads)
+    lost = [name for name in names if name.lower() not in have]
+    if lost:        # the old roads were gone, for example after a run that was stopped
+        _add_fields(roads, [(name, "TEXT", 32000, None) for name in lost])
+        have = _value_fields(roads)
+    rows, unfit = {}, set()
+    for e, oid in zip(edge_list, oids):
+        for name, value in edits.extra.get(id(e), {}).items():
+            try:
+                rows.setdefault(oid, {})[name] = _typed(value, have[name.lower()].type)
+            except (ValueError, KeyError, OverflowError):
+                unfit.add((name, value))
+    for edit in edits.edits:
+        if (edit.change.field, edit.change.mine) in unfit:
+            edit.state = D.OPEN
+    with arcpy.da.UpdateCursor(roads, ["OID@"] + names) as cursor:
+        for oid, *row in cursor:
+            if oid in rows:
+                cursor.updateRow([oid] + [rows[oid].get(name, value) for name, value in zip(names, row)])
+
+
+def _write_states(path, edits):
+    by_oid = {edit.oid: edit for edit in edits.edits}
+    with _editing(os.path.dirname(path)), arcpy.da.UpdateCursor(path, ["OID@", "state", "osm_now"]) as cursor:
+        for oid, *_ in cursor:
+            if oid in by_oid:
+                cursor.updateRow([oid, by_oid[oid].state, by_oid[oid].osm_now])
+
+
+def _finish_edits(roads, edits, edge_list, oids):
+    """Write the fields that the user added, and in the layer of edits what became of each edit."""
+    if not edits or not edits.edits or _is_enterprise(roads):
+        return
+    if edits.extra:
+        _write_own_fields(roads, edits, edge_list, oids)
+    path = _edits_layer(roads)
+    try:
+        _write_states(path, edits)
+    except (arcpy.ExecuteError, RuntimeError) as exc:       # the roads are complete: only the report is not
+        arcpy.AddWarning("Your edits are in the new roads as far as possible, but the field state in %s could not be "
+                         "written: %s" % (path, exc))
+        return
+    count = edits.counts()
+    if count[D.OPEN] or count[D.CHECK] or count[D.OVERRULED]:
+        arcpy.AddWarning("Look at the field state in %s. Of your edits, %d are not in the network, %d are on streets that "
+                         "OSM changed too, and %d were changed again by the tool."
+                         % (path, count[D.OPEN], count[D.CHECK], count[D.OVERRULED]))
 
 
 def _edited(layer, original):
@@ -826,7 +1004,8 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
     _check_import(roads, overwrite, spatial_ref)
     ways, ids, lons, lats, barriers, restrictions, exits = _read_all(osm_file, speed_profile)
 
-    edge_list = _make_edges(ways, ids, lons, lats, keep_connected, barriers, speed_profile, urban_density)
+    edits = _find_edits(roads)
+    edge_list = _make_edges(ways, ids, lons, lats, keep_connected, barriers, speed_profile, urban_density, edits)
     turns = E.build_turns(edge_list, restrictions, log=_msg, strict=True)
 
     remove, networks, others = _check_import(roads, overwrite, spatial_ref)       # again: reading a large file takes minutes
@@ -845,7 +1024,7 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
 
     _ensure_gdb(gdb)
     if remove:
-        _save_edits(roads)
+        _save_edits(roads, edits)
     if networks:
         _msg("Deleted with the old roads, because they are built on them alone: " + ", ".join(sorted(networks)))
     for path in remove:
@@ -853,9 +1032,10 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
     if not others:
         arcpy.management.CreateFeatureDataset(gdb, fds_name, spatial_ref)
 
-    oids = _insert_edges(_new_roads_fc(fds, roads_name, spatial_ref), edge_list)
+    oids = _insert_edges(_new_roads_fc(fds, roads_name, spatial_ref, edits.own if edits else ()), edge_list)
     _load_extras(roads, barriers, turns, spatial_ref)
-    _save_originals(roads)
+    _save_originals(roads, edits)
+    _finish_edits(roads, edits, edge_list, oids)
     if _is_enterprise(gdb):
         _msg("Exit signs are supported in file geodatabases only.")
     else:
@@ -1312,7 +1492,8 @@ def _widen_turns(source, capacity):
         raise arcpy.ExecuteError("Turn schema upgrade failed for " + source)
 
 
-def _copy_sources(target, fds_name, roads_name, sr, edges, barriers, turns, capacity, zone, profiles, signposts=None):
+def _copy_sources(target, fds_name, roads_name, sr, edges, barriers, turns, capacity, zone, profiles, signposts=None,
+                  edits=None):
     """Create new sources only. No calls that overwrite a destination are allowed."""
     fds = os.path.join(target, fds_name)
     names = [fds_name, roads_name, *extra_names(roads_name), *_signpost_sources(os.path.join(fds, roads_name)),
@@ -1321,10 +1502,17 @@ def _copy_sources(target, fds_name, roads_name, sr, edges, barriers, turns, capa
         if arcpy.Exists(os.path.join(target, name)):
             raise arcpy.ExecuteError("Target already contains " + name)
     arcpy.management.CreateFeatureDataset(target, fds_name, sr)
-    roads = _new_roads_fc(fds, roads_name, sr)
+    # the target does not have the domains of the source
+    roads = _new_roads_fc(fds, roads_name, sr, [[*field[:-1], ""] for field in edits.own] if edits else ())
     oids = _insert_edges(roads, edges)
     _load_extras(roads, barriers, turns, sr, min_capacity=capacity)
-    _save_originals(roads)
+    _save_originals(roads, edits)
+    if edits and not _is_enterprise(roads):
+        edits.old_rows = []
+        for edit in edits.edits:
+            edit.oid = None         # the target has no layer of edits yet
+        _write_edits(roads, edits)
+        _finish_edits(roads, edits, edges, oids)
     if signposts is not None:
         _create_signposts(roads, sr)
         _write_signposts(roads, signposts, oids)
@@ -1356,7 +1544,7 @@ def _build_replacement(nd, turns, enterprise, modes=None):
     return nd
 
 
-def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, folder, signposts=()):
+def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, folder, signposts=(), edits=None):
     roads, b_fc, t_fc = sources
     fds = os.path.dirname(nd)
     gdb = os.path.dirname(fds)
@@ -1437,7 +1625,7 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
             if copy:
                 _check_copy_target(gdb, target)
                 roads = _copy_sources(target, _plain(fds), _plain(roads), sr, edges,
-                                      barriers, turns, capacity, zone, profiles, signposts)
+                                      barriers, turns, capacity, zone, profiles, signposts, edits)
                 fds = os.path.dirname(roads)
                 nd = os.path.join(fds, _plain(nd))
                 t_fc = extra_names(roads)[1]
@@ -1446,12 +1634,13 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
                 if enterprise:
                     _unregister_versioned(fds)
                 own = _existing_signposts(roads) if signposts is not None else []
-                _save_edits(roads)
+                _save_edits(roads, edits)
                 _delete_originals(roads)
                 oids = _replace_without_network(nd, gdb, sources + own, edges, roads, owns_traffic, extend=extend)
                 _widen_turns(t_fc, capacity)
                 _load_extras(roads, barriers, turns, sr, replace=True)
-                _save_originals(roads)
+                _save_originals(roads, edits)
+                _finish_edits(roads, edits, edges, oids)
                 if signposts is not None:
                     if not own:
                         _create_signposts(roads, sr)
@@ -1519,15 +1708,16 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
             raise arcpy.ExecuteError("Both barrier and turn sources are required. Create a separate network.")
         if action == ACTION_REFRESH:
             _has_routing_fields(roads, b_fc)
+        edits = _find_edits(roads)
         edge_list = _make_edges(ways, ids, lons, lats, keep_connected, barriers if has_extras else (),
-                                speed_profile, urban_density)
+                                speed_profile, urban_density, edits)
         if has_extras:
             turns = E.build_turns(edge_list, restrictions, log=_msg, strict=True)
             if action != ACTION_REFRESH:
                 with arcpy.EnvManager(overwriteOutput=False, extent=None):
                     return _upgrade(nd, [roads, b_fc, t_fc], sr, edge_list, barriers, turns,
                                     action, preview_upgrade, target_gdb, backup_folder,
-                                    G.build(edge_list, ways, exits, log=_msg))
+                                    G.build(edge_list, ways, exits, log=_msg), edits)
             _check_turn_capacity(t_fc, turns)
         else:
             _msg("This network has no barrier and turn sources; create it again to add them.")
@@ -1553,7 +1743,7 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
                 _msg("This network has no exit signs from OSM. An upgrade action adds them.")
             if traffic:
                 _check_traffic_source(template, gdb, roads, sources)
-            _save_edits(roads)
+            _save_edits(roads, edits)
             if enterprise:
                 _unregister_versioned(fds)
         try:
@@ -1563,7 +1753,8 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
                 oids = _replace_without_network(nd, gdb, sources + own, edge_list, roads, traffic)
                 if has_extras:
                     _load_extras(roads, barriers, turns, sr, replace=True)
-                _save_originals(roads)
+                _save_originals(roads, edits)
+                _finish_edits(roads, edits, edge_list, oids)
                 if signed:
                     _write_signposts(roads, G.build(edge_list, ways, exits, log=_msg), oids)
             after = int(arcpy.management.GetCount(roads)[0])

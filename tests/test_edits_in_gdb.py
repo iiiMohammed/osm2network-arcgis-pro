@@ -1,0 +1,188 @@
+"""The way of an edit through the layers: saved, put back, compared again. In a geodatabase in memory."""
+import os
+from unittest.mock import MagicMock
+
+import fake_gdb
+import pytest
+from test_arcgis_ops import ops  # noqa: F401
+from test_edits import AT, CUT, NODES, STREET, network
+import numpy as np
+
+ROADS = os.path.join("x.gdb", "OSM", "Roads")
+SAVED = os.path.join("x.gdb", "Roads_Edits")
+
+
+@pytest.fixture
+def gdb(ops, monkeypatch):  # noqa: F811
+    tables = fake_gdb.connect(ops.arcpy)
+    monkeypatch.setattr(ops, "_is_enterprise", lambda _: False)
+    monkeypatch.setattr(ops, "_check_import", lambda *_: ([os.path.dirname(ROADS)] * (ROADS in tables), [], []))
+    for name in ("_load_extras", "_create_signposts", "_write_signposts", "_ensure_gdb"):
+        monkeypatch.setattr(ops, name, MagicMock())
+    monkeypatch.setattr(ops.G, "build", MagicMock())
+    ids = np.array(sorted(NODES), dtype=np.int64)
+    lons, lats = (np.array([NODES[n][k] for n in sorted(NODES)]) for k in (0, 1))
+
+    def make(ways, keep_connected=False, **tags):
+        ways = network(ways, **tags)[1]
+        monkeypatch.setattr(ops, "_read_all", lambda *_: (ways, ids, lons, lats, [], [], {}))
+        ops.import_osm("a.osm", "x.gdb", overwrite=True, spatial_ref=fake_gdb.SR, keep_connected=keep_connected)
+    tables["make"], tables["ops"] = make, ops
+    return tables
+
+
+def street(gdb, way=10, layer=ROADS):
+    return [row for row in gdb[layer].rows if row["osm_id"] == way]
+
+
+def saved(gdb, *names):
+    return sorted(tuple(row[n] for n in names) for row in gdb[SAVED].rows)
+
+
+def test_nothing_is_reported_when_nobody_edited(gdb):
+    for ways in (STREET, STREET, CUT):
+        gdb["make"](ways)
+    assert SAVED not in gdb and "keep_edit" in gdb[ROADS].fields
+    assert not any("_Before_" in name for name in gdb)
+
+
+def test_an_edit_survives_every_rebuild(gdb):
+    gdb["make"](STREET)
+    street(gdb)[0].update(name="Mine", car_ok=0)
+    for tags in ({}, {}, {"ref": "7"}):
+        gdb["make"](STREET, **tags)
+        (row,), (copy,) = street(gdb), street(gdb, layer=ROADS + "_Original")
+        assert (row["name"], row["car_ok"], row["car_min"]) == ("Mine", 0, None)
+        assert (copy["name"], copy["car_ok"]) == ("Old", 1)
+        assert saved(gdb, "field", "mine", "state") == [("car_ok", "0", "in the network"), ("name", "Mine", "in the network")]
+    row["name"], row["car_ok"] = "Old", 1       # the user takes it back
+    gdb["make"](STREET)
+    assert street(gdb)[0]["name"] == "Old" and street(gdb)[0]["car_min"] and ("name",) not in saved(gdb, "field")
+
+
+def test_a_street_that_osm_cut_later_keeps_its_edit(gdb):
+    gdb["make"](STREET)
+    street(gdb)[0]["name"] = "Mine"
+    gdb["make"](CUT)
+    gdb["make"](CUT)
+    assert [row["name"] for row in street(gdb)] == ["Mine", "Mine"] and len(saved(gdb, "field")) == 2
+
+
+def test_a_deleted_street_stays_deleted(gdb):
+    gdb["make"](STREET)
+    gdb[ROADS].rows.remove(street(gdb)[0])
+    for _ in range(3):
+        gdb["make"](STREET)
+        assert street(gdb) == [] and len(street(gdb, layer=ROADS + "_Original")) == 1
+        assert saved(gdb, "change", "state") == [("deleted", "in the network")]
+
+
+def test_an_edit_without_its_street_waits_for_it(gdb):
+    gdb["make"](STREET)
+    street(gdb)[0]["name"] = "Mine"
+    gdb["make"](STREET[1:])
+    assert saved(gdb, "mine", "state") == [("Mine", "not in the network")]
+    gdb["make"](STREET)
+    assert street(gdb)[0]["name"] == "Mine" and saved(gdb, "mine", "state") == [("Mine", "in the network")]
+
+
+def test_a_conflict_is_shown_until_its_row_is_deleted(gdb):
+    gdb["make"](STREET)
+    street(gdb)[0]["name"] = "Mine"
+    for _ in range(2):
+        gdb["make"](STREET, name="Third")
+        assert saved(gdb, "mine", "state") == [("Mine", "in the network, but OSM changed it too")]
+    gdb[SAVED].rows.clear()
+    gdb["make"](STREET, name="Third")
+    assert street(gdb)[0]["name"] == "Mine" and saved(gdb, "mine", "state") == [("Mine", "in the network")]
+
+
+def test_fields_of_the_user_come_along(gdb):
+    gdb["make"](STREET)
+    for name, kind, value in (("checked", "SHORT", 3), ("Note", "TEXT", "wide"), ("width", "DOUBLE", 7.5)):
+        gdb[ROADS].add(name, kind)
+        street(gdb)[0][name.lower()] = value
+    for _ in range(3):
+        gdb["make"](STREET)
+        row = street(gdb)[0]
+        assert (row["checked"], row["note"], row["width"]) == (3, "wide", 7.5)
+        assert len(gdb[SAVED].rows) == 3
+
+
+def test_a_mode_that_the_largest_network_closes_again_is_no_new_edit(gdb):
+    gdb["make"](STREET)
+    street(gdb)[0]["car_ok"] = 0
+    # both side streets now belong to islands for cars, and one of them stays the largest
+    for _ in range(3):
+        gdb["make"](STREET, keep_connected=True)
+        assert {field for (field,) in saved(gdb, "field")} == {"car_ok"}
+
+
+def test_an_edit_that_the_tool_changes_again_is_not_lost(gdb):
+    island = [*STREET, (40, {"highway": "residential"}, [6, 7])]
+    gdb["make"](island, keep_connected=True)
+    assert street(gdb, 40)[0]["car_ok"] == 0
+    street(gdb, 40)[0]["car_ok"] = 1
+    for _ in range(3):
+        gdb["make"](island, keep_connected=True)
+        assert street(gdb, 40)[0]["car_ok"] == 0
+        assert saved(gdb, "field", "mine", "state") == [("car_ok", "1", "changed again by the tool")]
+
+
+def test_a_run_that_stops_after_the_delete_loses_nothing(gdb, monkeypatch):
+    gdb["make"](STREET)
+    gdb[ROADS].add("checked", "SHORT")
+    street(gdb)[0].update(name="Mine", checked=1)
+    ops = gdb["ops"]  # noqa: F811
+    write = ops._insert_edges
+    monkeypatch.setattr(ops, "_insert_edges", MagicMock(side_effect=RuntimeError("disk full")))
+    with pytest.raises(RuntimeError, match="disk full"):
+        gdb["make"](STREET)
+    monkeypatch.setattr(ops, "_insert_edges", write)
+    assert saved(gdb, "mine", "state") == [("1", "not in the network"), ("Mine", "not in the network")]
+    gdb["make"](STREET)
+    assert street(gdb)[0]["name"] == "Mine" and str(street(gdb)[0]["checked"]) == "1"
+
+
+def test_a_busy_layer_of_edits_does_not_stop_a_run_that_replaced_the_roads(gdb, monkeypatch):
+    gdb["make"](STREET)
+    street(gdb)[0]["name"] = "Mine"
+    ops = gdb["ops"]  # noqa: F811
+    monkeypatch.setattr(ops, "_write_states", MagicMock(side_effect=RuntimeError("locked")))
+    gdb["make"](STREET)
+    assert street(gdb)[0]["name"] == "Mine" and "locked" in ops.arcpy.AddWarning.call_args.args[0]
+
+
+def test_roads_that_change_while_the_tool_runs_stop_it(gdb, monkeypatch):
+    gdb["make"](STREET)
+    ops = gdb["ops"]  # noqa: F811
+    monkeypatch.setattr(ops.E, "build_turns", lambda *_, **__: street(gdb)[0].update(name="Late"))
+    with pytest.raises(RuntimeError, match="edited while this tool ran"):
+        gdb["make"](STREET)
+    assert street(gdb)[0]["name"] == "Late"
+
+
+def test_an_older_network_keeps_the_streets_that_are_marked(gdb):
+    gdb["make"](STREET)
+    del gdb[ROADS + "_Original"]
+    street(gdb)[0].update(name="Mine", keep_edit=1)
+    street(gdb, 21)[0]["name"] = "Not marked"
+    for name in (None, "Third", "Fourth"):
+        gdb["make"](STREET, **({"name": name} if name else {}))
+        assert street(gdb)[0]["name"] == "Mine" and street(gdb)[0]["keep_edit"] == 1
+    assert street(gdb, 21)[0]["name"] is None
+    assert any("_Before_" in name for name in gdb)
+
+
+def test_a_new_line_is_saved_and_said_to_be_missing(gdb):
+    gdb["make"](STREET)
+    gdb[ROADS].insert(["SHAPE@", "name"], [fake_gdb.wkb([(1, 1), (2, 2)]), "New"])
+    for _ in range(2):
+        gdb["make"](STREET)
+        assert saved(gdb, "change", "state") == [("added", "not in the network")]
+    assert "1 are not in the network" in gdb["ops"].arcpy.AddWarning.call_args.args[0]
+
+
+def test_the_index_of_the_fields_is_the_one_of_the_table(gdb):
+    gdb["make"](STREET)
+    assert set(AT) < set(gdb[ROADS].fields)

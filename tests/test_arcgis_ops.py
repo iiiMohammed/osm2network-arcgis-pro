@@ -85,6 +85,7 @@ def test_rebuild_checks_sources_before_schema_changes(ops, monkeypatch, busy, en
     monkeypatch.setattr(ops, "_is_enterprise", lambda _: enterprise)
     monkeypatch.setattr(ops, "_read_all", lambda *_: ([],) * 7)
     monkeypatch.setattr(ops, "_make_edges", lambda *_: [])
+    monkeypatch.setattr(ops, "_find_edits", lambda _: None)
     monkeypatch.setattr(ops.E, "build_turns", lambda *args, **kwargs: [])
     monkeypatch.setattr(ops, "_check_turn_capacity", lambda *_: None)
     with pytest.raises(RuntimeError, match="exclusive schema lock") as exc:
@@ -244,7 +245,8 @@ def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(),
         about.update({path.replace("/OSM", "/%sOSM" % owner, 1): what for path, what in list(about.items())})
     monkeypatch.setattr(ops, "_check_versions", MagicMock())
     ops.arcpy.Describe.side_effect = about.__getitem__
-    ops.arcpy.ListFields.side_effect = lambda path: [SimpleNamespace(name=n) for n in about[path].fields]
+    ops.arcpy.ListFields.side_effect = lambda path: [
+        SimpleNamespace(name=n, type="String", aliasName=n, length=9, defaultValue=None, domain="") for n in about[path].fields]
     ops.arcpy.ListFeatureClasses.return_value = [n for n in found if about["x.gdb/OSM/" + n].dataType == "FeatureClass"]
     monkeypatch.setattr(ops, "_is_enterprise", lambda _: enterprise)
 
@@ -1300,7 +1302,7 @@ def test_other_data_with_a_name_for_the_edits_stops_the_tool(ops, monkeypatch, n
 def test_a_network_without_copies_gets_its_old_layers_saved(ops, monkeypatch):
     _dataset(ops, monkeypatch)
     ops.arcpy.management.GetCount.return_value = ["3"]
-    ops._save_edits("x.gdb/OSM/Roads")
+    ops._save_edits("x.gdb/OSM/Roads", ops._find_edits("x.gdb/OSM/Roads"))
     copies = [c.args for c in ops.arcpy.management.CopyFeatures.call_args_list]
     assert [source for source, _ in copies] == ["x.gdb/OSM/Roads", "x.gdb/OSM/Roads_Barriers", "x.gdb/OSM/Roads_Turns"]
     assert all(target.startswith("x.gdb/Roads") and "_Before_" in target for _, target in copies)

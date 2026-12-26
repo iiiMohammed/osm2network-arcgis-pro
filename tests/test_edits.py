@@ -148,22 +148,22 @@ def test_keep_edit_needs_no_review_and_own_fields_come_along():
 
 def test_a_marked_street_of_an_old_network_keeps_all_values():
     old, _ = network(STREET)
-    row = dict(zip(E.FIELD_NAMES, old[0].values), name="Mine", car_min=4.0)
+    row = dict(zip(E.FIELD_NAMES, old[0].values), name="Mine", car_min=4.0, keep_edit=1)
     changes = D.from_marked(tuple(row[k] for k in D.KEYS), row["length_m"], list(row), row.values())
     edges, ways = network(STREET, name="Third", surface="gravel")
-    edges, edits, *_ = D.apply(edges, ways, changes, marked=True)
+    edges, edits, *_ = D.apply(edges, ways, changes)
     assert value(edges, "name") == ["Mine"] and value(edges, "car_min") == [4.0]
     assert {e.state for e in edits} <= {D.KEPT, D.SAME}
 
 
 def test_an_edit_that_a_later_step_changes_is_reported():
-    edges, edits, *_ = run(STREET, STREET, car_ok=0)
-    D.verify(edits)
+    edges, edits, original, *_ = run(STREET, STREET, car_ok=0)
+    D.verify(edits, original)
     assert edits[0].state == D.KEPT
     e = next(e for e in edges if e.values[0] == 10)
     e.values = tuple(1 if i == AT["car_ok"] else v for i, v in enumerate(e.values))
-    D.verify(edits)
-    assert edits[0].state == D.OVERRULED
+    D.verify(edits, original)
+    assert edits[0].state == D.OVERRULED and "car_ok" not in original[id(e)]
 
 
 @pytest.mark.parametrize("key", [(None, None, None, None), (10.0, "x", "4", 0), (10.0,), ("99", "1", "4", "0")])
@@ -188,3 +188,46 @@ def test_the_same_file_twice_gives_the_same_edits():
                 for e, r in zip(edges, rows(edges))]
         again = C.find(copy, rows(edges), E.FIELD_NAMES)
         assert [c[:5] for c in again] == [c[:5] for c in changes]
+
+
+def change(key=1, field="name", mine="Mine", kind=C.VALUE, shape=b"line"):
+    return C.Change(kind, (float(key), "1", "4", 0), field, "Old", mine, shape)
+
+
+def test_edits_of_earlier_runs_are_tried_again_until_the_user_deletes_them():
+    rows = [(1, change(1), D.OPEN), (2, change(2), D.KEPT), (3, change(3), D.OVERRULED), (4, change(4), D.OPEN),
+            (5, change(4), D.OPEN), (6, change(5), D.SAME), (7, change(6), D.OPEN)]
+    # as they are read back from the layer: keys are text there
+    rows = [(oid, c._replace(key=tuple(map(C.text, c.key))), state) for oid, c, state in rows]
+    found = D.Edits([change(6, mine="Newer")], rows)
+    assert [c.mine for c in found.changes] == ["Newer", "Mine", "Mine", "Mine"] and found.old_rows == [2, 5, 6, 7]
+    assert [c.key[0] for c in D.Edits([], rows, everything=True).changes] == list("123456")
+
+
+def test_a_street_with_keep_edit_also_keeps_what_osm_agreed_with():
+    rows = [(1, change(1), D.SAME), (2, change(2), D.SAME)]
+    found = D.Edits([change(1, D.KEEP_FIELD, "1")], rows)
+    assert len(found.changes) == 2 and found.old_rows == [2]
+
+
+def test_new_streets_do_not_replace_each_other():
+    new = [C.Change(C.ADDED, (None,) * 4, None, None, "{}", shape) for shape in (b"a", b"b")]
+    assert len(D.Edits(new[:1], [(1, new[1], D.OPEN), (2, new[0], D.OPEN)]).changes) == 2
+
+
+def test_an_edit_that_osm_changed_too_stays_marked_until_its_row_is_deleted():
+    old, _ = network(STREET)
+    changes = edited(old, name="Mine")
+    for rows, state in (([(1, changes[0], D.CHECK)], D.CHECK), ([], D.KEPT)):
+        found = D.Edits(changes, rows)
+        found.apply(*network(STREET))
+        found.verify()
+        assert found.counts() == {state: 1}
+
+
+@pytest.mark.parametrize("field, mine", [("car_kph", "fast"), ("name", "x" * 256), ("car_ok", "")])
+def test_a_value_that_does_not_fit_the_field_stays_out(field, mine):
+    old, _ = network(STREET)
+    c, = edited(old, name="Mine")
+    edges, (edit,), *_ = run(STREET, STREET, [c._replace(field=field, original=None, mine=mine)])
+    assert edit.state == D.OPEN and value(edges, field) == value(old, field)
