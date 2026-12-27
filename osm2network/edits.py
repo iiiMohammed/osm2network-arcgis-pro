@@ -223,6 +223,21 @@ def _same_place(key, place, length, ends):
     return place if far <= 1 else None
 
 
+def _winding(points):
+    """Twice the area inside a closed line: positive when it runs anticlockwise."""
+    x0, y0 = points[0]
+    return sum((a[0] - x0) * (b[1] - y0) - (b[0] - x0) * (a[1] - y0) for a, b in zip(points, points[1:]))
+
+
+def _around(place, shape):
+    """The place of a street that ends where it begins. Its nodes do not tell whether OpenStreetMap turned it, its line does."""
+    edges, turned, longer = place
+    old, new = [p for part in C.parts(shape) for p in part], [p for e in edges for p in e.coords]
+    if longer or not old or any(a.coords[-1] != b.coords[0] for a, b in zip(edges, edges[1:])):
+        return place
+    return edges, _winding(old) * _winding(new) < 0, longer
+
+
 def from_marked(key, length, fields, values, shape=None, saved=None):
     """The values of a street with keep_edit in a network that has no record of the original, as edits without an original.
 
@@ -264,6 +279,9 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=N
                 and min(_key(c)[:3]) < 0} if ends else {}
     found = {key: _same_place(key, place, lengths.get(key), numbered.get(key) and ends(numbered[key]))
              for key, place in found.items()}
+    loops = {_key(c): c.shape for c in by_age if c.kind in (C.VALUE, C.DELETED) and c.shape and _key(c)
+             and _key(c)[1] == _key(c)[2]}
+    found.update({key: _around(found[key], shape) for key, shape in loops.items() if found[key]})
     covered = _covered(changes, near)
     by_field = defaultdict(list)        # (edge, field or None for a deleted street) -> edits
     edge_of, places = {}, defaultdict(list)

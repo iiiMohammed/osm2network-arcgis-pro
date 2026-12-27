@@ -500,3 +500,14 @@ def test_a_date_in_the_record_is_the_same_as_in_the_roads():
     day = datetime.datetime(2026, 12, 27)
     old, new = (((10.0, "1", "4", 0), b"", (10.0, "1", "4", 0, name, when)) for name, when in (("Old", str(day)), ("Mine", day)))
     assert [c.field for c in C.find([old], [new], [*D.KEYS, "name", "checked_on"])] == ["name"]
+
+
+@pytest.mark.parametrize("cut", ([], [(30, {"highway": "service"}, [3, 4])]))
+def test_a_loop_that_osm_turned_keeps_the_direction_of_the_user_on_the_ground(cut):
+    side = (21, {"highway": "service"}, [1, 5])
+    old = network([(10, None, [1, 2, 3, 7, 1]), side])[0]
+    line = meters(*(NODES[n] for n in (1, 2, 3, 7, 1)))
+    changes = [c._replace(shape=line) for c in edited(old, oneway="FT")]
+    for refs, oneway in (([1, 2, 3, 7, 1], "FT"), ([1, 7, 3, 2, 1], "TF")):
+        edges = run(STREET, [(10, None, refs), side, *cut], changes)[0]
+        assert set(value(edges, "oneway")) == {oneway}
