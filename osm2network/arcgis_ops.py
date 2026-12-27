@@ -254,8 +254,8 @@ def _check_rebuild_locks(sources, gdb, traffic, preview=False):
         if not arcpy.TestSchemaLock(target):
             blocked.append(target)
             reason = ("An exclusive schema lock is required on %s. Stop services using this network, "
-                      "close ArcGIS Pro maps and other connections using it, then retry after the lock "
-                      "is released. Keep the data store registered." % target)
+                      "remove its layers from open maps, also in this ArcGIS Pro, and close other connections "
+                      "using it, then retry after the lock is released. Keep the data store registered." % target)
             if preview:
                 arcpy.AddWarning("Blocked: " + reason)
             else:
@@ -894,6 +894,44 @@ def _plain_template(roads, barriers, turns, network_name, model, work, base_xml)
         arcpy.management.Delete(scratch)
 
 
+def _check_junctions(fds, nd):
+    """Stop when data of the user uses the system junctions, which a network dataset takes with it when it is deleted."""
+    system = _plain(arcpy.Describe(nd).systemJunctionSource.name).lower()
+    used_by = []
+    for path, name, kind in _children(fds):
+        if kind == "Topology" and system in {_plain(member).lower() for member in arcpy.Describe(path).featureClassNames}:
+            used_by.append(name)
+        elif _plain(name).lower() == system:
+            used_by += getattr(arcpy.Describe(path), "relationshipClassNames", None) or []
+    if used_by:
+        raise arcpy.ExecuteError("Nothing was changed. Your data uses the junctions of the network %s, which go with it: %s. "
+                                 "Delete it first, or choose another geodatabase." % (nd, ", ".join(sorted(used_by))))
+
+
+def _check_can_empty(fds, sources):
+    """Stop when an update could not empty its sources.
+
+    Truncate Table refuses attachments, composite relationship classes, attribute rules and members of a topology.
+    """
+    names = {_plain(source).lower() for source in sources}
+    found = [name for path, name, kind in _children(fds) if kind == "Topology"
+             and names & {_plain(member).lower() for member in arcpy.Describe(path).featureClassNames}]
+    for source in sources:
+        about = arcpy.Describe(source)
+        for link in getattr(about, "relationshipClassNames", None) or []:
+            paths = [path for path in (os.path.join(fds, link), os.path.join(os.path.dirname(fds), link)) if arcpy.Exists(path)]
+            if _plain(link).lower().endswith("__attachrel"):
+                found.append("the attachments of " + _plain(source))
+            elif paths and arcpy.Describe(paths[0]).isComposite:
+                found.append(link)
+        if any(rule.isEnabled for rule in getattr(about, "attributeRules", None) or []):
+            found.append("the attribute rules of " + _plain(source))
+    if found:
+        raise arcpy.ExecuteError("Nothing was changed. The update cannot replace the rows of the network's layers while your "
+                                 "data depends on them: %s. Remove it first, or use Create upgraded copy."
+                                 % ", ".join(sorted(set(found))))
+
+
 def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_zone=DEFAULT_TIME_ZONE,
                    traffic=None, driving_side="Right", use_levels=True):
     """Create and build a network dataset with Driving, Walking and Cycling modes.
@@ -937,6 +975,10 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
             if not old:
                 raise arcpy.ExecuteError("%s exists and uses other layers than the roads of this toolbox. Choose another "
                                          "network name." % nd)
+            _check_junctions(fds, nd)
+            if _is_enterprise(fds) and arcpy.Describe(fds).isVersioned:     # Pro makes a network on other data only
+                raise arcpy.ExecuteError("Nothing was changed. %s is registered as versioned, and ArcGIS Pro cannot make a "
+                                         "network dataset there. Use Update OSM Network Dataset, or unregister it first." % fds)
         else:
             _check_network_name(os.path.dirname(fds), network_name)
             if arcpy.Exists(os.path.join(os.path.dirname(fds), network_name + JUNCTIONS)):
@@ -1245,6 +1287,8 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
     if not copy:
         owns_traffic = _owns_traffic(nd, roads)
         _check_rebuild_locks(sources + _existing_signposts(roads), gdb, owns_traffic, preview)
+        _check_junctions(fds, nd)
+        _check_can_empty(fds, sources)
         if enterprise:
             _check_upgrade_owner(gdb, roads)
             _check_versions(fds, preview)
@@ -1283,6 +1327,8 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
                 upgraded = T.set_signposts(upgraded, _signpost_sources(roads))
         except ValueError as exc:
             raise arcpy.ExecuteError(str(exc)) from exc
+        if signposts is not None and not copy:
+            _check_can_empty(fds, _existing_signposts(roads))
         _msg("Exit signs: " + signs + (" (%d)" % len(signposts) if signposts is not None else ""))
         _msg("RoadClass ferry directions: " + ("add" if xml != ferry_xml else "keep"))
         zone, profiles = _upgrade_tables(gdb, use_zone, traffic)
@@ -1414,11 +1460,15 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
             _replace_in_network(gdb, sources, edge_list, barriers, turns if has_extras else (), sr)
         else:
             _check_rebuild_locks(sources + _existing_signposts(roads), gdb, traffic)
+            _check_junctions(fds, nd)
+            _check_can_empty(fds, sources)
             template = os.path.join(tempfile.mkdtemp(prefix="osm2network_"), "network.xml")
             _progress("Saving the network's template")
             _export_template(nd, template)
             with open(template, encoding="utf-8-sig") as f:
                 signed = _owns_signposts(f.read(), roads)
+            if signed:
+                _check_can_empty(fds, _existing_signposts(roads))
             if not signed and not enterprise:
                 _msg("This network has no exit signs from OSM. An upgrade action adds them.")
             if traffic:
@@ -1721,13 +1771,15 @@ def _shapefile_part(path):
     return None
 
 
-def output_problem(path, validating=False, geodatabase_only=False):
+def output_problem(path, validating=False, geodatabase_only=False, table=False, long_names=False):
     """Why a tool cannot write a feature class or table to a path, or None.
 
     validating: a geodatabase that does not exist yet is no problem, as an earlier step of a model can make it. A
     network dataset with this name in another feature dataset is left to the run: Pro does not find it by this path, so
     it deletes nothing, and to look into every feature dataset makes the dialog slow.
     geodatabase_only: the result belongs in a geodatabase, outside the feature dataset of a network.
+    table: the output is a table with field names of more than 10 characters. long_names: the same for a layer. A
+    shapefile and a dBASE table cut such names, and a table without an extension in a folder fails.
 
     The tools never replace data. With arcpy.env.overwriteOutput, ArcGIS Pro deletes an existing output after the
     validation and before a tool runs, so the old result is lost even when the run fails, and an input when the output
@@ -1756,6 +1808,11 @@ def output_problem(path, validating=False, geodatabase_only=False):
         if re.search(r"\.gdb([\\/]|$)", os.path.realpath(folder), re.IGNORECASE):
             return ("ArcGIS Pro reads %s as a folder, not as a geodatabase. Use the path of the geodatabase itself. If it "
                     "was made in this session, restart ArcGIS Pro or Python." % folder)
+        if not folder.lower().endswith(".gpkg"):
+            if table and os.path.splitext(name)[1].lower() not in (".csv", ".txt"):
+                return "Save the table in a geodatabase, or end its name with .csv: %s" % path
+            if long_names:
+                return "Save the result in a geodatabase. A shapefile cuts the names of its fields: %s" % path
         part = _shapefile_part(path)
         return _EXISTS % part if part else None
     # A name is unique in the whole geodatabase. Pro finds a feature class of a feature dataset without the name of the
@@ -1781,11 +1838,14 @@ def _output_key(path):
     return base, name.split(".")[-1] if base.endswith(".sde") else name
 
 
-def output_problems(paths, files=(), validating=False, geodatabase_only=False):
-    """{path: why it cannot be written} for the outputs of one tool: feature classes or tables, and files."""
+def output_problems(paths, files=(), validating=False, **rules):
+    """{path: why it cannot be written} for the outputs of one tool: feature classes or tables, and files.
+
+    rules: see output_problem.
+    """
     found, seen = {}, set()
     for path in filter(None, paths):
-        problem = output_problem(path, validating, geodatabase_only)
+        problem = output_problem(path, validating, **rules)
         key = _output_key(path)
         if not problem and key in seen:
             problem = "Give each output its own name: %s is used twice." % path
@@ -1798,9 +1858,9 @@ def output_problems(paths, files=(), validating=False, geodatabase_only=False):
     return found
 
 
-def _check_outputs(*paths, files=(), geodatabase_only=False):
+def _check_outputs(*paths, files=(), **rules):
     """Stop before any work when an output cannot be written."""
-    for problem in output_problems(paths, files, geodatabase_only=geodatabase_only).values():
+    for problem in output_problems(paths, files, **rules).values():
         raise arcpy.ExecuteError(problem)
 
 
@@ -1818,9 +1878,18 @@ def _write_features(path, shape_type, fields, spatial_ref, rows, shape="SHAPE@",
         arcpy.management.CreateFeatureclass(folder, name, shape_type, has_m=has_m, spatial_reference=spatial_ref)
     with _undo_on_error([path]):        # made a moment ago by this function
         _add_fields(path, fields)
+        empty = None
+        if path.lower().endswith(".shp"):       # a shapefile has no null values
+            empty = ["" if f[1] == "TEXT" else None if f[1] == "DATE" else 0 for f in fields]
+        zeros = False
         with arcpy.da.InsertCursor(path, [f[0] for f in fields] + [shape]) as cur:
             for row in rows:
+                if empty:
+                    zeros = zeros or any(value is None and e == 0 for value, e in zip(row, empty))
+                    row = [e if value is None else value for value, e in zip(row, empty)] + list(row[len(empty):])
                 cur.insertRow(row)
+        if zeros:
+            arcpy.AddWarning("A shapefile cannot hold empty numbers: they are written as 0. Use a geodatabase to keep them.")
 
 
 @contextmanager
@@ -2324,6 +2393,7 @@ def import_stations(osm_file, out_stations, types=S.TYPES):
 def import_lines(osm_file, out_lines, out_stops, types=S.TYPES):
     """Write the transit lines of an OSM file and their stops in travel order. Returns the number of lines."""
     _check_outputs(out_lines, out_stops)
+    _check_outputs(out_lines, long_names=True)
     _progress("Reading transit lines and their stops")
     found = L.read_lines(osm_file, types, log=_msg)
     if not found:
@@ -3473,7 +3543,7 @@ def solve_od_matrix(nd, origins, destinations, out_table, mode=od_matrix.DEFAULT
     """Write the exact cost of every origin-destination pair to a table. Returns the number of pairs."""
     _check_na()
     try:
-        _check_outputs(out_table)
+        _check_outputs(out_table, table=True)
         network = arcpy.Describe(nd).catalogPath
         if mode not in arcpy.nax.GetTravelModes(network):
             raise arcpy.ExecuteError("The network has no travel mode named %s." % mode)

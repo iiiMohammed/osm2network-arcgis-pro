@@ -62,6 +62,10 @@ All notable changes are listed here. The format follows
   speeds in an existing network. **Generic** is unchanged.
 
 ### Fixed
+- **Solve OD Cost Matrix in Parallel** and **Import OSM Transit Lines** say before they start when a folder cannot hold the
+  result. A table in a folder needs the ending `.csv` or `.txt`.
+- **Build OSM Network Dataset** and **Update OSM Network Dataset** check more before they replace a network.
+- Points and lines can be written to a shapefile when they have empty values.
 - Crossings, kerbs and gates on footpaths are closed to cars, and points on roads a mode cannot
   use are closed to that mode. Before, a driving stop could be placed on such a point,
   away from any driving road.

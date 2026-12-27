@@ -1080,6 +1080,73 @@ def test_the_old_network_stays_until_the_new_template_is_ready(ops, monkeypatch)
     assert ops.arcpy.na.CreateNetworkDataset.call_args[0][2] == ["roads", "roads_barriers", "roads_turns"]
 
 
+@pytest.mark.parametrize("case, text", [("versioned", "registered as versioned"), ("Links", "Links"), ("Rules", "Rules")])
+def test_a_build_keeps_the_old_network_when_it_cannot_replace_it(ops, monkeypatch, case, text):
+    rules = {"Rules": SimpleNamespace(dataType="Topology", featureClassNames=["OSM_ND_Junctions"])} if case == "Rules" else {}
+    _dataset(ops, monkeypatch, rules, enterprise=case == "versioned")
+    ops.arcpy.Describe("x.gdb/OSM").isVersioned = True
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops._has_routing_fields = lambda *_: True
+    if case == "Links":
+        ops.arcpy.Describe("x.gdb/OSM/OSM_ND_Junctions").relationshipClassNames = ["Links"]
+    with pytest.raises(RuntimeError, match=text):
+        ops.create_network("x.gdb/OSM/Roads", time_zone=None)
+    assert not ops.arcpy.management.Delete.called and not ops.arcpy.management.CreateFileGDB.called
+
+
+@pytest.mark.parametrize("options", [{}, {"preview_upgrade": True}])
+@pytest.mark.parametrize("layer, link, text", [
+    ("OSM_ND_Junctions", "Links", "Links"), ("Roads", "Roads__ATTACHREL", "attachments"), ("Roads", None, "Rules"),
+    ("Roads", "Visits", None), ("Roads", "Inspections", "Inspections"), ("Roads", "", "attribute rules")])
+def test_an_update_stops_when_user_data_is_in_the_way(ops, monkeypatch, options, layer, link, text):
+    items = {name: SimpleNamespace(dataType="RelationshipClass", isComposite=name == "Inspections")
+             for name in ("Visits", "Inspections")}
+    if link is None:
+        items["Rules"] = SimpleNamespace(dataType="Topology", featureClassNames=["Roads"])
+    _dataset(ops, monkeypatch, items)
+    about = ops.arcpy.Describe("x.gdb/OSM/" + layer)
+    about.relationshipClassNames = [link] if link else []
+    about.attributeRules = [SimpleNamespace(isEnabled=link == "")]
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops.arcpy.management.GetCount.return_value = [1]
+    ops.arcpy.ListFields.side_effect = lambda *_: [SimpleNamespace(name=name) for name in ops.E.FIELD_NAMES]
+    for name, value in (("_line_source", "x.gdb/OSM/Roads"), ("_read_all", ([],) * 7), ("_has_routing_fields", True),
+                        ("_make_edges", []), ("_check_turn_capacity", None), ("_owns_traffic", False),
+                        ("_turn_fids", ["f"] * 5), ("_export_template", None)):
+        monkeypatch.setattr(ops, name, MagicMock(return_value=value))
+    monkeypatch.setattr(ops.E, "build_turns", MagicMock(return_value=[]))
+    options = {**options, "action": ops.ACTION_UPGRADE} if options else {}
+    if not text:            # a relationship class on the roads does not stop Truncate Table
+        monkeypatch.setattr(ops, "_check_upgrade_fields", MagicMock(side_effect=RuntimeError("went on")))
+        ops._export_template.side_effect = RuntimeError("went on")
+        with pytest.raises(RuntimeError, match="went on"):
+            ops.update_network("x.gdb/OSM/OSM_ND", "new.osm", **options)
+        return
+    with pytest.raises(RuntimeError, match="Nothing was changed.*" + text):
+        ops.update_network("x.gdb/OSM/OSM_ND", "new.osm", **options)
+    assert not ops._export_template.called and not ops.arcpy.management.Delete.called
+
+
+def test_long_field_names_need_a_place_that_keeps_them(ops):
+    _files(ops)
+    for path, table, ok in (("folder/od", True, False), ("folder/od.dbf", True, False), ("folder/od.csv", True, True),
+                            ("folder/New.shp", False, False), ("folder/New", False, False), ("x.gdb/New", False, True),
+                            ("x.gdb/New", True, True), ("x.gpkg/New", False, True)):
+        problem = ops.output_problem(path, table=table, long_names=not table)
+        assert (problem is None) == ok, (path, problem)
+
+
+def test_a_shapefile_gets_no_null_values(ops):
+    fields = [("name", "TEXT", 9, ""), ("places", "LONG", None, ""), ("day", "DATE", None, "")]
+    insert = ops.arcpy.da.InsertCursor.return_value.__enter__.return_value.insertRow
+    for path, row in (("folder/a.shp", ["", 0, None, "xy"]), ("x.gdb/a", [None, None, None, "xy"])):
+        ops._write_features(path, "POINT", fields, "sr", [(None, None, None, "xy")])
+        assert list(insert.call_args.args[0]) == row
+    ops.arcpy.AddWarning.assert_called_once()
+    ops._write_features("folder/a.shp", "POINT", fields, "sr", [(None, 5, None, "xy")])
+    ops.arcpy.AddWarning.assert_called_once()       # no number was empty
+
+
 def test_a_signpost_table_is_replaced_only_with_overwrite(ops, monkeypatch):
     _dataset(ops, monkeypatch, hide=tuple(MADE) + ("OSM_ND", "OSM_ND_Junctions"))
     del_fds = ops.arcpy.Exists.side_effect

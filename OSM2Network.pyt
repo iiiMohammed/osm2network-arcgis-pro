@@ -34,10 +34,10 @@ def _param(name, label, datatype, direction="Input", required=True, category=Non
                            parameterType=ptype, direction=direction, category=category)
 
 
-def _refuse_existing(*outputs, files=(), geodatabase_only=False):
+def _refuse_existing(*outputs, files=(), **rules):
     """An error in the validation, because ArcGIS Pro deletes an existing output before a tool runs."""
     problems = arcgis_ops.output_problems([p.valueAsText for p in outputs], [p.valueAsText for p in files],
-                                          validating=True, geodatabase_only=geodatabase_only)
+                                          validating=True, **rules)
     for p in (*outputs, *files):
         if p.valueAsText in problems:
             p.setErrorMessage(problems[p.valueAsText])
@@ -693,7 +693,7 @@ class SolveODCostMatrix(object):
         return arcpy.CheckExtension("Network") == "Available"
 
     def updateMessages(self, parameters):
-        _refuse_existing(parameters[3])
+        _refuse_existing(parameters[3], table=True)
         for p in parameters[6:8]:
             if p.value is not None and p.value <= 0:
                 p.setErrorMessage("Enter a value above 0, or leave it empty.")
@@ -1022,6 +1022,7 @@ class ImportOSMTransitLines(object):
 
     def updateMessages(self, parameters):
         _refuse_existing(*parameters[1:3])
+        _refuse_existing(parameters[1], long_names=True)
 
     def execute(self, parameters, messages):
         p = parameters
