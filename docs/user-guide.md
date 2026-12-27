@@ -627,7 +627,7 @@ and hold both values. New and deleted streets have all their values in one text.
 | `now in OSM too` | OpenStreetMap has your value now, and the street follows it from here on | Nothing |
 | `in the network, but OSM changed it too` | Your value won. `osm_now` holds the other one | Compare them. Delete the row to keep yours, or type the value of `osm_now` in the roads |
 | `changed again by the tool` | A later step replaced your value. For example, a street that you opened for cars is not connected to the largest car network | Connect the street in OpenStreetMap, or turn off **Keep Only the Largest Connected Network** |
-| `the run did not finish` | The tool stopped before the new network was complete | Run it again. If that fails, the old layers are damaged: delete the feature dataset and all other layers of the toolbox except `Roads_Edits` and `Roads_Original`, and create the network again. Your edits come back from these two |
+| `the run did not finish` | The tool stopped before the new network was complete | Run it again before you edit more. If that fails, the old layers are damaged: delete the feature dataset and all other layers of the toolbox except `Roads_Edits` and `Roads_Original`, and create the network again. Your edits come back from these two |
 | `not in the network` | The street is gone from the file, or the edit cannot be put back yet | The tool tries again in each run. Delete the row to give the edit up |
 
 To take an edit back, type the old value in `Roads` again. To take a deletion back, delete its row in `Roads_Edits`: the next

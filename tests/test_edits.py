@@ -326,6 +326,8 @@ def test_a_run_that_did_not_finish_leaves_the_roads_in_charge():
     cut = change(3, None, None, C.DELETED)     # the new roads would have had it under this key
     assert D.Edits([gone], [(1, cut, D.PENDING)], applied={gone.key}).back == []
     assert D.Edits([gone], [(1, change(), D.KEPT)], applied={gone.key}).back == [gone]
+    other = gone._replace(key=(7.0, "8", "9", 0))       # its row is gone because the user removed it
+    assert D.Edits([gone, other], [(1, cut, D.PENDING)], applied={gone.key, other.key}).back == [other]
 
 
 @pytest.mark.parametrize("lines, gap", [

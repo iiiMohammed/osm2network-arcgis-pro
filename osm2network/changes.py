@@ -7,7 +7,7 @@ key: https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/network-da
 import json
 import math
 import struct
-from collections import defaultdict
+from collections import Counter, defaultdict
 from itertools import zip_longest
 from typing import NamedTuple, Optional
 
@@ -31,8 +31,8 @@ class Change(NamedTuple):
 
 
 def _values(values):
-    """Clearing a text in the attribute table can leave an empty text where the toolbox writes none."""
-    return tuple(None if v == "" else v for v in values)
+    """The values as the record holds them, see snapshot._plain."""
+    return tuple(None if v is None or v == "" else v if isinstance(v, (int, float, str)) else str(v) for v in values)
 
 
 def leftovers(old, new):
@@ -40,7 +40,7 @@ def leftovers(old, new):
 
     Only rows without their equal so far are held in memory, so a large layer with few changes stays cheap.
     """
-    waiting = defaultdict(list), defaultdict(list)
+    waiting = Counter(), Counter()
     for pair in zip_longest(old, new):
         rows = [row and (row[0], row[1], _values(row[2])) for row in pair]
         if rows[0] == rows[1]:
@@ -48,14 +48,20 @@ def leftovers(old, new):
         for side, row in enumerate(rows):
             if row is None:
                 continue
-            others = waiting[1 - side].get(row[0], [])
-            if row in others:
-                others.remove(row)
-                if not others:
-                    del waiting[1 - side][row[0]]
+            others = waiting[1 - side]
+            if others[row] > 1:
+                others[row] -= 1
+            elif row in others:
+                del others[row]
             else:
-                waiting[side][row[0]].append(row)
-    return tuple([row for rows in side.values() for row in rows] for side in waiting)
+                waiting[side][row] += 1
+    return tuple(list(side.elements()) for side in waiting)
+
+
+def differ(old, new, near=TOLERANCE):
+    """Whether anything was edited in a layer whose rows have no key, such as the barriers or turns."""
+    old, new = leftovers(old, new)
+    return len(old) != len(new) or any(a[2] != b[2] or not _same_line(a[1], b[1], near) for a, b in zip(old, new))
 
 
 def parts(wkb):
@@ -212,7 +218,7 @@ def _length_m(row, fields):
 
 def _values_changed(old, new, fields, kind=VALUE):
     for field, was, now in zip(fields, old[2], new[2]):
-        if was != now and text(was) != text(now):       # the record has a date as text
+        if was != now:
             yield Change(kind, old[0], field, text(was), text(now), new[1], _length_m(old, fields))
 
 

@@ -2,6 +2,7 @@
 import json
 import random
 import struct
+import time
 
 import pytest
 
@@ -147,3 +148,11 @@ def test_a_turned_one_way_street_keeps_its_meaning(oneway, ft, tf, expected):
         found = C.find([((1,), wkb(LINE), ("FT", 5.0, 0.0))], [((1,), wkb(line), (oneway, ft, tf))], fields)
         assert [c.kind for c in found if c.kind != "value"] == kinds
         assert [(c.field, c.mine) for c in found if c.kind == "value"] == expected
+
+
+def test_many_edited_rows_without_a_key_are_compared_quickly():
+    old = [((), b"%d" % i, (i, None)) for i in range(20000)]
+    new = [(key, line, (i, "x")) for key, line, (i, _) in old]
+    start = time.perf_counter()
+    assert C.differ(old, new) and not C.differ(old, old[::-1])
+    assert time.perf_counter() - start < 5

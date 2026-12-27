@@ -547,3 +547,29 @@ def test_a_copy_in_an_enterprise_geodatabase_gets_no_keep_edit(gdb, monkeypatch)
         monkeypatch.setattr(ops, name, MagicMock())
     gdb["make"](STREET)
     assert "keep_edit" not in gdb[ROADS].fields and street(gdb)[0]["name"] == "Mine"
+
+
+def test_a_marked_street_keeps_only_its_edits_after_a_run_without_a_record(gdb):
+    gdb["make"](STREET)
+    street(gdb)[0].update(name="Mine", ref="5", keep_edit=1)
+    gdb["make"](STREET)
+    gdb["ops"]._empty_originals(ROADS)
+    for row in gdb[SAVED].rows:
+        row["state"] = "the run did not finish"
+    street(gdb)[0]["ref"] = "6"
+    gdb["make"](STREET, highway="tertiary", name="Third")
+    row, = street(gdb)
+    assert (row["name"], row["ref"], row["highway"], row["keep_edit"]) == ("Mine", "6", "tertiary", 1)
+    assert saved(gdb, "field", "mine") == [("keep_edit", "1"), ("name", "Mine"), ("ref", "6")]
+
+
+def test_barriers_with_a_picture_are_saved(gdb):
+    ops, points = gdb["ops"], ROADS + "_Barriers"  # noqa: F811
+    gdb["make"](STREET)
+    gdb[points] = fake_gdb.Table([("delay", "DOUBLE"), ("photo", "BLOB")])
+    gdb[points].insert(["delay"], [5.0])
+    ops._empty_originals(ROADS)
+    ops._save_originals(ROADS, None, [], [])
+    assert ops._layers_to_save(ROADS, ops._find_edits(ROADS)) == []
+    gdb[points].rows[0]["photo"] = b"x"
+    assert ops._layers_to_save(ROADS, ops._find_edits(ROADS)) == [(points, True)]

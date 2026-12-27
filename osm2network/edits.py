@@ -223,11 +223,18 @@ def _same_place(key, place, length, ends):
     return place if far <= 1 else None
 
 
-def from_marked(key, length, fields, values, shape=None):
-    """The values of a street with keep_edit in a network that has no record of the original, as edits without an original."""
+def from_marked(key, length, fields, values, shape=None, saved=None):
+    """The values of a street with keep_edit in a network that has no record of the original, as edits without an original.
+
+    saved: {lower-case field: change} of the street in the layer of edits. When a run stopped before it wrote the record, these
+        are the edits of the street. Only what the user changed in them after that run is new.
+    """
     skip = {*KEYS, "length_m", "f_elev", "t_elev"}     # the tool measures and assigns these
-    return [C.Change(C.VALUE, key, f, None, C.text(v), shape, length) for f, v in zip(fields, values)
-            if f not in skip and (v not in (None, "") or f in _CLEARED)]
+    now = [C.Change(C.VALUE, key, f, None, C.text(v), shape, length) for f, v in zip(fields, values) if f not in skip]
+    if saved and KEEP_FIELD in saved:
+        known = [(c, saved[c.field.lower()]) for c in now if c.field.lower() in saved]
+        return [c._replace(original=was.original) for c, was in known if (c.mine or None) != (was.mine or None)]
+    return [c for c in now if c.mine or c.field in _CLEARED]
 
 
 def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=None, near=C.TOLERANCE,
@@ -472,6 +479,11 @@ def _identity(change):
             change.shape if change.kind in (C.ADDED, C.PART) or not all(key) or len(key) < len(KEYS) else None)
 
 
+def _way_and_nodes(change):
+    way, *nodes = map(C.text, change.key[:3])
+    return {("way", way), *(("node", node) for node in nodes)}
+
+
 class Edits(object):
     """The edits found in the roads together with those of earlier runs, and where they go.
 
@@ -490,9 +502,10 @@ class Edits(object):
         listed = {_identity(change) for _, change, _ in rows}
         # a run that stopped before the new roads can have written rows for streets that these roads do not have
         shown = {_identity(c) for c in found}
-        stopped = any(state == PENDING and c.kind == C.DELETED and _identity(c) not in shown for _, c, state in rows)
+        stopped = {place for _, c, state in rows if state == PENDING and c.kind == C.DELETED and _identity(c) not in shown
+                   for place in _way_and_nodes(c)}
         self.back = [c for c in found if c.kind == C.DELETED and c.key in applied and _identity(c) not in listed
-                     and not stopped]
+                     and not stopped & _way_and_nodes(c)]
         found = [c for c in found if c not in self.back] if self.back else found
         now = {_identity(c) for c in found}
         # a line that the user moved earlier says nothing about a street that is deleted now

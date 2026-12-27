@@ -541,6 +541,15 @@ def _nodes_by_way(rows):
     return out
 
 
+def _is_edited(layer, about, saved):
+    """Whether the user edited the barriers or turns since the toolbox recorded them."""
+    names = [f.name for f in _value_fields(about).values()]
+    old, new = Q.differences(saved, [name.lower() for name in names], _rows(layer, names))
+    old, new = ([((), line, values) for _, line, values in rows] for rows in (old, new))
+    return C.differ(old, new, _near(about.spatialReference)) or any(
+        f.type in ("Blob", "Raster") and _has_values(layer, f.name) for f in about.fields)
+
+
 def _changes(layer, about, saved):
     """(edits, keys of streets that were deleted before) in a layer since the toolbox recorded it. about: its description."""
     # the user can have added keep_edit in capitals
@@ -618,6 +627,7 @@ def _find_edits(roads):
     like = roads if exists else path if saved else next(filter(arcpy.Exists, extra_names(roads)), None)
     if not like:
         return None
+    rows = list(_saved_edits(path, like)) if saved else []
     records, recorded, found, applied, own, nodes, unsaved = _records(roads), None, [], (), [], None, []
     if exists:
         _progress("Looking for your own edits in the roads")
@@ -641,6 +651,10 @@ def _find_edits(roads):
         found, applied = _changes(roads, about, recorded)
     elif exists and all(name in fields for name in (*D.KEYS, "length_m", D.KEEP_FIELD)):
         names, way_ends = list(fields), []
+        listed = {}
+        for _, c, _ in rows:
+            if c.kind == C.VALUE and c.field:
+                listed.setdefault(tuple(map(C.text, c.key)), {})[c.field.lower()] = c
         shown = [name if name in E.FIELD_NAMES or name == D.KEEP_FIELD else fields[name].name for name in names]
 
         def nodes():
@@ -649,12 +663,13 @@ def _find_edits(roads):
             way_ends.append([values[names.index(k)] for k in D.KEYS[:3]])
             if values[names.index(D.KEEP_FIELD)] == 1:
                 key = tuple(values[names.index(k)] for k in D.KEYS)
-                found += D.from_marked(key, values[names.index("length_m")], shown, values, bytes(shape or b""))
+                found += D.from_marked(key, values[names.index("length_m")], shown, values, bytes(shape or b""),
+                                       listed.get(tuple(map(C.text, key))))
         if not way_ends:        # emptied by a run that stopped: nothing is known about the old ways
             nodes = None
     lost = {f.name.lower() for f in unsaved}
     found = [c for c in found if (c.field or "").lower() not in lost]
-    edits = D.Edits(found, _saved_edits(path, like) if saved else (), everything=not recorded,
+    edits = D.Edits(found, rows, everything=not recorded,
                     applied=applied if saved else ())
     if edits.back:
         _msg("Streets that you deleted before and whose rows you removed from %s come back: %d" % (path, len(edits.back)))
@@ -751,7 +766,7 @@ def _layers_to_save(roads, edits):
     for layer in filter(arcpy.Exists, extra_names(roads)):
         about = arcpy.Describe(layer)
         recorded = edits.records.get(_record_key(layer, about))
-        if recorded and _changes(layer, about, recorded)[0] or not recorded and edits.exists:
+        if recorded and _is_edited(layer, about, recorded) or not recorded and edits.exists:
             out.append((layer, bool(recorded)))
     return out
 
