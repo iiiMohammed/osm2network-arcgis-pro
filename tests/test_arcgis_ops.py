@@ -194,6 +194,51 @@ def test_recovery_and_final_build_reject_network_build_errors(ops):
     ops._check_build(result, "current")
 
 
+@pytest.mark.parametrize("lines, top, fine", [
+    (["At least one feature in the network dataset should have hierarchy value 1."], [], True),
+    (["Una entidad debe tener el valor 1."], [], True),
+    (["At least one feature in the network dataset should have hierarchy value 1."], [("trunk",)], False),
+    (["At least one feature should have hierarchy value 1.", "Source table [Roads_Barriers], Object ID [3]"], [], False),
+    (["Source table [Roads_Barriers], Object ID [3]: Standalone"], [], False), ([], [], False), (None, [], False)])
+def test_an_area_without_a_motorway_has_no_build_error(ops, monkeypatch, tmp_path, lines, top, fine):
+    log = tmp_path / "BuildErrors_1.txt"
+    if lines is not None:
+        log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    monkeypatch.setattr(ops, "_line_source", lambda _: "roads")
+    ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = top
+    result = MagicMock(messageCount=1)
+    result.getSeverity.return_value = 1
+    result.getMessage.return_value = 'WARNING 030116: Built with some errors.  Error details are at "%s".' % log
+    if fine:
+        ops._check_build(result, "nd")
+    else:
+        with pytest.raises(RuntimeError, match="030116"):
+            ops._check_build(result, "nd")
+
+
+def test_a_stopped_update_leaves_a_way_back(ops, tmp_path):
+    nd = str(tmp_path / "x.gdb" / "OSM" / "OSM_ND")
+    ops.arcpy.Exists.side_effect = lambda path: path != nd
+    assert "Overwrite" in ops.missing_network(nd)
+    (tmp_path / "x_OSM_ND_recovery.xml").write_text("x")
+    assert "x_OSM_ND_recovery.xml" in ops.missing_network(nd)
+    with pytest.raises(RuntimeError, match="x_OSM_ND_recovery.xml"):
+        ops.update_network(nd, "new.osm")
+    ops.arcpy.Exists.side_effect = lambda path: False
+    assert ops.missing_network(nd) is None and ops.missing_network("Network layer") is None
+
+
+@pytest.mark.parametrize("rows, fields, replaced", [(0, (), True), (0, ("osm_id",), True), (1, (), False), (0, ("mine",), False)])
+def test_a_layer_of_a_stopped_import_is_replaced(ops, monkeypatch, rows, fields, replaced):
+    _dataset(ops, monkeypatch, {"Roads_Barriers": fields}, hide=("OSM_ND", "OSM_ND_Junctions"))
+    ops.arcpy.management.GetCount.return_value = [rows]
+    if replaced:
+        assert ops._check_import("x.gdb/OSM/Roads", True)[0][0] == "x.gdb/OSM"
+    else:
+        with pytest.raises(RuntimeError, match="(?i)nothing was changed.*roads_barriers"):
+            ops._check_import("x.gdb/OSM/Roads", True)
+
+
 def test_enterprise_upgrade_requires_owner_and_default(ops, monkeypatch):
     props = SimpleNamespace(user="owner", version="sde.DEFAULT")
     ops.arcpy.Describe.return_value = SimpleNamespace(connectionProperties=props)

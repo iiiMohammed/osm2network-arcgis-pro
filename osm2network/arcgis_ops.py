@@ -3,7 +3,7 @@
 Each public function maps to one geoprocessing tool and can also be called
 from a Python window or a standalone script run with ArcGIS Pro's Python.
 """
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 import datetime
 import json
 import math
@@ -478,6 +478,15 @@ def _own_layers(roads):
     return {_plain(path).lower(): fields for path, fields in marks.items()}
 
 
+def _unfinished(path):
+    """Whether an earlier run was stopped while it made this layer: no rows, and no field that this toolbox does not write."""
+    if int(arcpy.management.GetCount(path)[0]):
+        return False
+    ours = {f[0].lower() for f in (*E.FIELDS, *E.BARRIER_FIELDS, *E.TURN_FIELDS, *G.FIELDS, *G.STREET_FIELDS)} | {"edge_count"}
+    names = [f.name.lower() for f in arcpy.ListFields(path) if not getattr(f, "required", False)]
+    return all(name in ours or re.fullmatch(r"edge\d+(end|fcid|fid|pos)|edge1end", name) for name in names)
+
+
 def _children(fds):
     """(path, name, data type) of everything in a feature dataset.
 
@@ -547,7 +556,8 @@ def _sort_dataset(fds, roads):
     """
     items, made = _dataset_items(fds), _own_layers(roads)
     layers = [name for name, fields in made.items()
-              if name in items and items[name][1] == "FeatureClass" and has_fields(items[name][0], fields)]
+              if name in items and items[name][1] == "FeatureClass"
+              and (has_fields(items[name][0], fields) or _unfinished(items[name][0]))]
     networks, junctions, tied = [], [], [name for name in made if name in items and name not in layers]
     relations, topologies = {}, {}
     for name, (path, kind) in items.items():
@@ -596,7 +606,7 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
     fds = os.path.dirname(roads)
     gdb = os.path.dirname(fds)
     table = signpost_names(roads)[1]        # it is outside the feature dataset
-    remove = [table] if arcpy.Exists(table) and has_fields(table, [f[0] for f in G.STREET_FIELDS]) else []
+    remove = [table] if arcpy.Exists(table) and (has_fields(table, [f[0] for f in G.STREET_FIELDS]) or _unfinished(table)) else []
     if remove and not overwrite:
         raise arcpy.ExecuteError("%s already exists, from an earlier run. Turn on Overwrite or use another geodatabase."
                                  % table)
@@ -919,7 +929,9 @@ def _check_can_empty(fds, sources):
     for source in sources:
         about = arcpy.Describe(source)
         for link in getattr(about, "relationshipClassNames", None) or []:
-            paths = [path for path in (os.path.join(fds, link), os.path.join(os.path.dirname(fds), link)) if arcpy.Exists(path)]
+            gdb = os.path.dirname(fds)
+            paths = [path for path in (os.path.join(folder, link) for folder in (fds, gdb, *_own_datasets(gdb)))
+                     if arcpy.Exists(path)]
             if _plain(link).lower().endswith("__attachrel"):
                 found.append("the attachments of " + _plain(source))
             elif paths and arcpy.Describe(paths[0]).isComposite:
@@ -1179,10 +1191,32 @@ def _upgrade_tables(gdb, use_zone, traffic):
     return zone, profiles
 
 
+def _only_hierarchy_hint(nd, message):
+    """Whether a build warned only that no road has hierarchy 1, as in an area without a motorway.
+
+    Pro gives this hint and real errors in one message, 030116, and names a file with a line for each. An error names
+    its source and Object ID in brackets. The text can be in another language, so the roads decide what a line without
+    them means.
+    """
+    found = re.search(r'"([^"]+\.txt)"', message)
+    try:
+        with open(found.group(1), encoding="utf-8-sig", errors="replace") as f:
+            lines = [line for line in f if line.strip()]
+    except (AttributeError, OSError):
+        return False
+    if len(lines) != 1 or "[" in lines[0]:
+        return False
+    top = "highway IN ('motorway', 'motorway_link', 'trunk', 'trunk_link')"         # level 1 in T.HIERARCHY_PRELOGIC
+    with arcpy.da.SearchCursor(_line_source(nd), ["highway"], top) as rows:
+        return next(iter(rows), None) is None
+
+
 def _check_build(result, nd):
     """The first build precedes turn linking. Check the final build, including recovery."""
     for i in range(result.messageCount):
         if result.getSeverity(i) == 1 and "030116" in result.getMessage(i):
+            if _only_hierarchy_hint(nd, result.getMessage(i)):
+                continue
             raise arcpy.ExecuteError("Network build errors in %s. %s" % (nd, result.getMessage(i)))
 
 
@@ -1386,6 +1420,25 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
             raise
 
 
+def _recovery_file(nd):
+    """Where an update keeps the template of a network in a file geodatabase while the network does not exist."""
+    gdb = os.path.dirname(os.path.dirname(nd))
+    return os.path.join(os.path.dirname(gdb), "%s_%s_recovery.xml" % (os.path.splitext(os.path.basename(gdb))[0], _plain(nd)))
+
+
+def missing_network(nd):
+    """What to do when a network does not exist but its feature dataset does, as after an update that was stopped."""
+    fds = os.path.dirname(nd)
+    if arcpy.Exists(nd) or not os.path.dirname(fds).lower().endswith((".gdb", ".sde")) or not arcpy.Exists(fds):
+        return None
+    text = "The network dataset %s does not exist. An update that was stopped can leave it out. " % nd
+    if os.path.isfile(_recovery_file(nd)):
+        return text + ("Restore it with Create Network Dataset From Template and the template %s, then run the update again."
+                       % _recovery_file(nd))
+    return text + ("Restore it from the backup folder of the upgrade, or run Create OSM Network Dataset with Overwrite "
+                   "Existing Feature Dataset.")
+
+
 def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAULT_PROFILE,
                    urban_density=rules.URBAN_DENSITY_DEFAULT, method=UPDATE_REBUILD, action=ACTION_REFRESH,
                    preview_upgrade=False, target_gdb=None, backup_folder=None):
@@ -1408,6 +1461,9 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         raise arcpy.ExecuteError("Choose an empty Target Geodatabase for the upgraded copy.")
     if not preview_upgrade and action == ACTION_UPGRADE and not backup_folder:
         raise arcpy.ExecuteError("Choose a Backup Folder to upgrade the current network.")
+    missing = missing_network(nd)
+    if missing:
+        raise arcpy.ExecuteError(missing)
     _check_na()
     try:
         t0 = time.time()
@@ -1462,7 +1518,8 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
             _check_rebuild_locks(sources + _existing_signposts(roads), gdb, traffic)
             _check_junctions(fds, nd)
             _check_can_empty(fds, sources)
-            template = os.path.join(tempfile.mkdtemp(prefix="osm2network_"), "network.xml")
+            work = tempfile.mkdtemp(prefix="osm2network_")
+            template = os.path.join(work, "network.xml")
             _progress("Saving the network's template")
             _export_template(nd, template)
             with open(template, encoding="utf-8-sig") as f:
@@ -1475,6 +1532,11 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
                 _check_traffic_source(template, gdb, roads, sources)
             if enterprise:
                 _unregister_versioned(fds)
+            else:
+                try:        # the temp folder can be emptied before the user reads the message
+                    template = shutil.copyfile(template, _recovery_file(nd))
+                except OSError:
+                    _msg("The template of the network stays in " + template)
         try:
             if template:
                 own = _existing_signposts(roads) if signed else []
@@ -1495,9 +1557,15 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
                 arcpy.AddError("The network dataset was removed to reload its roads, which may be incomplete. "
                                "Restore it with Create Network Dataset From Template and the template %s, "
                                "then run the update again" % template)
+            elif template == _recovery_file(nd):
+                with suppress(OSError):
+                    os.remove(template)
             raise
         if template:
-            shutil.rmtree(os.path.dirname(template), ignore_errors=True)
+            shutil.rmtree(work, ignore_errors=True)
+            if template == _recovery_file(nd):
+                with suppress(OSError):
+                    os.remove(template)
 
         _build_replacement(nd, t_fc if has_extras else None, enterprise)
         _msg("Updated in %.1f s" % (time.time() - t0))

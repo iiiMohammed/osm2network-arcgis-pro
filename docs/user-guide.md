@@ -548,6 +548,13 @@ Only roads that a trip uses are watched. How the comparison works and how well i
 
 ### Recover a previous network
 
+**Refresh existing network** removes the network while it writes the new roads. If the run is stopped in that time (ArcGIS
+Pro is closed or the computer restarts), the network is missing and the roads can be incomplete. In a file geodatabase
+the network definition is then in `<geodatabase>_<network>_recovery.xml` beside the geodatabase. Run
+[Create Network Dataset From Template](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/create-network-dataset-from-template.htm)
+with that file and the feature dataset, then run the update again. Or make the network again with **Create OSM
+Network Dataset** and **Overwrite Existing Feature Dataset**. The file is deleted when an update succeeds.
+
 **Upgrade current network** creates a unique subfolder under **Backup Folder** with the
 original network definition (`network.xml`) and a built, verified file geodatabase
 (`recovery.gdb`) before changing the source. XML alone contains no source rows.

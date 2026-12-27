@@ -30,7 +30,8 @@ class Parameter(SimpleNamespace):
 @pytest.fixture
 def dialog(monkeypatch):
     ops = SimpleNamespace(UPDATE_REBUILD="Rebuild", UPDATE_IN_PLACE="In place", ACTION_REFRESH=REFRESH,
-                          ACTION_UPGRADE=UPGRADE, ACTION_COPY=COPY, update_network=Mock())
+                          ACTION_UPGRADE=UPGRADE, ACTION_COPY=COPY, update_network=Mock(),
+                          missing_network=lambda nd: "restore it" if nd == "gone" else None)
     with monkeypatch.context() as patch:
         patch.setitem(sys.modules, "arcpy", SimpleNamespace(Parameter=Parameter))
         patch.setattr(osm2network, "arcgis_ops", ops, raising=False)
@@ -40,6 +41,15 @@ def dialog(monkeypatch):
     params = tool.getParameterInfo()
     params[0].value, params[1].value = "existing", "roads.osm"
     return tool, params, ops.update_network
+
+
+def test_a_network_that_a_stopped_update_left_out_is_explained(dialog):
+    tool, params, _ = dialog
+    tool.updateMessages(params)
+    assert params[0].error is None
+    params[0].value = "gone"
+    tool.updateMessages(params)
+    assert params[0].error == "restore it"
 
 
 def test_refresh_keeps_the_existing_parameter_order_and_defaults(dialog):

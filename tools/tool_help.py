@@ -140,6 +140,9 @@ TOOLS = {
             "changes and blockers in the messages. Clear Preview Upgrade to apply the changes.",
             "Upgrade current network requires a backup folder. The tool checks the backup before "
             "changing the network. Create upgraded copy leaves the original network unchanged.",
+            "Refresh (Rebuild) and Upgrade current network stop before any change when your own data uses the "
+            "network's junctions, or when a layer of the network has attachments, enabled attribute rules or a "
+            "composite relationship class, or belongs to a topology.",
             "Before replacing the current network, stop only services that use it and close maps "
             "and other connections to its sources. If a schema lock remains, check the dataset "
             "named in the message. Keep the data store registered with ArcGIS Server. The tool "
