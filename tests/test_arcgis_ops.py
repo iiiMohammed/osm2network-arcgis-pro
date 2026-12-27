@@ -1097,10 +1097,16 @@ def test_a_build_keeps_the_old_network_when_it_cannot_replace_it(ops, monkeypatc
 @pytest.mark.parametrize("options", [{}, {"preview_upgrade": True}])
 @pytest.mark.parametrize("layer, link, text", [
     ("OSM_ND_Junctions", "Links", "Links"), ("Roads", "Roads__ATTACHREL", "attachments"), ("Roads", None, "Rules"),
-    ("Roads", "Visits", None)])
+    ("Roads", "Visits", None), ("Roads", "Inspections", "Inspections"), ("Roads", "", "attribute rules")])
 def test_an_update_stops_when_user_data_is_in_the_way(ops, monkeypatch, options, layer, link, text):
-    _dataset(ops, monkeypatch, {} if link else {"Rules": SimpleNamespace(dataType="Topology", featureClassNames=["Roads"])})
-    ops.arcpy.Describe("x.gdb/OSM/" + layer).relationshipClassNames = [link] if link else []
+    items = {name: SimpleNamespace(dataType="RelationshipClass", isComposite=name == "Inspections")
+             for name in ("Visits", "Inspections")}
+    if link is None:
+        items["Rules"] = SimpleNamespace(dataType="Topology", featureClassNames=["Roads"])
+    _dataset(ops, monkeypatch, items)
+    about = ops.arcpy.Describe("x.gdb/OSM/" + layer)
+    about.relationshipClassNames = [link] if link else []
+    about.attributeRules = [SimpleNamespace(isEnabled=link == "")]
     ops.arcpy.CheckExtension.return_value = "Available"
     ops.arcpy.management.GetCount.return_value = [1]
     ops.arcpy.ListFields.side_effect = lambda *_: [SimpleNamespace(name=name) for name in ops.E.FIELD_NAMES]

@@ -909,16 +909,26 @@ def _check_junctions(fds, nd):
 
 
 def _check_can_empty(fds, sources):
-    """Stop when an update could not empty its sources: Truncate Table refuses attachments and members of a topology."""
+    """Stop when an update could not empty its sources.
+
+    Truncate Table refuses attachments, composite relationship classes, attribute rules and members of a topology.
+    """
     names = {_plain(source).lower() for source in sources}
     found = [name for path, name, kind in _children(fds) if kind == "Topology"
              and names & {_plain(member).lower() for member in arcpy.Describe(path).featureClassNames}]
     for source in sources:
-        links = getattr(arcpy.Describe(source), "relationshipClassNames", None) or []
-        found += ["the attachments of " + _plain(source) for link in links if _plain(link).lower().endswith("__attachrel")]
+        about = arcpy.Describe(source)
+        for link in getattr(about, "relationshipClassNames", None) or []:
+            paths = [path for path in (os.path.join(fds, link), os.path.join(os.path.dirname(fds), link)) if arcpy.Exists(path)]
+            if _plain(link).lower().endswith("__attachrel"):
+                found.append("the attachments of " + _plain(source))
+            elif paths and arcpy.Describe(paths[0]).isComposite:
+                found.append(link)
+        if any(rule.isEnabled for rule in getattr(about, "attributeRules", None) or []):
+            found.append("the attribute rules of " + _plain(source))
     if found:
-        raise arcpy.ExecuteError("Nothing was changed. The update cannot replace the rows of the network's layers while they "
-                                 "have attachments or belong to a topology: %s. Remove them first, or use Create upgraded copy."
+        raise arcpy.ExecuteError("Nothing was changed. The update cannot replace the rows of the network's layers while your "
+                                 "data depends on them: %s. Remove it first, or use Create upgraded copy."
                                  % ", ".join(sorted(set(found))))
 
 
@@ -1278,7 +1288,7 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
         owns_traffic = _owns_traffic(nd, roads)
         _check_rebuild_locks(sources + _existing_signposts(roads), gdb, owns_traffic, preview)
         _check_junctions(fds, nd)
-        _check_can_empty(fds, sources + _existing_signposts(roads))
+        _check_can_empty(fds, sources)
         if enterprise:
             _check_upgrade_owner(gdb, roads)
             _check_versions(fds, preview)
@@ -1317,6 +1327,8 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
                 upgraded = T.set_signposts(upgraded, _signpost_sources(roads))
         except ValueError as exc:
             raise arcpy.ExecuteError(str(exc)) from exc
+        if signposts is not None and not copy:
+            _check_can_empty(fds, _existing_signposts(roads))
         _msg("Exit signs: " + signs + (" (%d)" % len(signposts) if signposts is not None else ""))
         _msg("RoadClass ferry directions: " + ("add" if xml != ferry_xml else "keep"))
         zone, profiles = _upgrade_tables(gdb, use_zone, traffic)
@@ -1449,12 +1461,14 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         else:
             _check_rebuild_locks(sources + _existing_signposts(roads), gdb, traffic)
             _check_junctions(fds, nd)
-            _check_can_empty(fds, sources + _existing_signposts(roads))
+            _check_can_empty(fds, sources)
             template = os.path.join(tempfile.mkdtemp(prefix="osm2network_"), "network.xml")
             _progress("Saving the network's template")
             _export_template(nd, template)
             with open(template, encoding="utf-8-sig") as f:
                 signed = _owns_signposts(f.read(), roads)
+            if signed:
+                _check_can_empty(fds, _existing_signposts(roads))
             if not signed and not enterprise:
                 _msg("This network has no exit signs from OSM. An upgrade action adds them.")
             if traffic:
