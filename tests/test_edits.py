@@ -391,3 +391,14 @@ def test_a_line_at_one_end_of_a_short_street_does_not_stand_for_it():
     short = C.Change(C.DELETED, (10.0, "1", "4", 0), None, "{}", None, meters((0, 0), (8, 0)))
     for line, found in (((8, 0), (90, 0)), False), (((0, 1), (8, 1)), True):
         assert bool(D._covered([short, C.Change(C.ADDED, (None,) * 4, None, None, "{}", meters(*line))], C.TOLERANCE)) == found
+
+
+def test_a_cleared_time_does_not_make_a_street_free():
+    old, _ = network(STREET)
+    edges, (edit,), *_ = run(STREET, STREET, car_min=None)
+    assert edit.state == D.OPEN and value(edges, "car_min") == value(old, "car_min")
+    assert run(STREET, STREET, car_min=-1.0)[1][0].state == D.OPEN
+    edges, edits, *_ = run(STREET, STREET, car_min=None, car_kph=50.0)
+    assert value(edges, "car_min") == [pytest.approx(value(edges, "length_m")[0] * 0.06 / 50, rel=1e-4)]
+    edges, edits, *_ = run(STREET, STREET, car_min=None, car_ok=0)
+    assert value(edges, "car_min") == [None] and {e.state for e in edits} == {D.KEPT}

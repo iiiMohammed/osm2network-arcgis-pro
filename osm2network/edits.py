@@ -210,10 +210,10 @@ def _same_place(key, place, length, ends):
     return place if far <= 1 else None
 
 
-def from_marked(key, length, fields, values):
+def from_marked(key, length, fields, values, shape=None):
     """The values of a street with keep_edit in a network that has no record of the original, as edits without an original."""
     skip = {*KEYS, "length_m", "f_elev", "t_elev"}     # the tool measures and assigns these
-    return [C.Change(C.VALUE, key, f, None, C.text(v), None, length) for f, v in zip(fields, values)
+    return [C.Change(C.VALUE, key, f, None, C.text(v), shape, length) for f, v in zip(fields, values)
             if f not in skip and (v not in (None, "") or f in _CLEARED)]
 
 
@@ -368,6 +368,10 @@ def _edit(e, asked, keep, original, extra, profile):
         if field == "car_kph" and not (mine and mine > 0):
             continue
         if field in _TIMES:
+            ok = _TIMES[field]
+            is_open = _mine(*asked[ok][0])[1] if ok in asked else values[_AT[ok]]
+            if mine is None and is_open or mine is not None and mine < 0:
+                continue        # the network reads an empty time as 0, so the street would be free
             if len(place[0]) > 1 and not edit.change.length:
                 continue
             same, untouched = (_close(now and now / length, v) for v in (mine, was))
@@ -399,7 +403,7 @@ def _edit(e, asked, keep, original, extra, profile):
     push = values[_AT["highway"]] in rules.BIKE_PUSH_HIGHWAYS
     speeds = {"walk_min": rules.WALK_SPEED, "bike_min": rules.BIKE_PUSH if push else rules.BIKE_SPEED}
     for field, ok in _TIMES.items():
-        if field in asked or ok not in asked and not (field == "car_min" and "car_kph" in asked):
+        if (id(e), field) in done or ok not in asked and not (field == "car_min" and "car_kph" in asked):
             continue
         if not values[_AT[ok]]:
             put(field, None)

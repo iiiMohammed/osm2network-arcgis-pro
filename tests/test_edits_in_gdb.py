@@ -368,3 +368,51 @@ def test_deleted_streets_stay_deleted_in_a_new_dataset_in_degrees(gdb):
 
 def test_the_nodes_of_merged_streets_are_known(gdb):
     assert gdb["ops"]._nodes_by_way([(-7.0, "-3", "4"), (-7.0, "4", None), (None, "x", "")]) == {-7: {-3, 4}, 0: set()}
+
+
+MERGED = [(-17, None, [1, 2, 3, 4]), *SIDES]
+
+
+def test_a_turned_street_of_the_merge_tool_keeps_its_edits(gdb):
+    gdb["make"](MERGED, oneway="yes")
+    row, = street(gdb, -17)
+    row.update(name="Mine", shape=fake_gdb.wkb(C.parts(row["shape"])[0][::-1]))
+    for _ in range(2):
+        gdb["make"](MERGED, oneway="yes")
+        row, = street(gdb, -17)
+        assert (row["name"], row["oneway"]) == ("Mine", "TF")
+
+
+def test_a_marked_street_of_the_merge_tool_is_kept_without_a_record(gdb):
+    gdb["make"](MERGED)
+    del gdb[RECORD]
+    street(gdb, -17)[0].update(name="Mine", keep_edit=1)
+    gdb["make"](MERGED)
+    assert street(gdb, -17)[0]["name"] == "Mine"
+
+
+def test_barriers_are_saved_when_only_the_roads_are_gone(gdb):
+    ops, points = gdb["ops"], ROADS + "_Barriers"  # noqa: F811
+    assert ops._find_edits(ROADS) is None
+    ops._save_edits(ROADS, None)
+    ops.arcpy.AddWarning.assert_not_called()
+    gdb["make"](STREET)
+    gdb[points] = fake_gdb.Table([("delay", "DOUBLE")])
+    gdb[points].insert(["delay"], [5.0])
+    ops._empty_originals(ROADS)
+    ops.arcpy.Describe = lambda path, real=ops.arcpy.Describe: SimpleNamespace(**{**vars(real(path)), "DSID": len(path)})
+    ops._save_originals(ROADS, None, [], [])
+    gdb[points].rows[0]["delay"] = 9.0
+    del gdb[ROADS]
+    ops._save_edits(ROADS, ops._find_edits(ROADS))
+    assert [name for name in gdb if "_Barriers_Edited_" in str(name)]
+
+
+def test_a_network_without_node_fields_gets_no_record(gdb):
+    ops = gdb["ops"]  # noqa: F811
+    gdb["make"](STREET)
+    for name in ("from_node", "to_node", "way_pos"):
+        del gdb[ROADS].fields[name]
+    ops._empty_originals(ROADS)
+    ops._save_originals(ROADS, None, [], [])
+    assert gdb[RECORD].rows == [] and not ops._find_edits(ROADS).recorded

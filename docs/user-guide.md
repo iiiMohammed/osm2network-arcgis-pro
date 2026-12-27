@@ -610,7 +610,8 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
   OpenStreetMap, and so does a turned street without a one-way direction.
 - [Merge Streets With OSM](merge-your-streets.md) numbers the streets of your layer again each time. An edit on such a street
   comes back only when the street has the same number and place in the new file. Otherwise it is `not in the network`.
-- The tool does not take an empty value in a field that the network needs, for example `highway` or `oneway`.
+- The tool does not take an empty value in a field that the network needs, for example `highway` or `oneway`,
+  or the time of a mode that is open.
 - A street that ArcGIS Pro only cut in two, where you [snapped a new street to
   it](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/network-dataset-street-editing.html), is not an edit.
 
@@ -636,7 +637,8 @@ A network from an earlier version has no such record, so nobody can tell its edi
 tool saves its old layers whole, with `_Before_` and the time in their names. To keep streets that you edited in such a network,
 add a short integer field `keep_edit` to its `Roads` first and set it to 1 on them: they keep all their values, also an empty
 name, number (`ref`) or posted speed (`maxspeed_kph`). This needs a network
-that has the fields `from_node`, `to_node` and `way_pos`. **Create upgraded copy** puts the edits of the roads into the copy and leaves the
+that has the fields `from_node`, `to_node` and `way_pos`. In one without them the tool never keeps edits and saves the old
+layers each time: [upgrade it](#choose-an-update-action) first. **Create upgraded copy** puts the edits of the roads into the copy and leaves the
 original network as it is. In an enterprise geodatabase edits are not kept, and the tools warn about it: copy the
 layers yourself first. An upgraded copy that goes from a file geodatabase to an enterprise one gets the edits, but no `Roads_Edits`.
 

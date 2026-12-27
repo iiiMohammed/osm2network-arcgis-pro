@@ -20,6 +20,7 @@ VALUE, PART, SHAPE, ADDED, DELETED = "value", "part", "shape", "added", "deleted
 
 
 class Change(NamedTuple):
+    """shape: the line of the user, or the one from before the edit where only a value changed or the street is gone."""
     kind: str
     key: tuple
     field: Optional[str]
@@ -247,8 +248,7 @@ def find(old, new, fields, near=TOLERANCE):
                        for piece in pieces]
             # what all pieces have is an edit of the whole street. Pro copies the values when it cuts a street
             common = set.intersection(*({(c.field, c.mine) for c in some} for some in changed))
-            line = pieces[0][1] if len(pieces) == 1 else row[1]
-            out += [c._replace(shape=line) for c in changed[0] if (c.field, c.mine) in common]
+            out += [c._replace(shape=row[1]) for c in changed[0] if (c.field, c.mine) in common]
             out += [c._replace(kind=PART) for some in changed for c in some if (c.field, c.mine) not in common]
             for piece in pieces:
                 del found[next(i for i, r in enumerate(found) if r is piece)]
@@ -257,7 +257,10 @@ def find(old, new, fields, near=TOLERANCE):
             out.append(Change(SHAPE, key, None, None, None, new_row[1]))
             if _is_turned(row[1], new_row[1]):
                 new_row = _as_before(row, new_row, fields)
-            out += _values_changed(row, new_row, fields, VALUE if len(left) == len(found) == 1 else PART)
+            if len(left) == len(found) == 1:
+                out += [c._replace(shape=row[1]) for c in _values_changed(row, new_row, fields)]
+            else:
+                out += _values_changed(row, new_row, fields, PART)
         both = min(len(left), len(found))
         out += [Change(DELETED, key, None, _full(row, fields), None, row[1], _length_m(row, fields)) for row in left[both:]]
         now[key] = found[both:]

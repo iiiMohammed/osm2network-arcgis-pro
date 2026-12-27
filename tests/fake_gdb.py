@@ -13,6 +13,13 @@ def wkb(line):
     return struct.pack("<BII", 1, 2, len(line)) + b"".join(struct.pack("<dd", *p) for p in line)
 
 
+class Line(bytes):
+    def projectAs(self, _):
+        (*_, count), size = struct.unpack("<BII", self[:9]), 16
+        ends = (struct.unpack_from("<dd", self, 9 + size * k) for k in (0, count - 1))
+        return SimpleNamespace(**{name: SimpleNamespace(X=x, Y=y) for name, (x, y) in zip(("firstPoint", "lastPoint"), ends)})
+
+
 class Table(object):
     def __init__(self, fields=()):
         self.fields, self.rows, self.next = {"objectid": ("OBJECTID", "OID", None), "shape": ("Shape", "Geometry", None)}, [], 1
@@ -116,7 +123,7 @@ def connect(api):
     tools.TruncateTable = lambda path: tables[path].rows.clear()
     tools.GetCount = lambda path: [str(len(tables[path].rows))]
     api.ListFields, api.Exists = fields, tables.__contains__
-    api.FromWKB = lambda data, _: bytes(data)
+    api.FromWKB = lambda data, _: Line(data)
     api.AsShape = lambda data, _: SimpleNamespace(projectAs=lambda __: SimpleNamespace(WKB=wkb(data["paths"][0])))
     api.Describe = lambda path: SimpleNamespace(
         DSID=1 + sorted(n for n in tables if isinstance(n, str)).index(path),

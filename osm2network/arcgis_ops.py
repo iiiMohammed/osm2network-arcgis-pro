@@ -478,7 +478,9 @@ def _save_originals(roads, edits, edge_list, oids):
                 continue
             about = arcpy.Describe(layer)
             fields = _value_fields(about)
-            if layer == roads and D.KEEP_FIELD not in fields:       # a network of an older version
+            if layer == roads and not all(name in fields for name in D.KEYS):
+                continue        # a network of an older version, whose streets cannot be found again
+            if layer == roads and D.KEEP_FIELD not in fields:
                 _add_fields(roads, KEEP_FIELDS)
             names = [f.name for f in fields.values()]
             rows = _rows(layer, names)
@@ -603,13 +605,13 @@ def _find_edits(roads):
         return None
     path, exists = _edits_layer(roads), arcpy.Exists(roads)
     saved = arcpy.Exists(path) and _is_edits_layer(path)
-    if not exists and not saved:
+    like = roads if exists else path if saved else next(filter(arcpy.Exists, extra_names(roads)), None)
+    if not like:
         return None
-    like = roads if exists else path
-    records, recorded, found, applied, own, nodes = {}, None, [], (), [], None
+    records, recorded, found, applied, own, nodes = _records(roads), None, [], (), [], None
     if exists:
         _progress("Looking for your own edits in the roads")
-        about, records = arcpy.Describe(roads), _records(roads)
+        about = arcpy.Describe(roads)
         fields, recorded = _value_fields(about), records.get(_record_key(roads, about))
         own = [[f.name, _FIELD_TYPES[f.type], f.aliasName, f.length, "" if f.defaultValue is None else f.defaultValue,
                 f.domain or ""]
@@ -631,11 +633,11 @@ def _find_edits(roads):
 
         def nodes():
             return _nodes_by_way(ends)
-        for _, _, *values in _rows(roads, [fields[name].name for name in names]):
+        for _, shape, *values in _rows(roads, [fields[name].name for name in names]):
             ends.append([values[names.index(k)] for k in D.KEYS[:3]])
             if values[names.index(D.KEEP_FIELD)] == 1:
                 key = tuple(values[names.index(k)] for k in D.KEYS)
-                found += D.from_marked(key, values[names.index("length_m")], names, values)
+                found += D.from_marked(key, values[names.index("length_m")], names, values, bytes(shape or b""))
     edits = D.Edits(found, _saved_edits(path, like) if saved else (), everything=not recorded,
                     applied=applied if saved else ())
     if edits.back:
@@ -724,7 +726,8 @@ def _save_edits(roads, edits):
     gets a full copy of all its layers.
     """
     if edits is None:       # see _find_edits
-        _warn_enterprise(roads)
+        if _is_enterprise(roads):
+            _warn_enterprise(roads)
         return
     gdb, saved = os.path.dirname(os.path.dirname(roads)), []
     for layer in (roads, *extra_names(roads)):
@@ -745,7 +748,8 @@ def _save_edits(roads, edits):
     _write_edits(roads, edits)
     if not edits.recorded and edits.exists:
         arcpy.AddWarning("This network has no record of the original roads, so the tool cannot tell which values you edited. "
-                         "Only streets with 1 in the field keep_edit keep theirs. The old layers are saved in: "
+                         "Only streets with 1 in the field keep_edit keep theirs, and only in a network that has the "
+                         "fields from_node, to_node and way_pos: upgrade an older one. The old layers are saved in: "
                          + ", ".join(saved))
     elif saved:
         arcpy.AddWarning("Your edits of barriers and turns are not in the new network. The edited layers are saved in: "
