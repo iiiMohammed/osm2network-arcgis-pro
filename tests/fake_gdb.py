@@ -121,6 +121,6 @@ def connect(api):
     api.Describe = lambda path: SimpleNamespace(
         DSID=1 + sorted(n for n in tables if isinstance(n, str)).index(path),
         dataType="FeatureDataset" if tables.get(path) is None else "FeatureClass", spatialReference=SR, OIDFieldName="OBJECTID",
-        shapeFieldName="Shape")
+        shapeFieldName="Shape", fields=fields(path) if tables.get(path) else ())
     api.EnvManager = MagicMock()
     return tables

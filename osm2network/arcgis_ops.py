@@ -389,7 +389,7 @@ def _new_roads_fc(fds, name, spatial_ref, own=()):
     """own: the fields that the user added to the old roads, as rows for the Add Fields tool."""
     arcpy.management.CreateFeatureclass(fds, name, "POLYLINE", spatial_reference=spatial_ref)
     path = os.path.join(fds, name)
-    _add_fields(path, E.FIELDS)
+    _add_fields(path, E.FIELDS + ([] if _is_enterprise(os.path.dirname(fds)) else KEEP_FIELDS))
     if own:
         arcpy.management.AddFields(path, [list(field) for field in own])
     return path
@@ -417,16 +417,19 @@ def _originals(roads):
     return [path] if arcpy.Exists(path) and has_fields(path, [f[0] for f in ORIGINAL_FIELDS]) else []
 
 
-def _recorded(roads, layer):
-    """The recorded blocks of a layer. None for another layer with the same name, for example from an older version."""
-    if not arcpy.Exists(layer) or not _originals(roads):
-        return None
-    parts, me = {}, (os.path.basename(layer).lower(), int(arcpy.Describe(layer).DSID))
-    with arcpy.da.SearchCursor(original_name(roads), [f[0] for f in ORIGINAL_FIELDS], "layer = '%s'" % me[0]) as cursor:
-        for name, dataset, part, data in cursor:
-            if (name, dataset) == me:
-                parts[part] = bytes(data)
-    return [parts[k] for k in sorted(parts)] or None
+def _records(roads):
+    """{(layer, dataset): recorded blocks} of the layers that go with the roads."""
+    parts = {}
+    for path in _originals(roads):
+        with arcpy.da.SearchCursor(path, [f[0] for f in ORIGINAL_FIELDS]) as cursor:
+            for name, dataset, part, data in cursor:
+                parts.setdefault((name, dataset), {})[part] = bytes(data)
+    return {key: [some[k] for k in sorted(some)] for key, some in parts.items()}
+
+
+def _record_key(layer, about):
+    """With the id of the dataset: another layer with the same name has no record, for example one of an older version."""
+    return os.path.basename(layer).lower(), int(about.DSID)
 
 
 def _copy_layer(source, target):
@@ -444,26 +447,27 @@ def _save_originals(roads, edits=None):
 
     The roads hold the edits already. The record gets the values of OSM there, so it shows the same edits next time.
     """
-    if _is_enterprise(roads):
-        return
-    if not has_fields(roads, [D.KEEP_FIELD]):
-        _add_fields(roads, KEEP_FIELDS)
-    _progress("Recording the original roads, to find your edits later")
-    _delete_originals(roads)
     path = original_name(roads)
-    arcpy.management.CreateTable(*os.path.split(path))
-    _add_fields(path, ORIGINAL_FIELDS)
+    if _is_enterprise(os.path.dirname(path)):
+        return
+    _progress("Recording the original roads, to find your edits later")
+    if not arcpy.Exists(path):
+        arcpy.management.CreateTable(*os.path.split(path))
+        _add_fields(path, ORIGINAL_FIELDS)
     with arcpy.da.InsertCursor(path, [f[0] for f in ORIGINAL_FIELDS]) as cursor:
         for layer in (roads, *extra_names(roads)):
-            if arcpy.Exists(layer):
-                names = [f.name for f in _value_fields(layer).values()]
-                rows = _rows(layer, names)
-                if layer == roads and edits:
-                    rows = _without_edits(rows, names, edits, arcpy.Describe(roads).spatialReference)
-                blocks = Q.blocks([name.lower() for name in names], rows)
-                about = os.path.basename(layer).lower(), int(arcpy.Describe(layer).DSID)
-                for part, data in enumerate(blocks):
-                    cursor.insertRow([*about, part, data])
+            if not arcpy.Exists(layer):
+                continue
+            about = arcpy.Describe(layer)
+            fields = _value_fields(about)
+            if layer == roads and D.KEEP_FIELD not in fields:       # a network of an older version
+                _add_fields(roads, KEEP_FIELDS)
+            names = [f.name for f in fields.values()]
+            rows = _rows(layer, names)
+            if layer == roads and edits:
+                rows = _without_edits(rows, names, edits, about.spatialReference)
+            for part, data in enumerate(Q.blocks([name.lower() for name in names], rows)):
+                cursor.insertRow([*_record_key(layer, about), part, data])
 
 
 def _without_edits(rows, names, edits, spatial_ref):
@@ -483,10 +487,10 @@ def _without_edits(rows, names, edits, spatial_ref):
         yield (_DELETED, line.projectAs(spatial_ref).WKB, *(known.get(name) for name in names))
 
 
-def _delete_originals(roads):
+def _empty_originals(roads):
     """The record must go before the roads: one that belongs to other roads would show edits nobody made."""
     for path in _originals(roads):
-        arcpy.management.Delete(path)
+        arcpy.management.TruncateTable(path)
 
 
 def _rows(layer, names):
@@ -495,9 +499,9 @@ def _rows(layer, names):
         yield from cursor
 
 
-def _changes(layer, saved):
-    """The edits in a layer since the toolbox recorded it."""
-    names = [f.name for f in _value_fields(layer).values()]
+def _changes(layer, about, saved):
+    """The edits in a layer since the toolbox recorded it. about: what Describe says about the layer."""
+    names = [f.name for f in _value_fields(about).values()]
     lower = [name.lower() for name in names]
     keys = [lower.index(name) for name in D.KEYS if name in lower]
     old, new = ([(tuple(values[k] for k in keys), line, values) for line, values in rows]
@@ -505,14 +509,13 @@ def _changes(layer, saved):
     return C.find(old, new, names)
 
 
-def _value_fields(path):
-    """{lower-case name: field} of the fields whose values can be compared and written again."""
-    about = arcpy.Describe(path)
+def _value_fields(about):
+    """{lower-case name: field} of the fields of a described layer whose values can be compared and written again."""
     # ArcGIS fills these itself, the last four when editor tracking is on
     skip = {str(getattr(about, kind + "FieldName", "")).lower()
             for kind in ("OID", "shape", "length", "area", "creator", "createdAt", "editor", "editedAt")}
     # Update By Geometry fills the edges of a turn after the copy was made
-    return {f.name.lower(): f for f in arcpy.ListFields(path)
+    return {f.name.lower(): f for f in about.fields
             if f.name.lower() not in skip and f.type not in ("OID", "Geometry", "Blob", "Raster", "GlobalID")
             and not re.fullmatch(r"edge\d*(end|fcid|fid|pos)", f.name.lower())}
 
@@ -556,21 +559,22 @@ def _find_edits(roads):
     Returns D.Edits, or None when there can be none. A network without a record, from an older version, cannot show
     which values are edits. There a street with 1 in the field keep_edit keeps all its values.
     """
-    if _is_enterprise(roads):
+    if _is_enterprise(os.path.dirname(os.path.dirname(roads))):
         return None
     path, exists = _edits_layer(roads), arcpy.Exists(roads)
     saved = arcpy.Exists(path) and _is_edits_layer(path)
     if not exists and not saved:
         return None
-    recorded, found, own = _recorded(roads, roads), [], []
+    records, recorded, found, own = {}, None, [], []
     if exists:
         _progress("Looking for your own edits in the roads")
-        fields = _value_fields(roads)
+        about, records = arcpy.Describe(roads), _records(roads)
+        fields, recorded = _value_fields(about), records.get(_record_key(roads, about))
         own = [[f.name, _FIELD_TYPES[f.type], f.aliasName, f.length, f.defaultValue or "", f.domain or ""]
                for name, f in fields.items()
                if name not in E.FIELD_NAMES and name != D.KEEP_FIELD and f.type in _FIELD_TYPES]
     if recorded:
-        found = _changes(roads, recorded)
+        found = _changes(roads, about, recorded)
     elif exists and all(name in fields for name in (*D.KEYS, "length_m", D.KEEP_FIELD)):
         names = list(fields)
         for _, _, *values in _rows(roads, [fields[name].name for name in names]):
@@ -578,7 +582,7 @@ def _find_edits(roads):
                 key = tuple(values[names.index(k)] for k in D.KEYS)
                 found += D.from_marked(key, values[names.index("length_m")], names, values)
     edits = D.Edits(found, _saved_edits(path, roads if exists else path) if saved else (), everything=not recorded)
-    edits.own = own
+    edits.exists, edits.own, edits.records = exists, own, records
     return edits
 
 
@@ -641,19 +645,26 @@ def _save_edits(roads, edits):
     Edited barriers and turns are saved as a full copy of their layer. A network without a record, from an older version,
     gets a full copy of all its layers.
     """
-    if not arcpy.Exists(roads):
-        return
-    if _is_enterprise(roads):
+    if edits is None:       # see _find_edits
         arcpy.AddWarning("Edits that you made by hand in %s and its barriers and turns are not saved in an enterprise "
                          "geodatabase." % roads)
         return
     gdb, saved = os.path.dirname(os.path.dirname(roads)), []
+    if not edits.exists:
+        _write_edits(roads, edits)
+        return
     for layer in (roads, *extra_names(roads)):
-        if not arcpy.Exists(layer):
+        if layer == roads:
+            if edits.recorded:
+                continue        # its edits are known already
+            recorded = None
+        elif arcpy.Exists(layer):
+            about = arcpy.Describe(layer)
+            recorded = edits.records.get(_record_key(layer, about))
+            if recorded and not _changes(layer, about, recorded):
+                continue
+        else:
             continue
-        recorded = edits.recorded if layer == roads else _recorded(roads, layer)
-        if recorded and (layer == roads or not _changes(layer, recorded)):
-            continue        # the edits of the roads are known already
         copy = _new_table_name(gdb, os.path.basename(layer) + ("_Edited" if recorded else "_Before"))
         _copy_layer(layer, copy)
         saved.append(copy)
@@ -682,11 +693,11 @@ def _typed(value, kind):
 def _write_own_fields(roads, edits, edge_list, oids):
     """Write the values of the fields that the user added."""
     names = sorted({name for values in edits.extra.values() for name in values})
-    have = _value_fields(roads)
+    have = _value_fields(arcpy.Describe(roads))
     lost = [name for name in names if name.lower() not in have]
     if lost:        # the old roads were gone, for example after a run that was stopped
         _add_fields(roads, [(name, "TEXT", 32000, None) for name in lost])
-        have = _value_fields(roads)
+        have = _value_fields(arcpy.Describe(roads))
     rows, unfit = {}, set()
     for e, oid in zip(edge_list, oids):
         for name, value in edits.extra.get(id(e), {}).items():
@@ -713,7 +724,7 @@ def _write_states(path, edits):
 
 def _finish_edits(roads, edits, edge_list, oids):
     """Write the fields that the user added, and in the layer of edits what became of each edit."""
-    if not edits or not edits.edits or _is_enterprise(roads):
+    if not edits or not edits.edits:
         return
     if edits.extra:
         _write_own_fields(roads, edits, edge_list, oids)
@@ -1064,7 +1075,7 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
     _ensure_gdb(gdb)
     if remove:
         _save_edits(roads, edits)
-        _delete_originals(roads)
+    _empty_originals(roads)
     if networks:
         _msg("Deleted with the old roads, because they are built on them alone: " + ", ".join(sorted(networks)))
     for path in remove:
@@ -1701,7 +1712,7 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
                     _unregister_versioned(fds)
                 own = _existing_signposts(roads) if signposts is not None else []
                 _save_edits(roads, edits)
-                _delete_originals(roads)
+                _empty_originals(roads)
                 oids = _replace_without_network(nd, gdb, sources + own, edges, roads, owns_traffic, extend=extend)
                 _widen_turns(t_fc, capacity)
                 _load_extras(roads, barriers, turns, sr, replace=True)
@@ -1814,7 +1825,7 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
                 _unregister_versioned(fds)
         try:
             if template:
-                _delete_originals(roads)
+                _empty_originals(roads)
                 own = _existing_signposts(roads) if signed else []
                 oids = _replace_without_network(nd, gdb, sources + own, edge_list, roads, traffic)
                 if has_extras:

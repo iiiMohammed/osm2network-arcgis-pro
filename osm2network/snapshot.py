@@ -27,30 +27,36 @@ def _numbers(column):
     if not isinstance(next((v for v in column if v is not None), 0), (int, float)):
         return None
     try:
-        out = np.array([np.nan if v is None else v for v in column])
-    except (OverflowError, ValueError):
+        out = np.array(column, np.float64)      # None becomes NaN
+    except (OverflowError, ValueError, TypeError):
         return None
-    if out.dtype.kind not in "iuf" and len(out):
-        return None
-    out = out.astype(np.float64)
-    if np.isnan(out).sum() != sum(v is None for v in column) or (np.abs(out[~np.isnan(out)]) > _EXACT).any():
+    if np.isnan(out).sum() != column.count(None) or (np.abs(out[~np.isnan(out)]) > _EXACT).any():
         return None
     return out
+
+
+def _sizes(lines):
+    return np.array([len(s or b"") for s in lines], np.uint32)
+
+
+def _codes(column, index):
+    """The place of each value of the column in the index, -1 for a value that is not in it."""
+    places = {v: index.get(_plain(v), -1) for v in dict.fromkeys(column)}
+    return np.array(list(map(places.__getitem__, column)), np.int64)
 
 
 def pack(names, rows):
     """bytes of the rows (id, line as WKB, *values)."""
     ids, lines, *columns = zip(*rows) if rows else [()] * (len(names) + 2)
-    parts, kinds = [np.array(ids, np.int64).tobytes(), np.array([len(s or b"") for s in lines], np.uint32).tobytes(),
-                    b"".join(bytes(s or b"") for s in lines)], []
+    parts, kinds = [np.array(ids, np.int64).tobytes(), _sizes(lines).tobytes(), b"".join(s or b"" for s in lines)], []
     for column in columns:
         numbers = _numbers(column)
         if numbers is not None:
             parts.append(numbers.tobytes())
             kinds.append(None)
             continue
-        index = {}
-        parts.append(np.array([index.setdefault(_plain(v), len(index)) for v in column], np.uint32).tobytes())
+        index = {v: k for k, v in enumerate(dict.fromkeys(map(_plain, dict.fromkeys(column))))}
+        parts.append(_codes(column, index).astype(np.uint32).tobytes())
         kinds.append(list(index))
     parts = [zlib.compress(part, 1) for part in parts]
     head = zlib.compress(json.dumps({"names": list(names), "kinds": kinds, "sizes": [len(p) for p in parts]}).encode(), 1)
@@ -103,9 +109,11 @@ class Block(object):
                 differs |= (old[mine] != new[other]) & ~(np.isnan(old[mine]) & np.isnan(new[other]))
                 continue
             else:
-                index = {v: k for k, v in enumerate(kind)}
-                new = np.array([index.get(_plain(v), -1) for v in column], np.int64)
+                new = _codes(column, {v: k for k, v in enumerate(kind)})
             differs |= old[mine] != new[other]
+        if (len(ids) == len(self.ids) == len(mine) and (np.diff(self._ends) == _sizes(lines)).all()
+                and self._lines == b"".join(s or b"" for s in lines)):
+            return np.flatnonzero(differs).tolist(), np.flatnonzero(differs).tolist()
         same = [self._lines[self._ends[i]:self._ends[i + 1]] == (lines[k] or b"") for i, k in zip(mine, other)]
         differs |= ~np.array(same, bool)
         return (np.setdiff1d(np.arange(len(self.ids)), mine[~differs]).tolist(),

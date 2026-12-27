@@ -220,6 +220,12 @@ def _network(*edges, junctions=(), turns=(), zone="", signs=None, traffic=None):
         historicalTrafficData=SimpleNamespace(profilesTableName=traffic, joinTableName="Join"))
 
 
+class _Field(str):
+    """A text field, which is also its name."""
+    type, length, defaultValue, domain = "String", 9, None, ""
+    name = aliasName = property(str)
+
+
 def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(), enterprise=False, owner="", busy=None):
     """A geodatabase with a network of this toolbox in x.gdb/OSM. items: {name: a description or fields} on top of it."""
     network = _network("Roads", junctions=["Roads_Barriers"], turns=["Roads_Turns"], signs="Roads_Signposts")
@@ -245,9 +251,14 @@ def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(),
     if owner:       # listed by the qualified name, found by both
         about.update({path.replace("/OSM", "/%sOSM" % owner, 1): what for path, what in list(about.items())})
     monkeypatch.setattr(ops, "_check_versions", MagicMock())
-    ops.arcpy.Describe.side_effect = about.__getitem__
-    ops.arcpy.ListFields.side_effect = lambda path: [
-        SimpleNamespace(name=n, type="String", aliasName=n, length=9, defaultValue=None, domain="") for n in about[path].fields]
+
+    def describe(path):
+        what = about[path]
+        if hasattr(what, "fields"):
+            what.fields, what.DSID = [_Field(name) for name in what.fields], 1
+        return what
+    ops.arcpy.Describe.side_effect = describe
+    ops.arcpy.ListFields.side_effect = lambda path: [_Field(name) for name in about[path].fields]
     ops.arcpy.ListFeatureClasses.return_value = [n for n in found if about["x.gdb/OSM/" + n].dataType == "FeatureClass"]
     monkeypatch.setattr(ops, "_is_enterprise", lambda _: enterprise)
 
@@ -1342,7 +1353,9 @@ def test_the_record_of_the_roads_goes_before_them(ops, monkeypatch):
     monkeypatch.setattr(ops, "_save_edits", MagicMock())
     monkeypatch.setattr(ops, "_find_edits", MagicMock())
     monkeypatch.setattr(ops, "_originals", lambda _: ["x.gdb/Roads_Original"])
-    assert _import(ops, monkeypatch)[0][0] == "x.gdb/Roads_Original"
+    ops.arcpy.management.TruncateTable.side_effect = lambda path: ops.arcpy.management.Delete.assert_not_called()
+    _import(ops, monkeypatch)
+    ops.arcpy.management.TruncateTable.assert_called_once_with("x.gdb/Roads_Original")
 
 
 @pytest.mark.parametrize("name", ["Roads_Edits", "Roads_Original"])

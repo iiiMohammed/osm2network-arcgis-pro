@@ -72,6 +72,8 @@ def instrument():
     timed(ops, "_find_edits", "find the user's edits")
     timed(ops, "_save_edits", "save the user's edits, compare barriers and turns")
     timed(ops, "_save_originals", "record the original roads")
+    for name in ("Describe", "Exists", "ListFields"):
+        timed(arcpy, name, "every arcpy." + name)
     timed(ops, "_finish_edits", "report the user's edits")
     timed(ops, "_export_template", "export base template")
     timed(ops, "_time_zone_table", "time zone table")

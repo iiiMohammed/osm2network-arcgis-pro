@@ -302,7 +302,9 @@ class Edits(object):
         self.changes = list(found) + [change for _, change in again]
         self._oids = [None] * len(found) + [oid for oid, _ in again]
         self.edges, self.edits, self.original, self.removed, self.extra = [], [], {}, [], {}
-        self.own, self.recorded = [], not everything        # own: the fields that the user added
+        self.recorded = not everything
+        # whether the roads are there, the fields that the user added, and the records of all layers
+        self.exists, self.own, self.records = True, [], {}
 
     def apply(self, edges, ways, profile=rules.DEFAULT_PROFILE):
         edges, self.edits, self.original, self.removed, self.extra = apply(edges, ways, self.changes, profile)
