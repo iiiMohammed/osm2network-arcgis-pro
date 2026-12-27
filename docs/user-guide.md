@@ -553,7 +553,9 @@ Pro is closed or the computer restarts), the network is missing and the roads ca
 the network definition is then in `<geodatabase>_<network>_recovery.xml` beside the geodatabase. Run
 [Create Network Dataset From Template](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/create-network-dataset-from-template.htm)
 with that file and the feature dataset, then run the update again. Or make the network again with **Create OSM
-Network Dataset** and **Overwrite Existing Feature Dataset**. The file is deleted when an update succeeds.
+Network Dataset** and **Overwrite Existing Feature Dataset**. The file is deleted when one of them succeeds. If ArcGIS Pro cannot
+replace the damaged feature dataset (ERROR 000317, 000582 or 030168), copy your own layers to a new geodatabase and create the
+network there.
 
 **Upgrade current network** creates a unique subfolder under **Backup Folder** with the
 original network definition (`network.xml`) and a built, verified file geodatabase

@@ -220,10 +220,15 @@ def test_a_stopped_update_leaves_a_way_back(ops, tmp_path):
     nd = str(tmp_path / "x.gdb" / "OSM" / "OSM_ND")
     ops.arcpy.Exists.side_effect = lambda path: path != nd
     assert "Overwrite" in ops.missing_network(nd)
-    (tmp_path / "x_OSM_ND_recovery.xml").write_text("x")
+    (tmp_path / "x_OSM_ND_recovery.xml").write_text("a file of the user")
+    ops._drop_recovery(nd)
+    assert "recovery.xml" not in ops.missing_network(nd) and (tmp_path / "x_OSM_ND_recovery.xml").exists()
+    (tmp_path / "x_OSM_ND_recovery.xml").write_text("<EvaluatedNetworkAttributes/>")
     assert "x_OSM_ND_recovery.xml" in ops.missing_network(nd)
     with pytest.raises(RuntimeError, match="x_OSM_ND_recovery.xml"):
         ops.update_network(nd, "new.osm")
+    ops._drop_recovery(nd)
+    assert not (tmp_path / "x_OSM_ND_recovery.xml").exists()
     ops.arcpy.Exists.side_effect = lambda path: False
     assert ops.missing_network(nd) is None and ops.missing_network("Network layer") is None
 
@@ -237,6 +242,17 @@ def test_a_layer_of_a_stopped_import_is_replaced(ops, monkeypatch, rows, fields,
     else:
         with pytest.raises(RuntimeError, match="(?i)nothing was changed.*roads_barriers"):
             ops._check_import("x.gdb/OSM/Roads", True)
+
+
+@pytest.mark.parametrize("rows, gone", [(0, True), (3, False)])
+def test_junctions_without_a_network_are_replaced_when_empty(ops, monkeypatch, rows, gone):
+    _dataset(ops, monkeypatch, {"Mine": ("name",)}, hide=("OSM_ND",))
+    ops.arcpy.management.GetCount.return_value = [rows]
+    if gone:
+        assert "x.gdb/OSM/OSM_ND_Junctions" in ops._check_import("x.gdb/OSM/Roads", True, network_name="OSM_ND")[0]
+    else:
+        with pytest.raises(RuntimeError, match="OSM_ND_Junctions already exists"):
+            ops._check_import("x.gdb/OSM/Roads", True, network_name="OSM_ND")
 
 
 def test_enterprise_upgrade_requires_owner_and_default(ops, monkeypatch):
