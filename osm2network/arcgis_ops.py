@@ -618,7 +618,7 @@ def _find_edits(roads):
     like = roads if exists else path if saved else next(filter(arcpy.Exists, extra_names(roads)), None)
     if not like:
         return None
-    records, recorded, found, applied, own, nodes = _records(roads), None, [], (), [], None
+    records, recorded, found, applied, own, nodes, unsaved = _records(roads), None, [], (), [], None, []
     if exists:
         _progress("Looking for your own edits in the roads")
         about = arcpy.Describe(roads)
@@ -627,6 +627,7 @@ def _find_edits(roads):
                 f.domain or ""]
                for name, f in fields.items()
                if name not in E.FIELD_NAMES and name != D.KEEP_FIELD and f.type in _FIELD_TYPES]
+        unsaved = [f for f in about.fields if f.type not in (*_FIELD_TYPES, "OID", "Geometry", "GlobalID")]
         if recorded and all(name in Q.Block(recorded[0]).names for name in D.KEYS):
             blocks = recorded
 
@@ -651,6 +652,8 @@ def _find_edits(roads):
                 found += D.from_marked(key, values[names.index("length_m")], shown, values, bytes(shape or b""))
         if not way_ends:        # emptied by a run that stopped: nothing is known about the old ways
             nodes = None
+    lost = {f.name.lower() for f in unsaved}
+    found = [c for c in found if (c.field or "").lower() not in lost]
     edits = D.Edits(found, _saved_edits(path, like) if saved else (), everything=not recorded,
                     applied=applied if saved else ())
     if edits.back:
@@ -660,7 +663,7 @@ def _find_edits(roads):
         with arcpy.da.SearchCursor(path, ["field", "definition"]) as cursor:
             edits.definitions = {field.lower(): text for field, text in cursor if field and text}
     if exists:
-        edits.unsaved = [f.name for f in about.fields if f.type in ("Blob", "Raster") and _has_values(roads, f.name)]
+        edits.unsaved = [f.name for f in unsaved if _has_values(roads, f.name)]
     edits.reference = reference = arcpy.Describe(like).spatialReference
     edits.near = _near(reference)
     if nodes:
@@ -822,6 +825,8 @@ def _write_own_fields(roads, edits, edge_list, oids):
     """Write the values of the fields that the user added."""
     names = sorted({name for values in edits.extra.values() for name in values}, key=str.lower)
     have = _value_fields(arcpy.Describe(roads))
+    if D.KEEP_FIELD not in have:        # an enterprise geodatabase has no use for it
+        names = [name for name in names if name != D.KEEP_FIELD]
     lost = [name for name in names if name.lower() not in have]
     if lost:        # the old roads were gone, for example after a run that was stopped
         domains = {domain.name for domain in arcpy.da.ListDomains(os.path.dirname(os.path.dirname(roads)))}

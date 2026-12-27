@@ -461,12 +461,13 @@ def test_a_deletion_does_not_move_after_a_run_that_emptied_the_roads(gdb, monkey
     assert len(street(gdb, 11)) == 1 and saved(gdb, "state") == [("not in the network",)]
 
 
-def test_values_that_cannot_be_put_back_are_saved_with_the_layer(gdb):
+@pytest.mark.parametrize("kind", ("BLOB", "TIMESTAMPOFFSET"))
+def test_values_that_cannot_be_put_back_are_saved_with_the_layer(gdb, kind):
     gdb["make"](STREET)
-    gdb[ROADS].add("photo", "BLOB")
+    gdb[ROADS].add("photo", kind)
     gdb["make"](STREET)
     assert not any("_Before_" in str(name) for name in gdb)
-    gdb[ROADS].add("photo", "BLOB")
+    gdb[ROADS].add("photo", kind)
     street(gdb)[0]["photo"] = b"x"
     gdb["make"](STREET)
     assert [name for name in gdb if "Roads_Before_" in str(name)]
@@ -532,3 +533,17 @@ def test_an_upgraded_copy_of_an_enterprise_network_warns_about_all_edits(gdb, mo
     monkeypatch.setattr(ops, "_is_enterprise", lambda _: True)
     ops._warn_copy(ROADS, ops._find_edits(ROADS))
     assert "enterprise" in ops.arcpy.AddWarning.call_args.args[0]
+
+
+def test_a_copy_in_an_enterprise_geodatabase_gets_no_keep_edit(gdb, monkeypatch):
+    ops = gdb["ops"]  # noqa: F811
+    gdb["make"](STREET)
+    street(gdb)[0].update(name="Mine", keep_edit=1)
+    found = ops._find_edits(ROADS)
+    del gdb[ROADS]
+    monkeypatch.setattr(ops, "_is_enterprise", lambda _: True)
+    monkeypatch.setattr(ops, "_find_edits", lambda _: found)
+    for name in ("_save_edits", "_finish_edits"):
+        monkeypatch.setattr(ops, name, MagicMock())
+    gdb["make"](STREET)
+    assert "keep_edit" not in gdb[ROADS].fields and street(gdb)[0]["name"] == "Mine"

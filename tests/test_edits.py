@@ -1,4 +1,6 @@
 """The edits of a user in new OSM data, without ArcGIS."""
+import datetime
+
 import fake_gdb
 import pytest
 
@@ -461,3 +463,16 @@ def test_a_time_that_osm_took_over_is_not_an_edit_any_more():
 def test_the_case_of_a_field_name_does_not_make_another_edit():
     found = D.Edits([change(field="checked", mine="4")], [(1, change(field="Checked", mine="3"), D.PENDING)], everything=True)
     assert [(c.field, c.mine) for c in found.changes] == [("checked", "4")] and found.old_rows == [1]
+
+
+def test_a_street_that_the_user_opens_keeps_to_its_speed_limit():
+    closed = [(10, {"highway": "residential", "motor_vehicle": "no", "maxspeed": "10"}, [1, 2, 3, 4]), *SIDES]
+    assert value(run(closed, closed, car_ok=1)[0], "car_kph") == [8.0]
+    assert value(run(closed, closed, car_ok=1, maxspeed_kph=20.0)[0], "car_kph") == [16.0]
+    assert value(run(closed, closed, car_ok=1, maxspeed_kph=None)[0], "car_kph") == [25.0]
+
+
+def test_a_date_in_the_record_is_the_same_as_in_the_roads():
+    day = datetime.datetime(2026, 12, 27)
+    old, new = (((10.0, "1", "4", 0), b"", (10.0, "1", "4", 0, name, when)) for name, when in (("Old", str(day)), ("Mine", day)))
+    assert [c.field for c in C.find([old], [new], [*D.KEYS, "name", "checked_on"])] == ["name"]

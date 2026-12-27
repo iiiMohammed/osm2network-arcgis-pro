@@ -212,7 +212,7 @@ def _length_m(row, fields):
 
 def _values_changed(old, new, fields, kind=VALUE):
     for field, was, now in zip(fields, old[2], new[2]):
-        if was != now:
+        if was != now and text(was) != text(now):       # the record has a date as text
             yield Change(kind, old[0], field, text(was), text(now), new[1], _length_m(old, fields))
 
 

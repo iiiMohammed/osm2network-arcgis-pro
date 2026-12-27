@@ -283,6 +283,8 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=N
         elif not _agree(asked):
             continue
         fields_of[edge][field] = asked
+    edited = {edge_of[edge].values[0] for edge in fields_of}
+    tags_of = {way: tags for way, tags, _ in ways if way in edited}
     for edge, asked in fields_of.items():
         e = edge_of[edge]
         if None in asked:
@@ -291,7 +293,7 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=N
             done[edge, None] = first, first.on(e, first.change.original, None)
             done[edge, None][1].state = KEPT
             continue
-        done.update(_edit(e, asked, keep, original[edge], extra[edge], profile))
+        done.update(_edit(e, asked, keep, original[edge], extra[edge], profile, tags_of[e.values[0]]))
     removed = [e for e in edges if id(e) in gone]
     out = []
     for edit in edits:
@@ -365,8 +367,11 @@ def _minutes(length, kph):
     return round(length / 1000.0 / kph * 60.0, 6)
 
 
-def _edit(e, asked, keep, original, extra, profile):
-    """Change one edge. Returns {(edge, field): (the edit that was used, its part on this edge)}."""
+def _edit(e, asked, keep, original, extra, profile, tags):
+    """Change one edge. Returns {(edge, field): (the edit that was used, its part on this edge)}.
+
+    tags: of its way in OpenStreetMap
+    """
     values, before, done = list(e.values), e.values, {}
     length = values[_AT["length_m"]]
 
@@ -437,7 +442,10 @@ def _edit(e, asked, keep, original, extra, profile):
         else:
             kph = values[_AT["car_kph"]]
             if not kph:
-                tags = {"highway": values[_AT["highway"]]}
+                # as for every other street of the profile, with the class and the limit that the user set
+                tags = {**tags, "highway": values[_AT["highway"]]}
+                if "maxspeed_kph" in asked:
+                    tags["maxspeed"] = C.text(values[_AT["maxspeed_kph"]])
                 kph = rules.car_speed(tags, profile) or rules.car_speed({"highway": "service"}, profile)
                 put("car_kph", float(kph))
             put(field, _minutes(length, kph))
