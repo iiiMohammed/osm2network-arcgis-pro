@@ -238,7 +238,9 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=N
     finder = _Finder(edges, ways, keys, before)
     lengths = {_key(c): c.length for c in changes if c.length}
     found = {key: finder.find(key, lengths.get(key)) for key in keys}
-    numbered = {_key(c): c for c in changes if _key(c) in keys and min(_key(c)[:3]) < 0 and c.shape} if ends else {}
+    # these have the line from before the edit. An older row of a moved line does not
+    numbered = {_key(c): c for c in changes if c.kind in (C.VALUE, C.DELETED) and c.shape and _key(c)
+                and min(_key(c)[:3]) < 0} if ends else {}
     found = {key: _same_place(key, place, lengths.get(key), numbered.get(key) and ends(numbered[key]))
              for key, place in found.items()}
     covered = _covered(changes, near)
@@ -318,9 +320,12 @@ def _covered(changes, near):
                 group[head(i)] = head(other)
     out = set()
     for c, points in gone:
+        start, end = points[0], points[-1]
+        if math.dist(start, end) <= beside:         # nearly a loop: the lines must lead to its far side
+            end = max(points, key=lambda p: math.dist(start, p))
         # one line at one end of a short street leads nowhere
-        close = max(near, min(beside, math.dist(points[0], points[-1]) / 4))
-        first, last = ({head(i) for i in touching(p, close)} for p in (points[0], points[-1]))
+        close = max(near, min(beside, math.dist(start, end) / 4))
+        first, last = ({head(i) for i in touching(p, close)} for p in (start, end))
         if first & last:
             out.add(id(c))
     return out
@@ -485,6 +490,7 @@ class Edits(object):
         self.exists, self.own, self.records = True, [], {}
         self.before, self.near, self.ends = None, C.TOLERANCE, None      # see apply
         self.reference = None       # the coordinate system of the lines
+        self.unsaved = []           # fields of the user with values that cannot be put back
 
     def apply(self, edges, ways, profile=rules.DEFAULT_PROFILE):
         edges, self.edits, self.original, self.removed, self.extra = apply(edges, ways, self.changes, profile, self._oids,

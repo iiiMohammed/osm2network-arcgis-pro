@@ -2,6 +2,7 @@
 import json
 import os
 import struct
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -11,6 +12,11 @@ SR = SimpleNamespace(name="UTM", factoryCode=1, type="Geographic", exportToStrin
 
 def wkb(line):
     return struct.pack("<BII", 1, 2, len(line)) + b"".join(struct.pack("<dd", *p) for p in line)
+
+
+@contextmanager
+def iter_with(rows):
+    yield rows
 
 
 class Line(bytes):
@@ -113,7 +119,11 @@ def connect(api):
         tables[os.path.join(folder, name)] = Table()
 
     def cursor(path, names, *args, **kwargs):
-        return Cursor(tables[path], names)
+        found = Cursor(tables[path], names)
+        if args and args[0]:
+            field = args[0].replace(" IS NOT NULL", "").lower()
+            return iter_with([row for row in found if found.row[field] is not None])
+        return found
     for name in ("SearchCursor", "UpdateCursor", "InsertCursor"):
         setattr(api.da, name, cursor)
     tools = api.management
@@ -130,4 +140,5 @@ def connect(api):
         dataType="FeatureDataset" if tables.get(path) is None else "FeatureClass", spatialReference=SR, OIDFieldName="OBJECTID",
         shapeFieldName="Shape", fields=fields(path) if tables.get(path) else ())
     api.EnvManager = MagicMock()
+    api.AddFieldDelimiters = lambda _, name: name
     return tables

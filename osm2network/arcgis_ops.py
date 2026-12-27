@@ -596,6 +596,14 @@ def _check_edit_names(roads):
                                      "save your edits. Rename it first." % found)
 
 
+def _has_values(layer, field):
+    try:
+        with arcpy.da.SearchCursor(layer, ["OID@"], arcpy.AddFieldDelimiters(layer, field) + " IS NOT NULL") as cursor:
+            return next(iter(cursor), None) is not None
+    except RuntimeError:        # not a field for a query: better a copy too many
+        return True
+
+
 def _find_edits(roads):
     """What the user edited in the roads since the toolbox wrote them, with the edits of earlier runs. Writes nothing.
 
@@ -639,11 +647,15 @@ def _find_edits(roads):
             if values[names.index(D.KEEP_FIELD)] == 1:
                 key = tuple(values[names.index(k)] for k in D.KEYS)
                 found += D.from_marked(key, values[names.index("length_m")], names, values, bytes(shape or b""))
+        if not way_ends:        # emptied by a run that stopped: nothing is known about the old ways
+            nodes = None
     edits = D.Edits(found, _saved_edits(path, like) if saved else (), everything=not recorded,
                     applied=applied if saved else ())
     if edits.back:
         _msg("Streets that you deleted before and whose rows you removed from %s come back: %d" % (path, len(edits.back)))
     edits.exists, edits.own, edits.records = exists, own, records
+    if exists:
+        edits.unsaved = [f.name for f in about.fields if f.type in ("Blob", "Raster") and _has_values(roads, f.name)]
     edits.reference = reference = arcpy.Describe(like).spatialReference
     edits.near = _near(reference)
     if nodes:
@@ -720,6 +732,28 @@ def _warn_enterprise(roads):
                      "geodatabase." % roads)
 
 
+def _layers_to_save(roads, edits):
+    """[(layer, whether it has a record)] with edits that do not go into the new network."""
+    out = [(roads, False)] if edits.exists and (edits.unsaved or not edits.recorded) else []
+    for layer in filter(arcpy.Exists, extra_names(roads)):
+        about = arcpy.Describe(layer)
+        recorded = edits.records.get(_record_key(layer, about))
+        if recorded and _changes(layer, about, recorded)[0] or not recorded and edits.exists:
+            out.append((layer, bool(recorded)))
+    return out
+
+
+def _warn_copy(roads, edits):
+    """Say which edits an upgraded copy does not have. The source keeps them."""
+    layers = _layers_to_save(roads, edits) if edits else []
+    if edits and edits.exists and not edits.recorded:
+        arcpy.AddWarning("This network has no record of the original roads, so the tool cannot tell which values you edited. "
+                         "The copy has only the edits of streets with 1 in the field keep_edit.")
+    elif layers:
+        arcpy.AddWarning("The copy does not have your edits in " + ", ".join(
+            layer if layer != roads else "the fields %s of %s" % (", ".join(edits.unsaved), roads) for layer, _ in layers))
+
+
 def _save_edits(roads, edits):
     """Save what the user edited in the layers of the toolbox, before they are replaced.
 
@@ -731,28 +765,20 @@ def _save_edits(roads, edits):
             _warn_enterprise(roads)
         return
     gdb, saved = os.path.dirname(os.path.dirname(roads)), []
-    for layer in (roads, *extra_names(roads)):
-        if layer == roads:
-            if edits.recorded or not edits.exists:
-                continue        # its edits are known already
-            recorded = None
-        elif arcpy.Exists(layer):
-            about = arcpy.Describe(layer)
-            recorded = edits.records.get(_record_key(layer, about))
-            if recorded and not _changes(layer, about, recorded)[0] or not recorded and not edits.exists:
-                continue
-        else:
-            continue
+    for layer, recorded in _layers_to_save(roads, edits):
         copy = _new_table_name(gdb, os.path.basename(layer) + ("_Edited" if recorded else "_Before"))
         _copy_layer(layer, copy)
         saved.append(copy)
     _write_edits(roads, edits)
+    if edits.unsaved:
+        arcpy.AddWarning("The tool cannot put back the values of these fields: %s. The old layers are saved in: %s"
+                         % (", ".join(edits.unsaved), ", ".join(saved)))
     if not edits.recorded and edits.exists:
         arcpy.AddWarning("This network has no record of the original roads, so the tool cannot tell which values you edited. "
                          "Only streets with 1 in the field keep_edit keep theirs, and only in a network that has the "
                          "fields from_node, to_node and way_pos: upgrade an older one. The old layers are saved in: "
                          + ", ".join(saved))
-    elif saved:
+    elif len(saved) > bool(edits.unsaved):
         arcpy.AddWarning("Your edits of barriers and turns are not in the new network. The edited layers are saved in: "
                          + ", ".join(saved))
 
@@ -1832,6 +1858,7 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
         try:
             if copy:
                 _check_copy_target(gdb, target)
+                _warn_copy(roads, edits)
                 roads = _copy_sources(target, _plain(fds), _plain(roads), sr, edges,
                                       barriers, turns, capacity, zone, profiles, signposts, edits)
                 fds = os.path.dirname(roads)

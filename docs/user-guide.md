@@ -605,6 +605,7 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
   up to 10 m beside them (less for a street shorter than 40 m). For example, you merged two streets, or drew the street again. Without it, the network would have a
   gap, because your lines are not put back yet.
 - When you delete all streets at once, the next run loads them again from OpenStreetMap, with the edits of earlier runs.
+- Values in a Blob or Raster field that you added are not put back. The tool saves the old roads whole and says so.
 - In a field of yours that has a default value, a street without a value gets the default in the new roads.
 - When you turn the line of a one-way street around (Flip Line), its direction is the edit. The line itself stays as in
   OpenStreetMap, and so does a turned street without a one-way direction.

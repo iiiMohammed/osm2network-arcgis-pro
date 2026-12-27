@@ -402,3 +402,19 @@ def test_a_cleared_time_does_not_make_a_street_free():
     assert value(edges, "car_min") == [pytest.approx(value(edges, "length_m")[0] * 0.06 / 50, rel=1e-4)]
     edges, edits, *_ = run(STREET, STREET, car_min=None, car_ok=0)
     assert value(edges, "car_min") == [None] and {e.state for e in edits} == {D.KEPT}
+
+
+def test_a_street_of_the_merge_tool_keeps_its_name_after_its_end_was_moved():
+    merged = [(-17, None, [1, 2, 3, 4]), *SIDES]
+    name, = edited(network(merged)[0], way=-17, name="Mine")
+    moved = name._replace(kind=C.SHAPE, field=None, original=None, mine=None, shape=meters(1, 5))
+    places = {meters(1, 4): (NODES[1], NODES[4]), meters(1, 5): (NODES[1], NODES[8])}
+    edges, ways = network(merged)
+    edits = D.apply(edges, ways, [name._replace(shape=meters(1, 4)), moved], oids=[None, 1], ends=lambda c: places[c.shape])[1]
+    assert [e.state for e in edits] == [D.KEPT, D.OPEN]
+
+
+def test_a_line_at_the_junction_of_a_deleted_loop_does_not_stand_for_it():
+    loop = C.Change(C.DELETED, (10.0, "1", "1", 0), None, "{}", None, meters((0, 0), (90, 0), (90, 90), (0, 0)))
+    for line, found in (((0, 0), (0, -90)), False), (((0, 0), (91, 1), (90, 90)), True):
+        assert bool(D._covered([loop, C.Change(C.ADDED, (None,) * 4, None, None, "{}", meters(*line))], C.TOLERANCE)) == found

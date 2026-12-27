@@ -447,3 +447,43 @@ def test_keep_edit_works_in_capitals(gdb):
     street(gdb)[0].update(name="Mine", keep_edit=1)
     gdb["make"](STREET, name="Third")
     assert set(saved(gdb, "field", "state")) == {("name", "in the network"), ("keep_edit", "in the network")}
+
+
+def test_a_deletion_does_not_move_after_a_run_that_emptied_the_roads(gdb, monkeypatch):
+    twice = [(10, None, [1, 4]), *SIDES, (11, {"highway": "residential"}, [1, 2, 3, 4])]
+    gdb["make"](twice)
+    gdb[ROADS].rows.remove(street(gdb)[0])
+    gdb["make"](twice)
+    ops = gdb["ops"]  # noqa: F811
+    ops._empty_originals(ROADS)
+    gdb[ROADS].rows.clear()
+    gdb["make"](twice[1:])
+    assert len(street(gdb, 11)) == 1 and saved(gdb, "state") == [("not in the network",)]
+
+
+def test_values_that_cannot_be_put_back_are_saved_with_the_layer(gdb):
+    gdb["make"](STREET)
+    gdb[ROADS].add("photo", "BLOB")
+    gdb["make"](STREET)
+    assert not any("_Before_" in str(name) for name in gdb)
+    gdb[ROADS].add("photo", "BLOB")
+    street(gdb)[0]["photo"] = b"x"
+    gdb["make"](STREET)
+    assert [name for name in gdb if "Roads_Before_" in str(name)]
+    assert "photo" in gdb["ops"].arcpy.AddWarning.call_args.args[0]
+
+
+def test_an_upgraded_copy_says_what_it_does_not_have(gdb):
+    ops, points = gdb["ops"], ROADS + "_Barriers"  # noqa: F811
+    gdb["make"](STREET)
+    ops._warn_copy(ROADS, ops._find_edits(ROADS))
+    ops.arcpy.AddWarning.assert_not_called()
+    gdb[points] = fake_gdb.Table([("delay", "DOUBLE")])
+    ops._empty_originals(ROADS)
+    ops._save_originals(ROADS, None, [], [])
+    gdb[points].insert(["delay"], [9.0])
+    ops._warn_copy(ROADS, ops._find_edits(ROADS))
+    assert points in ops.arcpy.AddWarning.call_args.args[0]
+    ops._empty_originals(ROADS)
+    ops._warn_copy(ROADS, ops._find_edits(ROADS))
+    assert "no record" in ops.arcpy.AddWarning.call_args.args[0]
