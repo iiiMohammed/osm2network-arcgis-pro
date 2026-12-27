@@ -168,6 +168,12 @@ def _barrier_fields(fc):
 
 def _is_enterprise(path):
     """True when path is in an enterprise (remote) geodatabase."""
+    # A file geodatabase is known by its name. To ask ArcGIS Pro about each folder of the path takes a second in an Update
+    for part in reversed(str(path).replace("\\", "/").lower().split("/")):
+        if part.endswith((".gdb", ".sde")):
+            if part.endswith(".gdb"):
+                return False
+            break
     while path:
         if arcpy.Exists(path) and arcpy.Describe(path).dataType == "Workspace":
             return arcpy.Describe(path).workspaceType == "RemoteDatabase"

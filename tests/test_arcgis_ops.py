@@ -1402,3 +1402,10 @@ def test_an_incomplete_copy_stops_the_tool(ops):
     ops.arcpy.management.GetCount.side_effect = [["3"], ["2"]]
     with pytest.raises(RuntimeError, match="2 of 3"):
         ops._copy_layer("a", "b")
+
+
+def test_a_file_geodatabase_is_known_without_asking_arcgis(ops):
+    assert not ops._is_enterprise(r"C:\GIS\City.GDB\OSM\Roads") and not ops._is_enterprise("/gis/city.gdb")
+    ops.arcpy.Exists.assert_not_called()
+    ops.arcpy.Describe.return_value = SimpleNamespace(dataType="Workspace", workspaceType="RemoteDatabase")
+    assert ops._is_enterprise("/old.gdb/city.sde/OSM/Roads")
