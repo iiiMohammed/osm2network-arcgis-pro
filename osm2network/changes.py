@@ -58,7 +58,7 @@ def leftovers(old, new):
 
 
 def parts(wkb):
-    """[[(x, y), ...], ...] of a WKB line. Z and M values are left out."""
+    """[[(x, y), ...], ...] of a WKB line or point. Z and M values are left out."""
     if not wkb:
         return []
     data, at = bytes(wkb), 0
@@ -77,6 +77,8 @@ def parts(wkb):
         # ISO adds 1000 for Z, 2000 for M and 3000 for both; the older form sets the two highest bits
         size = 2 + (0, 1, 1, 2)[(kind & 0xFFFF) // 1000 % 4] + (kind >> 31) + (kind >> 30 & 1)
         kind = (kind & 0xFFFF) % 1000
+        if kind == 1:       # a barrier
+            return [[read("%dd" % size)[:2]]]
         count = read("I")[0]
         if kind == 5:
             return [p for _ in range(count) for p in line()]
@@ -195,14 +197,20 @@ def find(old, new, fields):
             if not pieces:
                 left.append(row)
                 continue
+            changed = [list(_values_changed(row, piece, fields)) for piece in pieces]
+            # what all pieces have is an edit of the whole street. Pro copies the values when it cuts a street
+            common = set.intersection(*({(c.field, c.mine) for c in some} for some in changed))
+            line = pieces[0][1] if len(pieces) == 1 else row[1]
+            out += [c._replace(shape=line) for c in changed[0] if (c.field, c.mine) in common]
+            out += [c._replace(kind=PART) for some in changed for c in some if (c.field, c.mine) not in common]
             for piece in pieces:
-                out += _values_changed(row, piece, fields, VALUE if len(pieces) == 1 else PART)
                 del found[next(i for i, r in enumerate(found) if r is piece)]
-        if len(left) == len(found) == 1:
-            out.append(Change(SHAPE, key, None, None, None, found[0][1]))
-            out += _values_changed(left[0], found[0], fields)
-        else:
-            out += [Change(DELETED, key, None, _full(row, fields), None, row[1], _length_m(row, fields)) for row in left]
-            now[key] = found
+        # a line with the same key is what is left of the street, so the street was not deleted
+        for row, new_row in zip(left, found):
+            out.append(Change(SHAPE, key, None, None, None, new_row[1]))
+            out += _values_changed(row, new_row, fields, VALUE if len(left) == len(found) == 1 else PART)
+        both = min(len(left), len(found))
+        out += [Change(DELETED, key, None, _full(row, fields), None, row[1], _length_m(row, fields)) for row in left[both:]]
+        now[key] = found[both:]
     out += [Change(ADDED, key, None, None, _full(row, fields), row[1]) for key, rows in now.items() for row in rows]
     return out

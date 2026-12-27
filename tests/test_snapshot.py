@@ -13,7 +13,7 @@ ROWS = [(k, b"line%d" % k, "street %d" % (k % 7) if k % 5 else None, k / 3 if k 
 
 def found(old, new, names=NAMES):
     a, b = Q.differences(list(Q.blocks(NAMES, old)), names, new)
-    return [line for line, _ in a], [line for line, _ in b]
+    return [line for _, line, _ in a], [line for _, line, _ in b]
 
 
 @pytest.fixture(params=[1, 7, 100000], autouse=True)
@@ -57,15 +57,15 @@ def test_values_come_back_as_they_were():
     changed = [(row[0], b"", *row[2:]) for row in ROWS]
     old, _ = Q.differences(list(Q.blocks(NAMES, ROWS)), ["number", "gone", "name", "seen"], [
         (row[0], row[1], row[3], None, row[2], row[5]) for row in changed])
-    assert [values for _, values in old] == [(row[3], None, row[2], str(row[5])) for row in ROWS]
+    assert [values for _, _, values in old] == [(row[3], None, row[2], str(row[5])) for row in ROWS]
 
 
 def test_a_large_whole_number_stays_exact():
     row = (1, b"", 2 ** 60 + 1)
-    assert Q.Block(Q.pack(["n"], [row])).row(0, ["n"])[1] == (2 ** 60 + 1,)
+    assert Q.Block(Q.pack(["n"], [row])).row(0, ["n"])[2] == (2 ** 60 + 1,)
     assert Q.differences([Q.pack(["n"], [row])], ["n"], [(1, b"", 2 ** 60)])[1]
 
 
 def test_a_field_that_became_text_is_compared():
     rows = [(1, b"", 5.0)]
-    assert Q.differences([Q.pack(["n"], rows)], ["n"], [(1, b"", "five")])[1] == [(b"", ("five",))]
+    assert Q.differences([Q.pack(["n"], rows)], ["n"], [(1, b"", "five")])[1] == [(1, b"", ("five",))]

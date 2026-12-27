@@ -595,7 +595,9 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
   joined to another street, drawn the other way around or given another way id.
 - A car speed that you change in `car_kph` also changes `car_min`, which the network reads, unless you edited `car_min`
   yourself. A new `name` also changes `name_ar` and `name_en` where these only repeat the name.
-- New streets, moved lines and values on a piece of a street that you cut are saved but not put back yet. An edited
+- New streets, moved lines and values on a piece of a street that you cut are saved but not put back yet. A value that all
+  pieces have counts for the whole street. When OpenStreetMap has cut a street, a delay or ferry time that you gave to the
+  whole street is not put back, because nobody knows which piece it belongs to. An edited
   barrier or turn layer is saved whole, with `_Edited_` and the time in its name.
 - A street that ArcGIS Pro only cut in two, where you [snapped a new street to
   it](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/network-dataset-street-editing.html), is not an edit.
@@ -613,14 +615,17 @@ and hold both values. New and deleted streets have all their values in one text.
 | `changed again by the tool` | A later step replaced your value. For example, a street that you opened for cars is not connected to the largest car network | Connect the street in OpenStreetMap, or turn off **Keep Only the Largest Connected Network** |
 | `not in the network` | The street is gone from the file, or the edit cannot be put back yet | The tool tries again in each run. Delete the row to give the edit up |
 
-To take an edit back, type the old value in `Roads` again. To keep your values without a review when OpenStreetMap changes the
+To take an edit back, type the old value in `Roads` again. To take a deletion back, delete its row in `Roads_Edits`: the next
+run puts the street of OpenStreetMap back. To keep your values without a review when OpenStreetMap changes the
 same field, set `keep_edit` to 1 on the street in `Roads`.
 
 A network from an earlier version has no such record, so nobody can tell its edits from OpenStreetMap values. The first time, the
 tool saves its old layers whole, with `_Before_` and the time in their names. To keep streets that you edited in such a network,
-add a short integer field `keep_edit` to its `Roads` first and set it to 1 on them: they keep all their values. This needs a network
+add a short integer field `keep_edit` to its `Roads` first and set it to 1 on them: they keep all their values, also an empty
+name, number (`ref`) or posted speed (`maxspeed_kph`). This needs a network
 that has the fields `from_node`, `to_node` and `way_pos`. **Create upgraded copy** puts the edits of the roads into the copy and leaves the
-original network as it is. In an enterprise geodatabase edits are not kept: copy the layers yourself first.
+original network as it is. In an enterprise geodatabase edits are not kept, and the tools warn about it: copy the
+layers yourself first. An upgraded copy that goes from a file geodatabase to an enterprise one gets the edits, but no `Roads_Edits`.
 
 ## Output names
 

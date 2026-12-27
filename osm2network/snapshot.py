@@ -80,12 +80,12 @@ class Block(object):
                          for part, kind in zip(parts[3:], head["kinds"])]
 
     def row(self, i, names):
-        """(line, values) of a row, with None for a name that the block does not have."""
+        """(id, line, values) of a row, with None for a name that the block does not have."""
         values = {}
         for name, (column, kind) in zip(self.names, self._columns):
             value = column[i].item() if kind is None else kind[column[i]]
             values[name] = None if value != value else value
-        return self._lines[self._ends[i]:self._ends[i + 1]], tuple(values.get(name) for name in names)
+        return int(self.ids[i]), self._lines[self._ends[i]:self._ends[i + 1]], tuple(values.get(name) for name in names)
 
     def changed(self, names, rows):
         """(indexes here, indexes in rows) of the rows that are not the same in both. rows: (id, line, *values)."""
@@ -132,7 +132,7 @@ def blocks(names, rows):
 
 
 def differences(saved, names, rows):
-    """(old rows, new rows) that are not the same, as (line, values). saved: the blocks; rows: (id, line, *values).
+    """(old rows, new rows) that are not the same, as (id, line, values). saved: the blocks; rows: (id, line, *values).
 
     Rows are paired by their id first, which is fast. Where ids changed, all rows come out, and the caller finds the
     equal ones among them by their keys.
@@ -147,6 +147,6 @@ def differences(saved, names, rows):
             row = next(rows, None)
         mine, other = block.changed(names, group)
         old += [block.row(i, names) for i in mine]
-        new += [(bytes(group[k][1] or b""), tuple(group[k][2:])) for k in other]
+        new += [(group[k][0], bytes(group[k][1] or b""), tuple(group[k][2:])) for k in other]
     rest = itertools.chain([] if row is None else [row], rows)
-    return old, new + [(bytes(r[1] or b""), tuple(r[2:])) for r in rest]
+    return old, new + [(r[0], bytes(r[1] or b""), tuple(r[2:])) for r in rest]

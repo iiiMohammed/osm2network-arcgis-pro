@@ -63,6 +63,21 @@ def test_a_missing_piece_of_a_cut_street_is_not_silent():
     assert kinds([street(1, [(0.0, 0.0), (40.0, 0.0)]), *OLD[1:]]) == [("shape", 1, None, None, None)]
 
 
+def test_a_cut_street_with_a_changed_half_is_not_deleted():
+    a, b = [(0.0, 0.0), (40.0, 0.0)], [(40.0, 0.0), (100.0, 0.0), (100.0, 80.0)]
+    moved = [street(1, a), street(1, [(40.0, 0.0), (100.0, 9.0), (100.0, 80.0)]), *OLD[1:]]
+    assert [k[:2] for k in kinds(moved)] == [("shape", 1), ("added", 1)]
+    gap = [street(1, a), street(1, [(100.0, 0.0), (100.0, 80.0)]), *OLD[1:]]
+    assert [k[:2] for k in kinds(gap)] == [("shape", 1), ("added", 1)]
+    same = [street(1, a, "Mine"), street(1, b, "Mine", 20.0), *OLD[1:]]
+    assert kinds(same) == [("value", 1, "name", "A", "Mine"), ("part", 1, "car_kph", "30", "20")]
+
+
+def test_a_moved_barrier_is_a_new_shape():
+    old, new = ([((5.0,), struct.pack("<BIdd", 1, 1, x, 0.0), ("gate",))] for x in (1.0, 9.0))
+    assert [c.kind for c in C.find(old, new, ["barrier"])] == ["shape"]
+
+
 def test_a_copy_of_a_street_is_a_new_street():
     copy = street(1, [(0.0, 7.0), (100.0, 7.0)], "Copy")
     assert [k[:2] for k in kinds([copy, *OLD])] == [("added", 1)]

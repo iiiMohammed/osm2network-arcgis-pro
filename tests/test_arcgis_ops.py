@@ -1368,14 +1368,35 @@ def test_edits_are_saved_before_anything_is_deleted(ops, monkeypatch):
     steps.delete.assert_not_called()
 
 
-def test_the_record_of_the_roads_goes_before_them(ops, monkeypatch):
+def test_the_record_stays_when_the_old_roads_cannot_be_deleted(ops, monkeypatch):
+    monkeypatch.setattr(ops, "_originals", lambda _: ["x.gdb/Roads_Original"])
+    ops.arcpy.management.Delete.side_effect = RuntimeError("locked")
+    with pytest.raises(RuntimeError, match="locked"):
+        ops._replace_without_network("nd", "x.gdb", ["roads"], [], "roads", False)
     _dataset(ops, monkeypatch)
     monkeypatch.setattr(ops, "_save_edits", MagicMock())
     monkeypatch.setattr(ops, "_find_edits", MagicMock())
-    monkeypatch.setattr(ops, "_originals", lambda _: ["x.gdb/Roads_Original"])
-    ops.arcpy.management.TruncateTable.side_effect = lambda path: ops.arcpy.management.Delete.assert_not_called()
-    _import(ops, monkeypatch)
-    ops.arcpy.management.TruncateTable.assert_called_once_with("x.gdb/Roads_Original")
+    with pytest.raises(RuntimeError, match="locked"):
+        _import(ops, monkeypatch)
+    ops.arcpy.management.TruncateTable.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["Roads_Edits", "roads_original"])
+def test_a_network_cannot_have_a_name_that_the_edits_need(ops, monkeypatch, name):
+    _dataset(ops, monkeypatch)
+    with pytest.raises(RuntimeError, match="The roads use the name"):
+        ops._check_import("x.gdb/OSM/Roads", True, network_name=name)
+
+
+@pytest.mark.parametrize("kind, good, bad", [
+    ("SmallInteger", "3", "70000"), ("Integer", "70000", "3000000000"), ("Double", "1.5", "inf"), ("Single", "1.5", "1e39"),
+    ("Double", "2.5", "nan"), ("String", "abc", "abcd"), ("Date", "2026-12-27 10:00:00", "soon"), ("BigInteger", "5", "five"),
+    ("Guid", "{12345678-1234-1234-1234-1234567890AB}", "12")])
+def test_a_value_of_the_users_field_must_fit(ops, kind, good, bad):
+    field = SimpleNamespace(type=kind, length=3)
+    assert str(ops._typed(good, field)) == good and ops._typed(None, field) is None
+    with pytest.raises(ValueError):
+        ops._typed(bad, field)
 
 
 @pytest.mark.parametrize("name", ["Roads_Edits", "Roads_Original"])

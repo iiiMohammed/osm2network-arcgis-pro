@@ -28,6 +28,14 @@ _TURNED = {"FT": "TF", "TF": "FT"}
 _ENDS = ("ft_delay", "tf_delay", "f_elev", "t_elev")
 
 
+# what belongs to an end or to the whole of a street, and cannot be given to its pieces
+_WHOLE = ("length_m", "crossing_min", "wait_min", *_ENDS)
+_KIND = {name: kind for name, kind, _, _ in E.FIELDS}
+LIMITS = {"SHORT": 2 ** 15 - 1, "LONG": 2 ** 31 - 1, "DOUBLE": 1e300}
+# what a user can clear on a street of a network without a record
+_CLEARED = ("name", "ref", "maxspeed_kph", "name_ar", "name_en")
+
+
 def cast(field, value):
     """The value of a field from its text. A field of the user stays text."""
     return None if value is None else _CAST.get(field, str)(value)
@@ -44,6 +52,9 @@ def _fits(change):
         value = cast(change.field, change.mine)
     except (ValueError, OverflowError):
         return False
+    limit = LIMITS.get(_KIND.get(change.field))
+    if limit:
+        return value is None or abs(value) <= limit     # also false for a value that is not a number
     return change.field not in _SIZE or len(value or "") <= _SIZE[change.field]
 
 
@@ -120,7 +131,7 @@ def from_marked(key, length, fields, values):
     """The values of a street with keep_edit in a network that has no record of the original, as edits without an original."""
     skip = {*KEYS, "length_m", "f_elev", "t_elev"}     # the tool measures and assigns these
     return [C.Change(C.VALUE, key, f, None, C.text(v), None, length) for f, v in zip(fields, values)
-            if f not in skip and v not in (None, "")]
+            if f not in skip and (v not in (None, "") or f in _CLEARED)]
 
 
 def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE):
@@ -206,7 +217,7 @@ def _edit(e, asked, keep, original, extra, profile):
             continue
         was, mine = _mine(edit, place)
         now = values[_AT[field]]
-        if len(place[0]) > 1 and field == "length_m" or place[1] and field in _ENDS:
+        if (len(place[0]) > 1 or place[2]) and field in _WHOLE or place[1] and field in _ENDS:
             continue
         if field == "car_kph" and not (mine and mine > 0):
             continue
@@ -245,6 +256,8 @@ def _edit(e, asked, keep, original, extra, profile):
             continue
         if not values[_AT[ok]]:
             put(field, None)
+        elif values[_AT["highway"]] == "ferry" and "car_kph" not in asked:
+            put(field, values[_AT["crossing_min"]])     # a ferry carries every mode at its own speed
         elif field != "car_min":
             put(field, _minutes(length, speeds[field]))
         else:
@@ -273,7 +286,7 @@ def _identity(change):
     """What makes two edits the same one. Edits of new lines and of pieces have no key of their own."""
     key = tuple(map(C.text, change.key))
     return (change.kind, key + (None,) * (len(KEYS) - len(key)), change.field,
-            change.shape if change.kind in (C.ADDED, C.PART) else None)
+            change.shape if change.kind in (C.ADDED, C.PART) or not all(key) or len(key) < len(KEYS) else None)
 
 
 class Edits(object):
@@ -281,10 +294,15 @@ class Edits(object):
 
     found: changes between the roads and their record
     rows: (ObjectID, change, state) of the layer of edits
+    applied: keys of the deleted streets that an earlier run left out. When the user removed the row of one, it comes back
     everything: the roads or their record are gone, so the layer of edits is the only record left
     """
 
-    def __init__(self, found, rows=(), everything=False):
+    def __init__(self, found, rows=(), everything=False, applied=()):
+        rows = list(rows)
+        listed = {_identity(change) for _, change, _ in rows}
+        self.back = [c for c in found if c.kind == C.DELETED and c.key in applied and _identity(c) not in listed]
+        found = [c for c in found if c not in self.back] if self.back else found
         now = {_identity(c) for c in found}
         self._keep = {_identity(c)[1] for c in found if c.field == KEEP_FIELD and c.mine == "1"}
         self._flagged, self.old_rows, again, seen = set(), [], [], set()

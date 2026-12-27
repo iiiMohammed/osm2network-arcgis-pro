@@ -231,3 +231,38 @@ def test_a_value_that_does_not_fit_the_field_stays_out(field, mine):
     c, = edited(old, name="Mine")
     edges, (edit,), *_ = run(STREET, STREET, [c._replace(field=field, original=None, mine=mine)])
     assert edit.state == D.OPEN and value(edges, field) == value(old, field)
+
+
+@pytest.mark.parametrize("field, mine", [("ft_delay", 30.0), ("tf_delay", 30.0), ("crossing_min", 9.0), ("wait_min", 9.0)])
+def test_a_delay_is_not_given_to_every_piece_of_a_cut_street(field, mine):
+    edges, (edit,), *_ = run(STREET, CUT, **{field: mine})
+    assert edit.state == D.OPEN and mine not in value(edges, field)
+    edges, (edit,), *_ = run(STREET, STREET, **{field: mine})
+    assert edit.state == D.KEPT and value(edges, field) == [mine]
+
+
+def test_an_opened_ferry_takes_the_time_of_its_crossing():
+    ferry = [(10, {"route": "ferry", "duration": "00:30", "foot": "no", "bicycle": "no", "motor_vehicle": "yes"},
+              [1, 2, 3, 4]), *SIDES]
+    edges, *_ = run(ferry, ferry, foot_ok=1, bike_ok=1)
+    assert value(edges, "walk_min") == value(edges, "bike_min") == value(edges, "crossing_min") == [pytest.approx(30)]
+
+
+@pytest.mark.parametrize("field, mine", [("car_ok", "70000"), ("car_kph", "inf"), ("car_kph", "nan"), ("f_elev", "3000000000")])
+def test_a_number_that_does_not_fit_stays_out(field, mine):
+    old, _ = network(STREET)
+    c, = edited(old, name="Mine")
+    assert run(STREET, STREET, [c._replace(field=field, original=None, mine=mine)])[1][0].state == D.OPEN
+
+
+def test_a_name_that_was_cleared_on_a_marked_street_stays_cleared():
+    old, _ = network(STREET)
+    row = dict(zip(E.FIELD_NAMES, old[0].values), name=None, name_ar=None, name_en=None, keep_edit=1)
+    changes = D.from_marked(tuple(row[k] for k in D.KEYS), row["length_m"], list(row), row.values())
+    assert value(run(STREET, STREET, changes)[0], "name") == [None]
+
+
+def test_edits_with_a_short_key_do_not_replace_each_other():
+    rows = [(k, C.Change(C.VALUE, ("7", None, None, None), "name", "Old", "Mine", shape), D.OPEN)
+            for k, shape in enumerate((b"a", b"b"), 1)]
+    assert D.Edits([], rows).old_rows == []

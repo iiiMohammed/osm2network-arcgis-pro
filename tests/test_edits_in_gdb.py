@@ -3,10 +3,12 @@ import os
 from unittest.mock import MagicMock
 
 import fake_gdb
+import numpy as np
 import pytest
 from test_arcgis_ops import ops  # noqa: F401
 from test_edits import AT, CUT, NODES, STREET, network
-import numpy as np
+
+from osm2network import changes as C
 
 ROADS = os.path.join("x.gdb", "OSM", "Roads")
 RECORD = os.path.join("x.gdb", "Roads_Original")
@@ -177,3 +179,40 @@ def test_a_new_line_is_saved_and_said_to_be_missing(gdb):
 def test_the_index_of_the_fields_is_the_one_of_the_table(gdb):
     gdb["make"](STREET)
     assert set(AT) < set(gdb[ROADS].fields)
+
+
+def test_a_deletion_is_taken_back_with_its_row(gdb):
+    gdb["make"](STREET)
+    gdb[ROADS].rows.remove(street(gdb)[0])
+    gdb["make"](STREET)
+    gdb["make"](STREET)
+    assert street(gdb) == []
+    gdb[SAVED].rows.clear()
+    for _ in range(2):
+        gdb["make"](STREET)
+        assert len(street(gdb)) == 1 and gdb[SAVED].rows == []
+
+
+def test_a_kept_edit_survives_a_cut_by_the_user(gdb, monkeypatch):
+    monkeypatch.setattr(C, "TOLERANCE", 1e-8)       # the coordinates here are degrees
+    gdb["make"](STREET)
+    street(gdb)[0]["name"] = "Mine"
+    gdb["make"](STREET)
+    row, = street(gdb)
+    line = C.parts(row["shape"])[0]
+    middle = tuple((a + b) / 2 for a, b in zip(line[0], line[1]))
+    gdb[ROADS].rows.append({**row, "objectid": 999, "shape": fake_gdb.wkb([middle, *line[1:]])})
+    row["shape"] = fake_gdb.wkb([line[0], middle])
+    gdb["make"](STREET)
+    assert [r["name"] for r in street(gdb)] == ["Mine"] and saved(gdb, "change", "state") == [("value", "in the network")]
+
+
+def test_half_a_record_is_no_record(gdb, monkeypatch):
+    ops = gdb["ops"]  # noqa: F811
+    monkeypatch.setattr(ops.Q, "SIZE", 2)
+    gdb["make"](CUT)
+    assert len(gdb[RECORD].rows) > 1 and ops._records(ROADS)
+    gdb[RECORD].rows.pop()
+    assert ops._records(ROADS) == {}
+    gdb["make"](CUT)
+    assert SAVED not in gdb and any("_Before_" in str(name) for name in gdb)
