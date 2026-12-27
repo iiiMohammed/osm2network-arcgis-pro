@@ -40,7 +40,6 @@ from . import template as T
 
 DEFAULT_FDS = "OSM"
 DEFAULT_ROADS = "Roads"
-NEW = "_new"                    # added to the name of a layer while it is made anew
 JUNCTIONS = "_Junctions"        # Pro adds this to the name of a network for its system junctions
 DEFAULT_NETWORK = "OSM_ND"
 DEFAULT_TIME_ZONE = "UTC"
@@ -433,7 +432,7 @@ def _load_extras(roads, barriers, turns, spatial_ref, replace=False, min_capacit
         # Use the Esri default of five slots unless the input needs a longer chain.
         capacity = max(min_capacity, max((r.edge_count for r in turns), default=2))
         arcpy.na.CreateTurnFeatureClass(fds, os.path.basename(t_fc), capacity)
-        _add_fields(t_fc, _OWN_TURN_FIELDS)
+        _add_fields(t_fc, E.TURN_FIELDS + [("edge_count", "SHORT", None, "Expected edge count")])
         _write_extras(b_fc, t_fc, barriers, turns, spatial_ref)
     return b_fc, t_fc
 
@@ -909,52 +908,6 @@ def _check_junctions(fds, nd):
                                  "Delete it first, or choose another geodatabase." % (nd, ", ".join(sorted(used_by))))
 
 
-_OWN_TURN_FIELDS = E.TURN_FIELDS + [("edge_count", "SHORT", None, "Expected edge count")]
-
-
-def _can_remake_turns(roads, turns):
-    """True when the turn layer is exactly as this toolbox makes it, with nothing of the user in it or tied to it."""
-    fds = os.path.dirname(turns)
-    taken = arcpy.Exists(os.path.join(os.path.dirname(fds), _plain(turns) + NEW))
-    if _is_enterprise(fds) or taken or _sort_dataset(fds, roads)[3]:
-        return False
-    known = {f[0].lower() for f in _OWN_TURN_FIELDS} | {"edge1end"}
-    for slot in _turn_fids(turns):
-        known |= {slot[:-3].lower() + end for end in ("fcid", "fid", "pos")}
-    return all(f.type in ("OID", "Geometry") or f.name.lower().startswith("shape_") or f.name.lower() in known
-               for f in arcpy.ListFields(turns))
-
-
-def _copy_turns(turns, copy):
-    """A new turn layer with the same rows, not linked to roads yet. Pro refuses to copy one out of its dataset."""
-    have = {f.name.lower() for f in arcpy.ListFields(turns)}
-    fields = [f for f in _OWN_TURN_FIELDS if f[0].lower() in have]
-    arcpy.na.CreateTurnFeatureClass(os.path.dirname(copy), os.path.basename(copy), len(_turn_fids(turns)))
-    _add_fields(copy, fields)
-    names = ["SHAPE@"] + [f[0] for f in fields]
-    with arcpy.da.SearchCursor(turns, names) as rows, arcpy.da.InsertCursor(copy, names) as cur:
-        for row in rows:
-            cur.insertRow(row)
-
-
-def _delete_network(nd, roads, turns):
-    """Delete a network dataset of this toolbox, and make its turn layer anew.
-
-    While a layer of the old network is open in the same process, the old turn layer still points at a table of the
-    deleted network, and Update By Geometry fails (measured in Pro 3.8).
-    """
-    copy = turns + NEW if arcpy.Exists(turns) and _has_rows(turns) and _can_remake_turns(roads, turns) else None
-    with _undo_on_error([copy] if copy else []):
-        if copy:
-            _copy_turns(turns, copy)
-        if _is_enterprise(nd):
-            _unregister_versioned(os.path.dirname(nd))      # Pro makes a network on data that is not versioned only
-        arcpy.management.Delete(nd)
-    if copy:
-        arcpy.management.Delete(turns)
-        arcpy.management.Rename(copy, turns)
-
-
 def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_zone=DEFAULT_TIME_ZONE,
                    traffic=None, driving_side="Right", use_levels=True):
     """Create and build a network dataset with Driving, Walking and Cycling modes.
@@ -986,9 +939,6 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
         source = _dataset_name(roads)
         nd = os.path.join(fds, network_name)
         barriers, turns = extra_names(roads)
-        marks = _own_layers(roads)[_plain(turns).lower()]
-        if arcpy.Exists(turns + NEW) and not arcpy.Exists(turns) and has_fields(turns + NEW, marks):
-            arcpy.management.Rename(turns + NEW, turns)     # an earlier run was stopped in _delete_network
         directed = _has_routing_fields(roads, barriers)
         if not directed:
             arcpy.AddWarning("Legacy roads retain horizontal connectivity and original costs. "
@@ -1043,7 +993,9 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
             if template_out:
                 shutil.copyfile(out_xml, template_out)
             if old:
-                _delete_network(nd, roads, turns)
+                if _is_enterprise(fds):
+                    _unregister_versioned(fds)      # Pro makes a network only on data that is not versioned
+                arcpy.management.Delete(nd)
             if time_zone:
                 _time_zone_table(os.path.dirname(fds), time_zone)
                 _msg("Time zone: " + time_zone)
