@@ -203,13 +203,18 @@ def test_edits_of_earlier_runs_are_tried_again_until_the_user_deletes_them():
     rows = [(oid, c._replace(key=tuple(map(C.text, c.key))), state) for oid, c, state in rows]
     found = D.Edits([change(6, mine="Newer")], rows)
     assert [c.mine for c in found.changes] == ["Newer", "Mine", "Mine", "Mine"] and found.old_rows == [2, 5, 6, 7]
-    assert [c.key[0] for c in D.Edits([], rows, everything=True).changes] == list("123456")
+    assert [c.key[0] for c in D.Edits([], rows, everything=True).changes] == list("12346")
 
 
 def test_a_street_with_keep_edit_also_keeps_what_osm_agreed_with():
     rows = [(1, change(1), D.SAME), (2, change(2), D.SAME)]
     found = D.Edits([change(1, D.KEEP_FIELD, "1")], rows)
     assert len(found.changes) == 2 and found.old_rows == [2]
+
+
+def test_without_the_roads_a_street_with_keep_edit_also_keeps_what_osm_agreed_with():
+    rows = [(1, change(1), D.SAME), (2, change(2), D.SAME), (3, change(1, D.KEEP_FIELD, "1"), D.KEPT)]
+    assert len(D.Edits([], rows, everything=True).changes) == 2
 
 
 def test_new_streets_do_not_replace_each_other():
@@ -418,3 +423,22 @@ def test_a_line_at_the_junction_of_a_deleted_loop_does_not_stand_for_it():
     loop = C.Change(C.DELETED, (10.0, "1", "1", 0), None, "{}", None, meters((0, 0), (90, 0), (90, 90), (0, 0)))
     for line, found in (((0, 0), (0, -90)), False), (((0, 0), (91, 1), (90, 90)), True):
         assert bool(D._covered([loop, C.Change(C.ADDED, (None,) * 4, None, None, "{}", meters(*line))], C.TOLERANCE)) == found
+
+
+RING = [(10, None, [1, 2, 3, 7, 1]), (21, {"highway": "service"}, [1, 5]), (23, {"highway": "service"}, [3, 4])]
+
+
+@pytest.mark.parametrize("half", (0, 1))
+def test_an_edit_on_a_ring_survives_a_new_vertex_and_a_new_side_street(monkeypatch, half):
+    monkeypatch.setitem(NODES, 9, (50.0015, 26.0))
+    old = network(RING)[0]
+    was = rows(old)
+    ring = [i for i, (key, *_) in enumerate(was) if key[0] == 10]
+    assert len(ring) == 2
+    name = [tuple("Mine" if i == ring[half] and n == "name" else v for n, v in zip(E.FIELD_NAMES, row))
+            for i, (*_, row) in enumerate(was)]
+    changes = C.find(was, [(key, shape, row) for (key, shape, _), row in zip(was, name)], E.FIELD_NAMES)
+    new = [(10, None, [1, 9, 2, 3, 7, 1]), *RING[1:], (30, {"highway": "service"}, [2, 6])]
+    edges, edits, *_ = run(RING, new, changes)
+    assert value(edges, "name") == (["Old", "Old", "Mine"] if half else ["Mine", "Mine", "Old"])
+    assert {e.state for e in edits} == {D.KEPT}

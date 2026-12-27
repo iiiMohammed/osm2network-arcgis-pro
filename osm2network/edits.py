@@ -71,11 +71,12 @@ def _fits(change):
 
 class Edit(object):
     """One edit and what became of it."""
-    __slots__ = ("change", "state", "osm_now", "put", "oid", "fresh")
+    __slots__ = ("change", "state", "osm_now", "put", "oid", "fresh", "coords")
 
     def __init__(self, change, oid=None, fresh=True):
         self.change, self.oid, self.fresh = change, oid, fresh
         self.state, self.osm_now, self.put = OPEN, None, []
+        self.coords = None      # the line of the edge in WGS 84, where the key is not the one of the edited street
 
     def on(self, e, original, mine):
         """The part of this edit on one edge. It has the key of the edge, so that the next run knows it again."""
@@ -83,7 +84,10 @@ class Edit(object):
         key = tuple(e.values[_AT[k]] for k in KEYS)
         new = c._replace(key=key, original=original, mine=mine, length=e.values[_AT["length_m"]] if c.length else None)
         same = _identity(new) == _identity(c) and (original, mine) == (c.original, c.mine) and _close(new.length, c.length)
-        return Edit(new, self.oid if same else None, self.fresh)
+        part = Edit(new, self.oid if same else None, self.fresh)
+        if tuple(map(C.text, key)) != tuple(map(C.text, c.key)):
+            part.coords = e.coords
+        return part
 
 
 class _Finder(object):
@@ -119,19 +123,18 @@ class _Finder(object):
         both = self.by_node[first] & self.by_node[last]
         own = [place for place in both if place[0] == way]
         if own:
-            return self._on(own[0], first, last) if len(own) == 1 else None
+            return self._on(own[0], first, last, length) if len(own) == 1 else None
         if self.before is None:
             return None
         return self._other(first, last, both, length) or self._chain(way, first, last, length)
 
     def _other(self, first, last, places, length):
         # a way that was there beside the edited one is another street
-        found = [self._on(place, first, last) for place in places if not {first, last} <= self.before(place[0])]
+        found = [self._on(place, first, last, length) for place in places if not {first, last} <= self.before(place[0])]
         if len(found) != 1 or not found[0]:
             return None
         # another way between the same nodes can be another street
-        size = sum(e.values[_AT["length_m"]] for e in found[0][0])
-        return found[0] if length and not found[0][2] and abs(size - length) <= 1 + 0.01 * length else None
+        return found[0] if length and not found[0][2] and _as_long(found[0][0], length) else None
 
     def _chain(self, way, first, last, length):
         """The edges of the way and of new ways that together lead from one node to the other over the same length.
@@ -167,11 +170,18 @@ class _Finder(object):
             return None
         return [e for e, _ in found[0]], found[0][0][1], False
 
-    def _on(self, place, first, last):
+    def _on(self, place, first, last, length):
         refs = self.places[place[0]][place[1]]
-        if refs.count(first) != 1 or refs.count(last) != 1 or first == last:
-            return None
-        a, b = refs.index(first), refs.index(last)
+        spots = [(a, b) for a, n in enumerate(refs) if n == first for b, m in enumerate(refs) if m == last
+                 and (a != b if first != last else a < b)]
+        found = [self._between(place, *spot) for spot in spots]
+        if len(spots) == 1:
+            return found[0]
+        # a closed way has its first node twice: the length tells which side was edited
+        found = [f for f in found if f and not f[2] and length and _as_long(f[0], length)]
+        return found[0] if len(found) == 1 else None
+
+    def _between(self, place, a, b):
         low, high = min(a, b), max(a, b)
         at, inside = low, []
         for start, end, e in sorted(self.edges[place], key=lambda x: x[0]):
@@ -181,6 +191,10 @@ class _Finder(object):
                 inside.append(e)
                 at = end
         return (inside, a > b, False) if at == high else None
+
+
+def _as_long(edges, length):
+    return abs(sum(e.values[_AT["length_m"]] for e in edges) - length) <= 1 + 0.01 * length
 
 
 def _key(change):
@@ -200,8 +214,7 @@ def _same_place(key, place, length, ends):
     if not place or min(key[:3]) > 0:
         return place
     edges, turned, longer = place
-    size = sum(e.values[_AT["length_m"]] for e in edges)
-    if longer or not ends or not length or abs(size - length) > 1 + 0.01 * length:
+    if longer or not ends or not length or not _as_long(edges, length):
         return None
     first, last = edges[0].coords[0], edges[-1].coords[-1]
     if turned:
@@ -469,14 +482,16 @@ class Edits(object):
         now = {_identity(c) for c in found}
         # a line that the user moved earlier says nothing about a street that is deleted now
         now |= {_identity(c._replace(kind=C.SHAPE)) for c in found if c.kind == C.DELETED}
-        self._keep = {_identity(c)[1] for c in found if c.field == KEEP_FIELD and c.mine == "1"}
+        marks = [*found, *(c for _, c, _ in rows)] if everything else found
+        self._keep = {_identity(c)[1] for c in marks if c.field == KEEP_FIELD and c.mine == "1"}
         self._flagged, self.old_rows, again, seen = set(), [], [], set()
         for oid, change, state in rows:
             me = _identity(change)
             if state == CHECK:
                 self._flagged.add(me)
             # what is in the network is found there, unless the user took it back
-            wanted = everything or state in (None, OPEN, OVERRULED) or state == SAME and me[1] in self._keep
+            wanted = (state in (None, OPEN, OVERRULED) or state == SAME and me[1] in self._keep
+                      or everything and state != SAME)
             if wanted and me not in now and me not in seen:
                 seen.add(me)
                 again.append((oid, change))
@@ -490,6 +505,7 @@ class Edits(object):
         self.exists, self.own, self.records = True, [], {}
         self.before, self.near, self.ends = None, C.TOLERANCE, None      # see apply
         self.reference = None       # the coordinate system of the lines
+        self.definitions = {}       # {lower-case name: definition} of the user's fields that edits of earlier runs have
         self.unsaved = []           # fields of the user with values that cannot be put back
 
     def apply(self, edges, ways, profile=rules.DEFAULT_PROFILE):

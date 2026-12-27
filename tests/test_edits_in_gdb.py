@@ -487,3 +487,41 @@ def test_an_upgraded_copy_says_what_it_does_not_have(gdb):
     ops._empty_originals(ROADS)
     ops._warn_copy(ROADS, ops._find_edits(ROADS))
     assert "no record" in ops.arcpy.AddWarning.call_args.args[0]
+
+
+@pytest.mark.parametrize("later", ([1, 2, 3, 4], [4, 3, 2, 1]))
+def test_an_edit_on_a_street_of_the_merge_tool_waits_for_its_connection(gdb, later):
+    closed = {"highway": "residential", "motor_vehicle": "no"}
+    gdb["make"]([(-17, closed, [1, 2, 3, 4]), *SIDES])
+    for row in street(gdb, -17):
+        row["car_ok"] = 1
+    cut = [(-17, closed, later), *SIDES, (30, {"highway": "service"}, [2, 6])]
+    more = [(31, [5, 6, 7, 8]), (32, [5, 7]), (33, [6, 8])]
+    apart = [(-17, closed, later), (30, {"highway": "footway"}, [2, 6]),
+             *((way, {"highway": "service"}, refs) for way, refs in more)]
+    gdb["make"](apart, keep_connected=True)
+    assert set(saved(gdb, "state")) == {("changed again by the tool",)}
+    gdb["make"](cut)
+    assert [row["car_ok"] for row in street(gdb, -17)] == [1, 1]
+    assert set(saved(gdb, "state")) == {("in the network",)}
+
+
+def test_after_the_roads_were_emptied_a_value_that_osm_took_over_follows_osm(gdb):
+    gdb["make"](STREET)
+    street(gdb)[0]["name"] = "Mine"
+    gdb["make"](STREET, name="Mine")
+    assert saved(gdb, "state") == [("now in OSM too",)]
+    gdb[ROADS].rows.clear()
+    gdb["make"](STREET, name="Third")
+    assert street(gdb)[0]["name"] == "Third"
+
+
+def test_a_field_of_the_user_keeps_its_type_when_the_roads_are_gone(gdb):
+    gdb["make"](STREET)
+    gdb[ROADS].add("checked", "SHORT")
+    street(gdb)[0]["checked"] = 3
+    gdb["make"](STREET)
+    for _ in range(2):
+        del gdb[ROADS]
+        gdb["make"](STREET)
+        assert gdb[ROADS].fields["checked"][1] == "SmallInteger" and street(gdb)[0]["checked"] == 3

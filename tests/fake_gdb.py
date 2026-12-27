@@ -20,6 +20,8 @@ def iter_with(rows):
 
 
 class Line(bytes):
+    WKB = property(bytes)
+
     def projectAs(self, _):
         (*_, count), size = struct.unpack("<BII", self[:9]), 16
         ends = (struct.unpack_from("<dd", self, 9 + size * k) for k in (0, count - 1))
@@ -129,12 +131,13 @@ def connect(api):
     tools = api.management
     tools.CopyFeatures, tools.Delete, tools.AddFields, tools.CreateFeatureclass = copy, delete, add_fields, create
     tools.CreateTable = create
+    api.da.ListDomains = lambda _: []
     tools.CreateFeatureDataset = lambda gdb, name, _: tables.update({os.path.join(gdb, name): None})
     tools.TruncateTable = lambda path: tables[path].rows.clear()
     tools.GetCount = lambda path: [str(len(tables[path].rows))]
     api.ListFields, api.Exists = fields, tables.__contains__
     api.FromWKB = lambda data, _: Line(data)
-    api.AsShape = lambda data, _: SimpleNamespace(projectAs=lambda __: SimpleNamespace(WKB=wkb(data["paths"][0])))
+    api.AsShape = lambda data, _: SimpleNamespace(projectAs=lambda __: Line(wkb(data["paths"][0])))
     api.Describe = lambda path: SimpleNamespace(
         DSID=1 + sorted(n for n in tables if isinstance(n, str)).index(path),
         dataType="FeatureDataset" if tables.get(path) is None else "FeatureClass", spatialReference=SR, OIDFieldName="OBJECTID",

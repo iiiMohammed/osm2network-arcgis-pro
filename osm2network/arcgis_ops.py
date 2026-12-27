@@ -72,6 +72,7 @@ EDIT_FIELDS = [
     ("osm_now", "TEXT", 32000, "Value from OSM now"),
     ("state", "TEXT", 64, "What became of the edit"),
     ("length_m", "DOUBLE", None, "Length of the street (m)"),
+    ("definition", "TEXT", 32000, "Definition of a field that you added"),
 ]
 KEEP_FIELDS = [(D.KEEP_FIELD, "SHORT", None, "1 = keep my edits, also when OSM changes")]
 _FIELD_TYPES = {"String": "TEXT", "Integer": "LONG", "SmallInteger": "SHORT", "Double": "DOUBLE", "Single": "FLOAT",
@@ -654,6 +655,9 @@ def _find_edits(roads):
     if edits.back:
         _msg("Streets that you deleted before and whose rows you removed from %s come back: %d" % (path, len(edits.back)))
     edits.exists, edits.own, edits.records = exists, own, records
+    if saved and has_fields(path, ["definition"]):
+        with arcpy.da.SearchCursor(path, ["field", "definition"]) as cursor:
+            edits.definitions = {field.lower(): text for field, text in cursor if field and text}
     if exists:
         edits.unsaved = [f.name for f in about.fields if f.type in ("Blob", "Raster") and _has_values(roads, f.name)]
     edits.reference = reference = arcpy.Describe(like).spatialReference
@@ -706,6 +710,7 @@ def _write_edits(roads, edits):
         _add_fields(path, missing)
     now, target = datetime.datetime.now().replace(microsecond=0), arcpy.Describe(path).spatialReference
     reference = edits.reference
+    fields = {**edits.definitions, **{field[0].lower(): json.dumps(field, default=str) for field in edits.own}}
     same_place, old = target.exportToString() == reference.exportToString(), set(edits.old_rows)
     with _editing(os.path.dirname(path)):
         if old:
@@ -718,13 +723,17 @@ def _write_edits(roads, edits):
                 c = edit.change
                 # the coordinate system can differ from the one of an earlier run
                 shape = arcpy.FromWKB(bytearray(c.shape), reference) if c.shape else None
-                if shape and not same_place:
+                if edit.coords:
+                    shape = arcpy.AsShape({"paths": [[list(point) for point in edit.coords]],
+                                           "spatialReference": {"wkid": 4326}}, True).projectAs(target)
+                elif shape and not same_place:
                     shape = shape.projectAs(target)
                 keys = [C.text(value) for value in c.key] + [None] * (len(D.KEYS) - len(c.key))
                 state = D.OPEN
                 if edit.fresh and edit.state in (D.KEPT, D.SAME, D.CHECK):
                     state = D.CHECK if edit.state == D.CHECK else D.PENDING
-                edit.oid = cursor.insertRow([shape, c.kind, *keys, c.field, c.original, c.mine, now, None, state, c.length])
+                edit.oid = cursor.insertRow([shape, c.kind, *keys, c.field, c.original, c.mine, now, None, state, c.length,
+                                              fields.get((c.field or "").lower())])
 
 
 def _warn_enterprise(roads):
@@ -810,7 +819,10 @@ def _write_own_fields(roads, edits, edge_list, oids):
     have = _value_fields(arcpy.Describe(roads))
     lost = [name for name in names if name.lower() not in have]
     if lost:        # the old roads were gone, for example after a run that was stopped
-        _add_fields(roads, [(name, "TEXT", 32000, None) for name in lost])
+        domains = {domain.name for domain in arcpy.da.ListDomains(os.path.dirname(os.path.dirname(roads)))}
+        for name in lost:
+            field = json.loads(edits.definitions.get(name.lower()) or "null") or [name, "TEXT", name, 32000, "", ""]
+            arcpy.management.AddFields(roads, [[*field[:5], field[5] if field[5] in domains else ""]])
         have = _value_fields(arcpy.Describe(roads))
     rows, unfit, edge_of = {}, set(), {}
     for e, oid in zip(edge_list, oids):
