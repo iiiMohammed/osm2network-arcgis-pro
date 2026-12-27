@@ -478,16 +478,13 @@ def _own_layers(roads):
     return {_plain(path).lower(): fields for path, fields in marks.items()}
 
 
-def _unfinished(path, extra=0):
-    """Whether an earlier run was stopped while it made this layer: no rows, and no field that this toolbox does not write.
-
-    extra: how many other fields it can have. Pro gives the system junctions of a network one more.
-    """
+def _unfinished(path):
+    """Whether an earlier run was stopped while it made this layer: no rows, and no field that this toolbox does not write."""
     if int(arcpy.management.GetCount(path)[0]):
         return False
     ours = {f[0].lower() for f in (*E.FIELDS, *E.BARRIER_FIELDS, *E.TURN_FIELDS, *G.FIELDS, *G.STREET_FIELDS)} | {"edge_count"}
     names = [f.name.lower() for f in arcpy.ListFields(path) if not getattr(f, "required", False)]
-    return extra >= sum(not (name in ours or re.fullmatch(r"edge\d+(end|fcid|fid|pos)|edge1end", name)) for name in names)
+    return all(name in ours or re.fullmatch(r"edge\d+(end|fcid|fid|pos)|edge1end", name) for name in names)
 
 
 def _children(fds):
@@ -624,7 +621,7 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
         networks, layers, others, tied = _sort_dataset(fds, roads)
         # the junctions of a network that a stopped run did not finish
         rest = [name for name in others if network_name and _plain(name).lower() == (network_name + JUNCTIONS).lower()
-                and not arcpy.Exists(os.path.join(fds, network_name)) and _unfinished(os.path.join(fds, name), extra=1)]
+                and not arcpy.Exists(os.path.join(fds, network_name)) and _unfinished(os.path.join(fds, name))]
         layers, others = layers + rest, [name for name in others if name not in rest]
         if tied:
             raise arcpy.ExecuteError(
@@ -678,26 +675,25 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
 
 def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
                spatial_ref=None, overwrite=False, keep_connected=True, speed_profile=rules.DEFAULT_PROFILE,
-               urban_density=rules.URBAN_DENSITY_DEFAULT, network_name=None):
+               urban_density=rules.URBAN_DENSITY_DEFAULT):
     """Read an OSM file and write a routable road feature class.
 
     With keep_connected, each travel mode is closed on the edges outside its
     largest connected network (islands and one-way traps), so that any two
     points open to a mode can reach each other.
-    network_name: the network that will be built on the roads, when it is known.
 
     Returns the path of the roads feature class.
     """
     t0 = time.time()
     fds = os.path.join(gdb, fds_name)
     roads = os.path.join(fds, roads_name)
-    _check_import(roads, overwrite, spatial_ref, network_name)
+    _check_import(roads, overwrite, spatial_ref)
     ways, ids, lons, lats, barriers, restrictions, exits = _read_all(osm_file, speed_profile)
 
     edge_list = _make_edges(ways, ids, lons, lats, keep_connected, barriers, speed_profile, urban_density)
     turns = E.build_turns(edge_list, restrictions, log=_msg, strict=True)
 
-    remove, networks, others = _check_import(roads, overwrite, spatial_ref, network_name)      # again: reading takes minutes
+    remove, networks, others = _check_import(roads, overwrite, spatial_ref)       # again: reading a large file takes minutes
     if others:
         utm = arcpy.SpatialReference(E.utm_epsg(float(np.median(lons)), float(np.median(lats))))
         current = arcpy.Describe(fds).spatialReference
@@ -1087,7 +1083,7 @@ def complete(osm_file, gdb, fds_name=DEFAULT_FDS, network_name=DEFAULT_NETWORK,
     if traffic:
         _check_traffic_tables(gdb, gone)
     roads = import_osm(osm_file, gdb, fds_name, DEFAULT_ROADS, spatial_ref, overwrite, keep_connected,
-                       speed_profile, urban_density, network_name)
+                       speed_profile, urban_density)
     add_indexes(roads)
     return create_network(roads, network_name, time_zone=time_zone, traffic=traffic, driving_side=driving_side,
                           use_levels=use_levels)
