@@ -619,10 +619,6 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
         if about.dataType != "FeatureDataset":
             raise arcpy.ExecuteError("%s is not a feature dataset. Choose another name." % fds)
         networks, layers, others, tied = _sort_dataset(fds, roads)
-        # the junctions of a network that a stopped run did not finish
-        rest = [name for name in others if network_name and _plain(name).lower() == (network_name + JUNCTIONS).lower()
-                and not arcpy.Exists(os.path.join(fds, network_name)) and _unfinished(os.path.join(fds, name))]
-        layers, others = layers + rest, [name for name in others if name not in rest]
         if tied:
             raise arcpy.ExecuteError(
                 "Nothing was changed. This data was not made by this toolbox, but it uses the roads in %s, has the name of "
