@@ -640,6 +640,7 @@ def _find_edits(roads):
         found, applied = _changes(roads, about, recorded)
     elif exists and all(name in fields for name in (*D.KEYS, "length_m", D.KEEP_FIELD)):
         names, way_ends = list(fields), []
+        shown = [name if name in E.FIELD_NAMES or name == D.KEEP_FIELD else fields[name].name for name in names]
 
         def nodes():
             return _nodes_by_way(way_ends)
@@ -647,7 +648,7 @@ def _find_edits(roads):
             way_ends.append([values[names.index(k)] for k in D.KEYS[:3]])
             if values[names.index(D.KEEP_FIELD)] == 1:
                 key = tuple(values[names.index(k)] for k in D.KEYS)
-                found += D.from_marked(key, values[names.index("length_m")], names, values, bytes(shape or b""))
+                found += D.from_marked(key, values[names.index("length_m")], shown, values, bytes(shape or b""))
         if not way_ends:        # emptied by a run that stopped: nothing is known about the old ways
             nodes = None
     edits = D.Edits(found, _saved_edits(path, like) if saved else (), everything=not recorded,
@@ -754,8 +755,12 @@ def _layers_to_save(roads, edits):
 
 def _warn_copy(roads, edits):
     """Say which edits an upgraded copy does not have. The source keeps them."""
-    layers = _layers_to_save(roads, edits) if edits else []
-    if edits and edits.exists and not edits.recorded:
+    if edits is None:
+        if _is_enterprise(roads):
+            _warn_enterprise(roads)
+        return
+    layers = _layers_to_save(roads, edits)
+    if edits.exists and not edits.recorded:
         arcpy.AddWarning("This network has no record of the original roads, so the tool cannot tell which values you edited. "
                          "The copy has only the edits of streets with 1 in the field keep_edit.")
     elif layers:

@@ -525,3 +525,10 @@ def test_a_field_of_the_user_keeps_its_type_when_the_roads_are_gone(gdb):
         del gdb[ROADS]
         gdb["make"](STREET)
         assert gdb[ROADS].fields["checked"][1] == "SmallInteger" and street(gdb)[0]["checked"] == 3
+
+
+def test_an_upgraded_copy_of_an_enterprise_network_warns_about_all_edits(gdb, monkeypatch):
+    ops = gdb["ops"]  # noqa: F811
+    monkeypatch.setattr(ops, "_is_enterprise", lambda _: True)
+    ops._warn_copy(ROADS, ops._find_edits(ROADS))
+    assert "enterprise" in ops.arcpy.AddWarning.call_args.args[0]

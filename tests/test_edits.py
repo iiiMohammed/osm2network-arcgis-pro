@@ -442,3 +442,22 @@ def test_an_edit_on_a_ring_survives_a_new_vertex_and_a_new_side_street(monkeypat
     edges, edits, *_ = run(RING, new, changes)
     assert value(edges, "name") == (["Old", "Old", "Mine"] if half else ["Mine", "Mine", "Old"])
     assert {e.state for e in edits} == {D.KEPT}
+
+
+def test_the_length_of_the_roads_now_wins_over_the_one_of_an_older_edit():
+    now, = edited(network(STREET)[0], name="Mine")
+    older = now._replace(field="ft_delay", original="0", mine="2", length=now.length * 0.9)
+    edges, ways = network([(11, None, [1, 2, 3, 4]), *SIDES])
+    D.apply(edges, ways, [now, older], oids=[None, 1], before=lambda way: {1, 4} if way == 10 else set())
+    assert value(edges, "name", 11) == ["Mine"]
+
+
+def test_a_time_that_osm_took_over_is_not_an_edit_any_more():
+    time, = value(network(STREET)[0], "car_min")
+    edges, (edit,), original, *_ = run(STREET, STREET, car_min=time * 1.0002, tags={})
+    assert edit.state == D.SAME and [time] == value(edges, "car_min") == [o["car_min"] for o in original.values()]
+
+
+def test_the_case_of_a_field_name_does_not_make_another_edit():
+    found = D.Edits([change(field="checked", mine="4")], [(1, change(field="Checked", mine="3"), D.PENDING)], everything=True)
+    assert [(c.field, c.mine) for c in found.changes] == [("checked", "4")] and found.old_rows == [1]

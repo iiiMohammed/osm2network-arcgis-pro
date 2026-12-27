@@ -249,10 +249,11 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=N
     keep = {_key(c) for c in changes if c.field == KEEP_FIELD and c.mine == "1"}
     keys = {_key(c) for c in changes if c.kind in (C.VALUE, C.DELETED)} - {None}
     finder = _Finder(edges, ways, keys, before)
-    lengths = {_key(c): c.length for c in changes if c.length}
+    by_age = [edit.change for edit in sorted(edits, key=lambda edit: edit.fresh)]      # what the roads show now wins
+    lengths = {_key(c): c.length for c in by_age if c.length}
     found = {key: finder.find(key, lengths.get(key)) for key in keys}
     # these have the line from before the edit. An older row of a moved line does not
-    numbered = {_key(c): c for c in changes if c.kind in (C.VALUE, C.DELETED) and c.shape and _key(c)
+    numbered = {_key(c): c for c in by_age if c.kind in (C.VALUE, C.DELETED) and c.shape and _key(c)
                 and min(_key(c)[:3]) < 0} if ends else {}
     found = {key: _same_place(key, place, lengths.get(key), numbered.get(key) and ends(numbered[key]))
              for key, place in found.items()}
@@ -399,6 +400,8 @@ def _edit(e, asked, keep, original, extra, profile):
         else:
             same, untouched, value = now == mine, now == was, mine
         forced = any(_key(other.change) in keep for other, _ in group)
+        if same:                # times can differ a little: the roads and their record must not
+            value = now
         original[field] = now
         put(field, value)
         if field in _TIMES and edit.change.length and was is not None:
@@ -471,7 +474,11 @@ class Edits(object):
     """
 
     def __init__(self, found, rows=(), everything=False, applied=()):
-        rows = list(rows)
+        rows, names = list(rows), {}
+        for c in (*found, *(c for _, c, _ in rows)):        # ArcGIS does not tell "Width" from "width"
+            names.setdefault((c.field or "").lower(), c.field)
+        found = [c._replace(field=names[(c.field or "").lower()]) for c in found]
+        rows = [(oid, c._replace(field=names[(c.field or "").lower()]), state) for oid, c, state in rows]
         listed = {_identity(change) for _, change, _ in rows}
         # a run that stopped before the new roads can have written rows for streets that these roads do not have
         shown = {_identity(c) for c in found}
