@@ -299,3 +299,44 @@ def test_a_street_that_moved_a_little_is_noticed_in_degrees(gdb):
     assert saved(gdb, "change", "state") == [("shape", "not in the network")]
     feet = SimpleNamespace(type="Projected", metersPerUnit=0.3048)
     assert gdb["ops"]._near(feet) == pytest.approx(C.TOLERANCE / 0.3048)
+
+
+def test_emptied_roads_are_loaded_again(gdb):
+    gdb["make"](STREET)
+    street(gdb)[0]["name"] = "Mine"
+    gdb["make"](STREET)
+    gdb[ROADS].rows.clear()
+    for _ in range(2):
+        gdb["make"](STREET)
+        assert len(gdb[ROADS].rows) == 3 and street(gdb)[0]["name"] == "Mine"
+    assert not any("_Before_" in str(name) for name in gdb)
+
+
+def test_a_deletion_is_taken_back_after_a_run_that_stopped_at_the_end(gdb, monkeypatch):
+    gdb["make"](STREET)
+    gdb[ROADS].rows.remove(street(gdb)[0])
+    with monkeypatch.context() as patch:
+        patch.setattr(gdb["ops"], "_write_states", MagicMock(side_effect=RuntimeError("locked")))
+        gdb["make"](STREET)
+    assert saved(gdb, "state") == [("the run did not finish",)]
+    gdb[SAVED].rows.clear()
+    gdb["make"](STREET)
+    assert len(street(gdb)) == 1
+
+
+def test_a_barrier_goes_with_its_deleted_street(gdb):
+    ops = gdb["ops"]  # noqa: F811
+    barriers = [SimpleNamespace(node=n, values=[None] * len(ops.E.BARRIER_FIELDS)) for n in (1, 2, 5)]
+    edges, ways = network(STREET)
+    removed = [e for e in edges if e.values[0] == 21]
+    edits = SimpleNamespace(removed=removed, apply=lambda *_: [e for e in edges if e not in removed], edits=[])
+    ids = np.array(sorted(NODES), dtype=np.int64)
+    ops.E.build_edges, build = MagicMock(return_value=edges), ops.E.build_edges
+    ops.E.close_unreached_points, close = MagicMock(return_value={}), ops.E.close_unreached_points
+    ops.E.assign_levels, levels = MagicMock(return_value=dict.fromkeys(
+        ("ambiguous_nodes", "invalid_hint_edges", "orphan_barriers"), 0)), ops.E.assign_levels
+    try:
+        ops._make_edges(ways, ids, [], [], False, barriers, edits=edits)
+    finally:
+        ops.E.build_edges, ops.E.close_unreached_points, ops.E.assign_levels = build, close, levels
+    assert [b.node for b in barriers] == [1, 2]

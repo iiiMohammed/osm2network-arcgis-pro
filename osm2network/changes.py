@@ -91,10 +91,6 @@ def parts(wkb):
     return line()
 
 
-def _wkb(line):
-    return struct.pack("<BII", 1, 2, len(line)) + b"".join(struct.pack("<dd", *point) for point in line)
-
-
 def _length(line):
     return sum(math.dist(a, b) for a, b in zip(line, line[1:]))
 
@@ -139,9 +135,16 @@ def _stretch(piece, whole, near):
     return begin, at
 
 
-def covers(line, piece, near=TOLERANCE):
-    """Whether a line passes along the whole of another one, in any direction."""
-    return any(_stretch(piece, _wkb(way), near) for part in parts(line) for way in (part, part[::-1]))
+def distance(point, line):
+    """From a point to the nearest place on a line [(x, y), ...]."""
+    out = math.dist(point, line[0])
+    for a, b in zip(line, line[1:]):
+        size = math.dist(a, b)
+        if size:
+            t = ((point[0] - a[0]) * (b[0] - a[0]) + (point[1] - a[1]) * (b[1] - a[1])) / size / size
+            t = min(max(t, 0.0), 1.0)
+            out = min(out, math.dist(point, (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))))
+    return out
 
 
 def _split_of(row, rows, near):

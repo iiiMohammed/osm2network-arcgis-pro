@@ -336,12 +336,13 @@ def _add_fields(table, fields):
                                        for name, ftype, length, alias in fields])
 
 
-def _make_edges(ways, ids, lons, lats, keep_connected, barriers=(), profile=rules.DEFAULT_PROFILE,
+def _make_edges(ways, ids, lons, lats, keep_connected, barriers=None, profile=rules.DEFAULT_PROFILE,
                 urban_density=rules.URBAN_DENSITY_DEFAULT, edits=None):
     """Split ways into edges with per-mode times; returns the list of edges.
 
     edits: the edits of the user (D.Edits). They come before everything that depends on the values of all edges.
     """
+    barriers = [] if barriers is None else barriers
     _progress("Splitting ways at intersections and computing travel times")
     density_mode = ("on" if urban_density else "off") if rules.uses_density(profile) else "not used"
     _msg("Car speed profile: %s, urban density speeds: %s" % (profile, density_mode))
@@ -350,6 +351,10 @@ def _make_edges(ways, ids, lons, lats, keep_connected, barriers=(), profile=rule
     if edits:
         _progress("Putting your edits into the new roads")
         edge_list = edits.apply(edge_list, ways, profile)
+        if edits.removed:       # a barrier without a street would be an error in the network
+            left = {n for e in edge_list for n in e.ends}
+            alone = {n for e in edits.removed for n in e.ends} - left
+            barriers[:] = [b for b in barriers if b.node not in alone]
     if keep_connected:
         _progress("Keeping the largest connected network for each travel mode")
         edge_list = E.keep_largest_components(edge_list, log=_msg, barriers=barriers)
@@ -606,6 +611,10 @@ def _find_edits(roads):
                 f.domain or ""]
                for name, f in fields.items()
                if name not in E.FIELD_NAMES and name != D.KEEP_FIELD and f.type in _FIELD_TYPES]
+        if recorded and not int(arcpy.management.GetCount(roads)[0]):
+            # nobody deletes every street one by one: the roads were emptied to load them again
+            _msg("%s is empty, so all streets come from OpenStreetMap again, with the edits in %s" % (roads, path))
+            exists, recorded = False, None
     if recorded:
         found, applied = _changes(roads, about, recorded)
 
@@ -1597,7 +1606,9 @@ def _check_build(result, nd):
     """The first build precedes turn linking. Check the final build, including recovery."""
     for i in range(result.messageCount):
         if result.getSeverity(i) == 1 and "030116" in result.getMessage(i):
-            raise arcpy.ExecuteError("Network build errors in %s. %s" % (nd, result.getMessage(i)))
+            text = "Network build errors in %s. %s" % (nd, result.getMessage(i))
+            arcpy.AddError(text)        # else a script can see the build, which only gave a warning, as the last result
+            raise arcpy.ExecuteError(text)
 
 
 def _copy_records(sources, gdb, restored):
@@ -1649,7 +1660,12 @@ def _backup_network(folder, nd, sources, template, modes, zone, profiles, signpo
     for original, copy in expected:
         if not arcpy.Exists(copy) or int(arcpy.management.GetCount(copy)[0]) != int(arcpy.management.GetCount(original)[0]):
             raise arcpy.ExecuteError("Recovery copy verification failed for " + original)
-    _check_build(arcpy.na.BuildNetwork(rebuilt, "FORCE_FULL_BUILD"), rebuilt)
+    try:
+        _check_build(arcpy.na.BuildNetwork(rebuilt, "FORCE_FULL_BUILD"), rebuilt)
+    except arcpy.ExecuteError:
+        arcpy.AddError("Nothing was changed in the current network. When you deleted streets by hand, their barriers are left "
+                       "without a street: run Refresh existing network first, which removes them, then upgrade.")
+        raise
     if sorted(arcpy.nax.GetTravelModes(rebuilt)) != modes:
         raise arcpy.ExecuteError("The recovery network has different travel modes. Upgrade cancelled.")
     _msg("Verified recovery network: " + rebuilt)
@@ -1884,7 +1900,7 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         if action == ACTION_REFRESH:
             _has_routing_fields(roads, b_fc)
         edits = _find_edits(roads)
-        edge_list = _make_edges(ways, ids, lons, lats, keep_connected, barriers if has_extras else (),
+        edge_list = _make_edges(ways, ids, lons, lats, keep_connected, barriers if has_extras else [],
                                 speed_profile, urban_density, edits)
         if has_extras:
             turns = E.build_turns(edge_list, restrictions, log=_msg, strict=True)

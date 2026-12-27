@@ -1,4 +1,5 @@
 """The edits of a user in new OSM data, without ArcGIS."""
+import fake_gdb
 import pytest
 
 from osm2network import changes as C
@@ -287,9 +288,12 @@ def test_an_edit_that_fits_only_on_a_part_of_a_street_is_tried_again():
     assert value(edges, "name") == ["Old", "A"] and found.counts() == {D.KEPT: 1, D.OPEN: 2} and found.old_rows == []
 
 
+def meters(*points):
+    return fake_gdb.wkb([(p * 100.0, 0.0) if not isinstance(p, tuple) else p for p in points])
+
+
 def test_streets_that_the_user_merged_leave_no_gap():
-    def line(*points):
-        return C._wkb([(p * 100.0, 0.0) for p in points])
+    line = meters
     old = [((10.0, "1", "2", 0), line(1, 2), ("Old",)), ((10.0, "2", "4", 1), line(2, 3, 4), ("Old",))]
     for whole in (line(1, 2, 3, 4), line(4, 3, 2, 1)):
         changes = C.find(old, [(old[0][0], whole, ("Old",))], ["name"])
@@ -312,5 +316,40 @@ def test_a_run_that_did_not_finish_leaves_the_roads_in_charge():
     assert D.Edits([], [(1, change(), D.PENDING)]).changes == []
     assert D.Edits([], [(1, change(), D.PENDING)], everything=True).changes == [change()]
     gone = change(2, None, None, C.DELETED)
-    assert D.Edits([gone], [(1, change(), D.PENDING)], applied={gone.key}).back == []
+    cut = change(3, None, None, C.DELETED)     # the new roads would have had it under this key
+    assert D.Edits([gone], [(1, cut, D.PENDING)], applied={gone.key}).back == []
     assert D.Edits([gone], [(1, change(), D.KEPT)], applied={gone.key}).back == [gone]
+
+
+@pytest.mark.parametrize("lines, gap", [
+    ([meters(1, 2), meters(2, 4)], False), ([meters((100, 5), (400, 5))], False),
+    ([meters((100, 0), (250, 90), (400, 0))], False),
+    ([meters(1, 2)], True), ([meters(1, 2), meters(3, 4)], True), ([meters((100, 50), (400, 50))], True)])
+def test_a_deleted_street_that_the_user_drew_again_leaves_no_gap(lines, gap):
+    old, _ = network(STREET)
+    key, _, row = rows(old)[1 if old[0].values[0] != 10 else 0]
+    changes = [C.Change(C.DELETED, key, None, "{}", None, meters(1, 4))]
+    changes += [C.Change(C.ADDED, (None,) * 4, None, None, "{}", line) for line in lines]
+    assert bool(run(STREET, STREET, changes)[3]) == gap
+
+
+HALF = [(10, None, [1, 2]), (31, None, [2, 3, 4]), *SIDES]
+
+
+def test_a_street_of_which_a_part_got_another_id_keeps_its_edits():
+    edges, edits, *_ = run(STREET, HALF, name="Mine")
+    assert value(edges, "name") == value(edges, "name", 31) == ["Mine"] and [e.state for e in edits] == [D.KEPT] * 2
+    old, _ = network(STREET)
+    gone = C.find(rows(old), [r for r in rows(old) if r[0][0] != 10], E.FIELD_NAMES)
+    assert len(run(STREET, HALF, gone)[3]) == 2
+    turned = [(10, None, [1, 2]), (31, None, [4, 3, 2]), *SIDES]
+    assert run(STREET, turned, oneway="FT")[1][0].state == D.OPEN
+    twice = [*HALF, (32, None, [2, 3, 4])]
+    assert run(STREET, twice, name="Mine")[1][0].state == D.OPEN
+
+
+def test_a_part_that_was_another_street_before_does_not_get_the_edit():
+    old, _ = network(STREET)
+    edges, ways = network(HALF)
+    changes = edited(old, name="Mine")
+    assert D.apply(edges, ways, changes, before=lambda way: {2, 4} if way == 31 else set())[1][0].state == D.OPEN

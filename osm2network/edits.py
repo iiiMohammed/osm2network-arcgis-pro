@@ -8,6 +8,8 @@ import math
 from collections import Counter, defaultdict
 from itertools import zip_longest
 
+import numpy as np
+
 from . import changes as C
 from . import edges as E
 from . import rules
@@ -34,6 +36,8 @@ _ENDS = ("ft_delay", "tf_delay", "f_elev", "t_elev")
 _WHOLE = ("length_m", "crossing_min", "wait_min", *_ENDS)
 _KIND = {name: kind for name, kind, _, _ in E.FIELDS}
 LIMITS = {"SHORT": 2 ** 15 - 1, "LONG": 2 ** 31 - 1, "DOUBLE": 1e300}
+# lines of the user at most this many meters from both ends of a deleted street can stand for it
+BESIDE = 10.0
 # what a user can clear on a street of a network without a record
 _CLEARED = ("name", "ref", "maxspeed_kph", "name_ar", "name_en")
 
@@ -91,6 +95,7 @@ class _Finder(object):
         for way, refs in self.places.items():
             for n in wanted.intersection(refs):
                 self.by_node[n].add(way)
+        self.all, self.at = edges, None
         self.edges = defaultdict(list)
         for e in edges:
             way = int(e.values[0])
@@ -107,6 +112,9 @@ class _Finder(object):
         ways = self.by_node[first] & self.by_node[last]
         if way in ways:
             return self._on(way, first, last)
+        return self._other(way, first, last, ways, length) or self._chain(way, first, last, length)
+
+    def _other(self, way, first, last, ways, length):
         # a way that was there beside the edited one is another street
         ways = [w for w in ways if not {first, last} <= self.before(w)]
         found = [self._on(w, first, last) for w in ways]
@@ -115,6 +123,40 @@ class _Finder(object):
         # another way between the same nodes can be another street
         size = sum(e.values[_AT["length_m"]] for e in found[0][0])
         return found[0] if length and not found[0][2] and abs(size - length) <= 1 + 0.01 * length else None
+
+    def _chain(self, way, first, last, length):
+        """The edges of the way and of new ways that together lead from one node to the other over the same length.
+
+        OSM gives a part of a way another id when a mapper splits it. Two such paths are no answer.
+        """
+        if not length or first == last:
+            return None
+        if self.at is None:
+            self.at = defaultdict(list)
+            for e in self.all:
+                for a, b in (e.ends, e.ends[::-1]):
+                    self.at[a].append((b, e, a != e.ends[0]))
+        spare, found, steps = 1 + 0.01 * length, [], 0
+        open_paths = [(first, 0.0, ())]
+        while open_paths:
+            node, size, path = open_paths.pop()
+            for other, e, turned in self.at[node]:
+                steps += 1
+                more = size + e.values[_AT["length_m"]]
+                if steps > 20000 or len(found) > 1:
+                    return None
+                if more > length + spare or any(e is used for used, _ in path):
+                    continue
+                if int(e.values[0]) != way and set(e.ends) <= self.before(int(e.values[0])):
+                    continue        # it was there beside the edited street
+                if other == last:
+                    if more >= length - spare:
+                        found.append((*path, (e, turned)))
+                else:
+                    open_paths.append((other, more, (*path, (e, turned))))
+        if len(found) != 1 or len({turned for _, turned in found[0]}) != 1:
+            return None
+        return [e for e, _ in found[0]], found[0][0][1], False
 
     def _on(self, way, first, last):
         refs = self.places[way]
@@ -214,30 +256,40 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=l
 
 
 def _covered(changes, near):
-    """ids of the deleted streets that a new or changed line of the user covers, for example after merging two streets.
+    """ids of the deleted streets that new or changed lines of the user replace: the lines lead from one end to the other.
 
-    Such a line is not put back yet. Without the deleted street the network would have a gap.
+    Such lines are not put back yet. Without the deleted street the network would have a gap. The user can have merged two
+    streets, or have drawn the street again in several parts or beside the old place.
     """
-    lines = []
-    for c in changes:
-        if c.kind in (C.SHAPE, C.ADDED):
-            points = [p for part in C.parts(c.shape) for p in part]
-            if points:
-                lines.append((_box(points), c.shape))
+    near *= BESIDE / C.TOLERANCE
+    lines = [part for c in changes if c.kind in (C.SHAPE, C.ADDED) for part in C.parts(c.shape) if len(part) > 1]
+    gone = [(c, [p for part in C.parts(c.shape) for p in part]) for c in changes if c.kind == C.DELETED] if lines else []
+    gone = [(c, points) for c, points in gone if points]
+    if not gone:
+        return set()
+    boxes = np.array([[min(xs), min(ys), max(xs), max(ys)] for xs, ys in (zip(*line) for line in lines)])
+    boxes += [-near, -near, near, near]
+
+    def touching(point):
+        x, y = point
+        hits = np.flatnonzero((boxes[:, 0] <= x) & (boxes[:, 1] <= y) & (boxes[:, 2] >= x) & (boxes[:, 3] >= y))
+        return [i for i in hits.tolist() if C.distance(point, lines[i]) <= near]
+    group = list(range(len(lines)))         # lines that meet are in one group
+
+    def head(i):
+        while group[i] != i:
+            group[i] = i = group[group[i]]
+        return i
+    for i, line in enumerate(lines):
+        for end in (line[0], line[-1]):
+            for other in touching(end):
+                group[head(i)] = head(other)
     out = set()
-    for c in changes if lines else ():
-        points = [p for part in C.parts(c.shape) for p in part] if c.kind == C.DELETED else ()
-        if points:
-            low_x, low_y, high_x, high_y = _box(points)
-            if any(x <= low_x + near and y <= low_y + near and high_x <= far_x + near and high_y <= far_y + near
-                   and C.covers(line, c.shape, near) for (x, y, far_x, far_y), line in lines):
-                out.add(id(c))
+    for c, points in gone:
+        first, last = ({head(i) for i in touching(p)} for p in (points[0], points[-1]))
+        if first & last:
+            out.add(id(c))
     return out
-
-
-def _box(points):
-    xs, ys = zip(*points)
-    return min(xs), min(ys), max(xs), max(ys)
 
 
 def _agree(asked):
@@ -365,8 +417,9 @@ class Edits(object):
     def __init__(self, found, rows=(), everything=False, applied=()):
         rows = list(rows)
         listed = {_identity(change) for _, change, _ in rows}
-        # rows of a run that did not finish have the keys of streets that are not in the roads
-        stopped = any(state == PENDING for *_, state in rows)
+        # a run that stopped before the new roads can have written rows for streets that these roads do not have
+        shown = {_identity(c) for c in found}
+        stopped = any(state == PENDING and c.kind == C.DELETED and _identity(c) not in shown for _, c, state in rows)
         self.back = [c for c in found if c.kind == C.DELETED and c.key in applied and _identity(c) not in listed
                      and not stopped]
         found = [c for c in found if c not in self.back] if self.back else found
