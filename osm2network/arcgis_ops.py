@@ -872,6 +872,30 @@ def _read_profiles(gdb, traffic, time_zone):
     return profiles
 
 
+def _plain_template(roads, barriers, turns, network_name, model, work, base_xml):
+    """Write the template of a plain network dataset on layers like these, made in a scratch geodatabase.
+
+    Not in the real feature dataset: while a layer of the old network is open in the same process, Pro exports an
+    incomplete template there (measured in Pro 3.8). The old network can also stay until the template is ready.
+    """
+    fds = os.path.dirname(roads)
+    scratch = arcpy.management.CreateFileGDB(work, "plain.gdb").getOutput(0)
+    spare = arcpy.management.CreateFeatureDataset(scratch, _plain(fds), arcpy.Describe(fds).spatialReference).getOutput(0)
+    for layer, kind in ((roads, "POLYLINE"), (barriers, "POINT")):
+        if layer:
+            arcpy.management.CreateFeatureclass(spare, _plain(layer), kind, layer)
+    extent = arcpy.Describe(roads).extent
+    if extent.XMin <= extent.XMax:      # not for NaN; one line from corner to corner gives the template the real extent
+        with arcpy.da.InsertCursor(os.path.join(spare, _plain(roads)), ["SHAPE@"]) as cur:
+            cur.insertRow([arcpy.Polyline(arcpy.Array([extent.lowerLeft, extent.upperRight]))])
+    if turns:
+        arcpy.na.CreateTurnFeatureClass(spare, _plain(turns))
+    sources = [_plain(layer) for layer in (roads, barriers, turns) if layer]
+    arcpy.na.CreateNetworkDataset(spare, network_name, sources, model)
+    _export_template(os.path.join(spare, network_name), base_xml)
+    arcpy.management.Delete(scratch)
+
+
 def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_zone=DEFAULT_TIME_ZONE,
                    traffic=None, driving_side="Right", use_levels=True):
     """Create and build a network dataset with Driving, Walking and Cycling modes.
@@ -923,20 +947,18 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
             _check_time_zone_table(os.path.dirname(fds), time_zone, old)
         if profiles:
             _check_traffic_tables(os.path.dirname(fds), old)
-        if old:
-            arcpy.management.Delete(nd)
         work = tempfile.mkdtemp(prefix="osm2network_")
         base_xml = os.path.join(work, "base_template.xml")
         out_xml = os.path.join(work, "osm_network.xml")
 
         junction_source = _dataset_name(barriers) if arcpy.Exists(barriers) else None
         turn_source = _dataset_name(turns) if arcpy.Exists(turns) else None
-        sources = [source] + [x for x in (junction_source, turn_source) if x]
         _progress("Creating a plain network to read Pro's template format")
         model = "ELEVATION_FIELDS" if directed and use_levels else "NO_ELEVATION"
-        arcpy.na.CreateNetworkDataset(fds, network_name, sources, model)
-        _export_template(nd, base_xml)
-        arcpy.management.Delete(nd)
+        _plain_template(roads, barriers if junction_source else None, turns if turn_source else None, network_name, model,
+                        work, base_xml)
+        if old:
+            arcpy.management.Delete(nd)
 
         if time_zone:
             _time_zone_table(os.path.dirname(fds), time_zone)

@@ -198,6 +198,10 @@ def main(work):
         tb.CreateOSMNetworkDataset(osm, again, "OSM", "OSM_ND", overwrite=True, **options)
         return tb.CheckOSMNetwork(os.path.join(inside, "OSM_ND"), 5, 1)
 
+    def rebuild():
+        tb.BuildOSMNetworkDataset(os.path.join(inside, "Roads"), "OSM_ND")
+        return tb.CheckOSMNetwork(os.path.join(inside, "OSM_ND"), 5, 1)
+
     def check(label, ok, said=""):
         result["cases"][label] = {"pass": bool(ok), "said": said[-300:]}
         if not ok:
@@ -208,16 +212,20 @@ def main(work):
     arcpy.management.CreateFeatureDataset(again, "Empty", WGS84)
     create()        # over an empty dataset, next to another one
     create()        # nothing else in the dataset
-    for label, open_layer in (("network", lambda: arcpy.na.MakeNetworkDatasetLayer(os.path.join(inside, "OSM_ND"), "opened")),
-                              ("roads", lambda: arcpy.management.MakeFeatureLayer(os.path.join(inside, "Roads"), "opened"))):
-        open_layer()
-        try:
-            create()
-            said = ""
-        except Exception as e:
-            said = str(e)
-        check("overwrite while a layer of the %s is open" % label, not said, said)
-        arcpy.management.Delete("opened")
+    def with_open_layers(note):
+        for label, make_layer, name in (("network", arcpy.na.MakeNetworkDatasetLayer, "OSM_ND"),
+                                        ("roads", arcpy.management.MakeFeatureLayer, "Roads")):
+            for tool, run in (("Create", create), ("Build", rebuild)):
+                make_layer(os.path.join(inside, name), "opened")
+                try:
+                    run()
+                    said = ""
+                except Exception as e:
+                    said = str(e)
+                check("%s while a layer of the %s is open, %s" % (tool, label, note), not said, said)
+                arcpy.management.Delete("opened")
+
+    with_open_layers("only our data")
     mine = make(again, "Mine", folder=inside)
     arcpy.management.CreateTopology(inside, "Rules")
     arcpy.management.AddFeatureClassToTopology(os.path.join(inside, "Rules"), mine, 1)
@@ -226,6 +234,8 @@ def main(work):
     create()
     check("overwrite keeps a layer of the user", state(mine) == before and arcpy.Exists(os.path.join(inside, "Rules")))
     check("overwrite replaces the roads", not arcpy.ListFields(marked, "old_run"))
+    with_open_layers("with a layer of the user")
+    check("the layer of the user is the same", state(mine) == before)
     arcpy.management.AddFeatureClassToTopology(os.path.join(inside, "Rules"), marked, 1)
     before = state(marked), state(mine)
     try:

@@ -1039,6 +1039,22 @@ def test_a_build_replaces_only_a_network_on_these_roads(ops, monkeypatch):
     assert not ops.arcpy.management.Delete.called
 
 
+def test_the_old_network_stays_until_the_new_template_is_ready(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops._has_routing_fields = lambda *_: True
+    ops.arcpy.Describe("x.gdb/OSM/Roads").extent = SimpleNamespace(XMin=0, XMax=1, lowerLeft="a", upperRight="b")
+    ops.arcpy.management.CreateFeatureDataset.return_value.getOutput.return_value = "work/plain.gdb/OSM"
+    ops._export_template = MagicMock(side_effect=RuntimeError("incomplete"))
+    with pytest.raises(RuntimeError, match="incomplete"):
+        ops.create_network("x.gdb/OSM/Roads", time_zone=None)
+    ops._export_template.assert_called_once()
+    assert ops._export_template.call_args[0][0] == "work/plain.gdb/OSM/OSM_ND"
+    assert ops.arcpy.na.CreateNetworkDataset.call_args[0][:3] == (
+        "work/plain.gdb/OSM", "OSM_ND", ["Roads", "Roads_Barriers", "Roads_Turns"])
+    assert not ops.arcpy.management.Delete.called
+
+
 def test_a_signpost_table_is_replaced_only_with_overwrite(ops, monkeypatch):
     _dataset(ops, monkeypatch, hide=tuple(MADE) + ("OSM_ND", "OSM_ND_Junctions"))
     del_fds = ops.arcpy.Exists.side_effect
