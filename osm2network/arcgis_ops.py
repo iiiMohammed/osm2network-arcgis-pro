@@ -952,8 +952,9 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
                 raise arcpy.ExecuteError("%s exists and uses other layers than the roads of this toolbox. Choose another "
                                          "network name." % nd)
             _check_junctions(fds, nd)
-            if _is_enterprise(fds):
-                _check_versions(fds)
+            if _is_enterprise(fds) and arcpy.Describe(fds).isVersioned:     # Pro makes a network on other data only
+                raise arcpy.ExecuteError("Nothing was changed. %s is registered as versioned, and ArcGIS Pro cannot make a "
+                                         "network dataset there. Use Update OSM Network Dataset, or unregister it first." % fds)
         else:
             _check_network_name(os.path.dirname(fds), network_name)
             if arcpy.Exists(os.path.join(os.path.dirname(fds), network_name + JUNCTIONS)):
@@ -993,8 +994,6 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
             if template_out:
                 shutil.copyfile(out_xml, template_out)
             if old:
-                if _is_enterprise(fds):
-                    _unregister_versioned(fds)      # Pro makes a network only on data that is not versioned
                 arcpy.management.Delete(nd)
             if time_zone:
                 _time_zone_table(os.path.dirname(fds), time_zone)

@@ -1080,10 +1080,11 @@ def test_the_old_network_stays_until_the_new_template_is_ready(ops, monkeypatch)
     assert ops.arcpy.na.CreateNetworkDataset.call_args[0][2] == ["roads", "roads_barriers", "roads_turns"]
 
 
-@pytest.mark.parametrize("case, text", [("Links", "Links"), ("Rules", "Rules")])
+@pytest.mark.parametrize("case, text", [("versioned", "registered as versioned"), ("Links", "Links"), ("Rules", "Rules")])
 def test_a_build_keeps_the_old_network_when_it_cannot_replace_it(ops, monkeypatch, case, text):
     rules = {"Rules": SimpleNamespace(dataType="Topology", featureClassNames=["OSM_ND_Junctions"])} if case == "Rules" else {}
-    _dataset(ops, monkeypatch, rules)
+    _dataset(ops, monkeypatch, rules, enterprise=case == "versioned")
+    ops.arcpy.Describe("x.gdb/OSM").isVersioned = True
     ops.arcpy.CheckExtension.return_value = "Available"
     ops._has_routing_fields = lambda *_: True
     if case == "Links":
