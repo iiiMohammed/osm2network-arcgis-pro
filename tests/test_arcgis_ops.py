@@ -246,10 +246,12 @@ def test_a_layer_of_a_stopped_import_is_replaced(ops, monkeypatch, rows, fields,
 
 @pytest.mark.parametrize("rows, gone", [(0, True), (3, False)])
 def test_junctions_without_a_network_are_replaced_when_empty(ops, monkeypatch, rows, gone):
-    _dataset(ops, monkeypatch, {"Mine": ("name",)}, hide=("OSM_ND",))
+    _dataset(ops, monkeypatch, {"Mine": ("name",), "OSM_ND_Junctions": ("Enabled",)}, hide=("OSM_ND",))
     ops.arcpy.management.GetCount.return_value = [rows]
     if gone:
-        assert "x.gdb/OSM/OSM_ND_Junctions" in ops._check_import("x.gdb/OSM/Roads", True, network_name="OSM_ND")[0]
+        ops._check_import("x.gdb/OSM/Roads", True, network_name="OSM_ND")
+        deleted = _import(ops, monkeypatch, network_name="OSM_ND")[0]
+        assert "x.gdb/OSM/OSM_ND_Junctions" in deleted and "x.gdb/OSM/Mine" not in deleted
     else:
         with pytest.raises(RuntimeError, match="OSM_ND_Junctions already exists"):
             ops._check_import("x.gdb/OSM/Roads", True, network_name="OSM_ND")
