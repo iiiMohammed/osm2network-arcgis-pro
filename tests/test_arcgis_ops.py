@@ -229,7 +229,8 @@ def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(),
     about["x.gdb/OSM"] = SimpleNamespace(
         dataType="FeatureDataset", spatialReference=SimpleNamespace(name=sr, factoryCode=1, type="Projected"),
         children=[SimpleNamespace(name=name) for name in found])
-    ops.arcpy.da.Walk.side_effect = lambda path, onerror, datatype: [(path, [], list(found) if path.endswith("OSM") else [])]
+    ops.arcpy.da.Walk.side_effect = lambda path, datatype, onerror=None: [
+        (path, [], [n for n in found if datatype in ("Any", about["x.gdb/OSM/" + n].dataType)] if path.endswith("OSM") else [])]
     if table:
         about["x.gdb/Roads_Signposts_Streets"] = SimpleNamespace(fields=[f[0] for f in ops.G.STREET_FIELDS])
     for name in root:
@@ -1039,11 +1040,19 @@ def test_a_build_replaces_only_a_network_on_these_roads(ops, monkeypatch):
     assert not ops.arcpy.management.Delete.called
 
 
+def test_a_second_network_on_the_same_roads_stops_first(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops._has_routing_fields = lambda *_: True
+    with pytest.raises(RuntimeError, match="OSM_ND uses these roads"):
+        ops.create_network("x.gdb/OSM/Roads", "OSM_ND2", time_zone=None)
+    assert not ops.arcpy.management.CreateFileGDB.called and not ops.arcpy.management.Delete.called
+
+
 def test_the_old_network_stays_until_the_new_template_is_ready(ops, monkeypatch):
     _dataset(ops, monkeypatch)
     ops.arcpy.CheckExtension.return_value = "Available"
     ops._has_routing_fields = lambda *_: True
-    ops.arcpy.Describe("x.gdb/OSM/Roads").extent = SimpleNamespace(XMin=0, XMax=1, lowerLeft="a", upperRight="b")
     ops.arcpy.management.CreateFeatureDataset.return_value.getOutput.return_value = "work/plain.gdb/OSM"
     ops._export_template = MagicMock(side_effect=RuntimeError("incomplete"))
     with pytest.raises(RuntimeError, match="incomplete"):
@@ -1052,7 +1061,8 @@ def test_the_old_network_stays_until_the_new_template_is_ready(ops, monkeypatch)
     assert ops._export_template.call_args[0][0] == "work/plain.gdb/OSM/OSM_ND"
     assert ops.arcpy.na.CreateNetworkDataset.call_args[0][:3] == (
         "work/plain.gdb/OSM", "OSM_ND", ["Roads", "Roads_Barriers", "Roads_Turns"])
-    assert not ops.arcpy.management.Delete.called
+    scratch = ops.arcpy.management.CreateFileGDB.return_value.getOutput.return_value
+    ops.arcpy.management.Delete.assert_called_once_with(scratch)
 
 
 def test_a_signpost_table_is_replaced_only_with_overwrite(ops, monkeypatch):

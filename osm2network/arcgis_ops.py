@@ -880,20 +880,18 @@ def _plain_template(roads, barriers, turns, network_name, model, work, base_xml)
     """
     fds = os.path.dirname(roads)
     scratch = arcpy.management.CreateFileGDB(work, "plain.gdb").getOutput(0)
-    spare = arcpy.management.CreateFeatureDataset(scratch, _plain(fds), arcpy.Describe(fds).spatialReference).getOutput(0)
-    for layer, kind in ((roads, "POLYLINE"), (barriers, "POINT")):
-        if layer:
-            arcpy.management.CreateFeatureclass(spare, _plain(layer), kind, layer)
-    extent = arcpy.Describe(roads).extent
-    if extent.XMin <= extent.XMax:      # not for NaN; one line from corner to corner gives the template the real extent
-        with arcpy.da.InsertCursor(os.path.join(spare, _plain(roads)), ["SHAPE@"]) as cur:
-            cur.insertRow([arcpy.Polyline(arcpy.Array([extent.lowerLeft, extent.upperRight]))])
-    if turns:
-        arcpy.na.CreateTurnFeatureClass(spare, _plain(turns))
-    sources = [_plain(layer) for layer in (roads, barriers, turns) if layer]
-    arcpy.na.CreateNetworkDataset(spare, network_name, sources, model)
-    _export_template(os.path.join(spare, network_name), base_xml)
-    arcpy.management.Delete(scratch)
+    try:
+        spare = arcpy.management.CreateFeatureDataset(scratch, _plain(fds), arcpy.Describe(fds).spatialReference).getOutput(0)
+        for layer, kind in ((roads, "POLYLINE"), (barriers, "POINT")):
+            if layer:
+                arcpy.management.CreateFeatureclass(spare, _plain(layer), kind, layer)
+        if turns:
+            arcpy.na.CreateTurnFeatureClass(spare, _plain(turns))
+        sources = [_plain(layer) for layer in (roads, barriers, turns) if layer]
+        arcpy.na.CreateNetworkDataset(spare, network_name, sources, model)
+        _export_template(os.path.join(spare, network_name), base_xml)
+    finally:
+        arcpy.management.Delete(scratch)
 
 
 def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_zone=DEFAULT_TIME_ZONE,
@@ -943,6 +941,11 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
             _check_network_name(os.path.dirname(fds), network_name)
             if arcpy.Exists(os.path.join(os.path.dirname(fds), network_name + JUNCTIONS)):
                 raise arcpy.ExecuteError("%s%s already exists. Choose another network name." % (network_name, JUNCTIONS))
+        ours = {_plain(layer).lower() for layer in (roads, barriers, turns)}
+        for name in [n for *_, names in arcpy.da.Walk(fds, datatype="NetworkDataset") for n in names]:
+            if _plain(name).lower() != network_name.lower() and ours & _network_uses(arcpy.Describe(os.path.join(fds, name))):
+                raise arcpy.ExecuteError("Nothing was changed. The network %s uses these roads, and ArcGIS Pro allows one "
+                                         "network dataset on a layer. Use its name to replace it, or delete it first." % name)
         if time_zone:
             _check_time_zone_table(os.path.dirname(fds), time_zone, old)
         if profiles:
