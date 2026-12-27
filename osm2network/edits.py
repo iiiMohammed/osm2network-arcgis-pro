@@ -61,7 +61,7 @@ def _fits(change):
         value = cast(change.field, change.mine)
     except (ValueError, OverflowError):
         return False
-    if value in (None, "") and change.field in _NEEDED:
+    if not change.field or value in (None, "") and change.field in _NEEDED:
         return False
     limit = LIMITS.get(_KIND.get(change.field))
     if limit:
@@ -435,7 +435,7 @@ def _edit(e, asked, keep, original, extra, profile, tags):
             put(field, None)
         elif before[_AT[ok]] and before[_AT[field]] and not (field == "car_min" and "car_kph" in asked):
             continue        # OSM allows it too, so the time is right already
-        elif values[_AT["highway"]] == "ferry" and "car_kph" not in asked:
+        elif values[_AT["highway"]] == "ferry" and not (field == "car_min" and "car_kph" in asked):
             put(field, values[_AT["crossing_min"]])     # a ferry carries every mode at its own speed
         elif field != "car_min":
             put(field, _minutes(length, speeds[field]))
@@ -446,7 +446,7 @@ def _edit(e, asked, keep, original, extra, profile, tags):
                 tags = {**tags, "highway": values[_AT["highway"]]}
                 if "maxspeed_kph" in asked:
                     tags["maxspeed"] = C.text(values[_AT["maxspeed_kph"]])
-                kph = rules.car_speed(tags, profile) or rules.car_speed({"highway": "service"}, profile)
+                kph = rules.car_speed(tags, profile, area=e.area) or rules.car_speed({"highway": "service"}, profile)
                 put("car_kph", float(kph))
             put(field, _minutes(length, kph))
     e.values = tuple(values)

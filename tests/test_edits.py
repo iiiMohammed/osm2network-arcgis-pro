@@ -472,6 +472,28 @@ def test_a_street_that_the_user_opens_keeps_to_its_speed_limit():
     assert value(run(closed, closed, car_ok=1, maxspeed_kph=None)[0], "car_kph") == [25.0]
 
 
+def test_a_street_that_the_user_opens_in_a_town_is_as_fast_as_the_others():
+    closed = [(10, {"highway": "secondary", "motor_vehicle": "no"}, [1, 2, 3, 4]), *SIDES]
+    changes = edited(network(closed)[0], car_ok=1)
+    for area in ("rural", "urban"):
+        edges, ways = network(closed)
+        for e in edges:
+            e.area = area
+        out = D.apply(edges, ways, changes, before=lambda way: set())[0]
+        assert value(out, "car_kph") == [D.rules.car_speed({"highway": "secondary"}, area=area)]
+
+
+def test_a_ferry_opened_for_walking_keeps_its_time_when_its_car_speed_changes():
+    ferry = [(10, {"route": "ferry", "duration": "00:30", "foot": "no", "bicycle": "no", "motor_vehicle": "yes"},
+              [1, 2, 3, 4]), *SIDES]
+    assert value(run(ferry, ferry, foot_ok=1, car_kph=25.0)[0], "walk_min") == [pytest.approx(30)]
+
+
+def test_a_row_without_a_field_deletes_nothing():
+    edges, (edit,), _, removed, _ = run(STREET, STREET, [change(10, None)])
+    assert value(edges, "name") == ["Old"] and removed == [] and edit.state == D.OPEN
+
+
 def test_a_date_in_the_record_is_the_same_as_in_the_roads():
     day = datetime.datetime(2026, 12, 27)
     old, new = (((10.0, "1", "4", 0), b"", (10.0, "1", "4", 0, name, when)) for name, when in (("Old", str(day)), ("Mine", day)))

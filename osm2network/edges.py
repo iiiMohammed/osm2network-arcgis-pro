@@ -78,12 +78,13 @@ NEWER_FIELDS = ("car_prv", "foot_prv", "bike_prv", "roundabout", "unpaved", "tol
 
 
 class Edge(object):
-    __slots__ = ("coords", "values", "ends")
+    __slots__ = ("coords", "values", "ends", "area")
 
     def __init__(self, coords, values, ends=None):
         self.coords = coords      # [(lon, lat), ...] in WGS84
         self.values = values      # tuple in FIELD_NAMES order
         self.ends = ends          # (first OSM node id, last OSM node id)
+        self.area = "rural"       # for the car speed: "rural" or "urban", see build_edges
 
 
 def _reader(path):
@@ -215,11 +216,14 @@ def build_edges(ways, ids, lons, lats, min_length=0.001, split_at=(), profile=ru
         bow = rules.oneway(tags, for_bike=True)
         names = rules.name_sources(tags)
         for seg, ends, start, length in parts:
-            speed = speeds[areas[rel[pos[start]]]] if speeds else kph
+            area = areas[rel[pos[start]]] if rel is not None else "rural"
+            speed = speeds[area] if speeds else kph
             along = ft.get(ends[1], 0.0) if car and not ferry and ow != "TF" else 0.0
             against = tf.get(ends[0], 0.0) if car and not ferry and ow != "FT" else 0.0
-            yield _edge(seg, ends, length, wid, tags, car, foot, bike, speed, ms, ow, bow, prv, ferry,
-                        classes, along, against, source, interval, names, start)
+            edge = _edge(seg, ends, length, wid, tags, car, foot, bike, speed, ms, ow, bow, prv, ferry,
+                         classes, along, against, source, interval, names, start)
+            edge.area = area
+            yield edge
 
 
 def _segments(refs, pos, found, cnt, lons, lats, min_length):
