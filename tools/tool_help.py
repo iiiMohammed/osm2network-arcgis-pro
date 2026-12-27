@@ -70,7 +70,8 @@ _GDB = ("An existing geodatabase to write to: a file geodatabase (create one in 
         "dataset is registered as traditional versioned once the network is built.", None)
 _FDS = ("The feature dataset that holds the roads and the network dataset. Default: OSM.", None)
 _SR = ("The projected coordinate system of the feature dataset. Leave it empty to use the UTM zone at "
-       "the center of the data, which gives correct lengths in meters.",
+       "the center of the data, which gives correct lengths in meters. When the feature dataset holds your own "
+       "layers, the roads take its coordinate system.",
        "Spatial reference. None (default) picks the UTM zone at the center of the data.")
 _OVERWRITE = ("Replace the roads that this toolbox made in the feature dataset, and the networks built on them. "
               "Your own layers in it stay where they are. The tool stops before it deletes anything when your data uses "
@@ -231,8 +232,8 @@ TOOLS = {
             "To accept the changes after an update, run this tool on the updated network with the saved test routes as "
             "Your Trips and a new output name. They keep their names, travel modes and ends.",
             "The tool never replaces data, also when overwriting is allowed: the output must be a new name.",
-            "Save the result in a geodatabase, outside the feature dataset of the network, which is replaced when the "
-            "network is created again.",
+            "Save the result in a geodatabase, outside the feature dataset of the network: a layer in it can stop "
+            "the network from being created again.",
             "Requires the Network Analyst extension.",
         ],
         "tags": ["test routes", "monitoring", "quality", "regression", "update"],

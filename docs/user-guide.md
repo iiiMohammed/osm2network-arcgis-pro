@@ -189,7 +189,7 @@ database connection file (`.sde`). See [Enterprise geodatabases](enterprise-geod
    | Output Geodatabase | The geodatabase from step 4 |
    | Feature Dataset Name | Default `OSM` |
    | Network Dataset Name | Default `OSM_ND` |
-   | Coordinate System | Leave empty to use the WGS 84 UTM zone at the center of your data, or pick a projected coordinate system |
+   | Coordinate System | Leave empty to use the WGS 84 UTM zone at the center of your data, or pick a projected coordinate system. Your own layers in the feature dataset keep its system |
    | Overwrite Existing Feature Dataset | Tick to replace an earlier run in the same geodatabase |
    | Keep Only the Largest Connected Network | Leave ticked. It stops routes from failing on small isolated pieces of road. See [how it works](how-it-works.md#largest-connected-network) |
    | Time Zone | The Windows time zone of the roads, for example `Arab Standard Time` for Saudi Arabia. Times of day in analyses are read in this time zone. Default `UTC` |
