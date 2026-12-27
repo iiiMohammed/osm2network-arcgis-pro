@@ -416,3 +416,34 @@ def test_a_network_without_node_fields_gets_no_record(gdb):
     ops._empty_originals(ROADS)
     ops._save_originals(ROADS, None, [], [])
     assert gdb[RECORD].rows == [] and not ops._find_edits(ROADS).recorded
+
+
+@pytest.mark.parametrize("ways", [[(10, None, [1, 2]), (31, None, [2, 3, 4]), *SIDES], [(31, None, [1, 2, 3, 4]), *SIDES]])
+def test_a_marked_street_with_another_id_is_found_without_a_record(gdb, ways):
+    gdb["make"](STREET)
+    del gdb[RECORD]
+    street(gdb)[0].update(name="Mine", keep_edit=1)
+    gdb["make"](ways)
+    assert {row["name"] for row in gdb[ROADS].rows if row["osm_id"] in (10, 31)} == {"Mine"}
+
+
+def test_a_street_that_was_moved_and_then_deleted_stays_deleted(gdb):
+    gdb["make"](STREET)
+    row, = street(gdb)
+    points = C.parts(row["shape"])[0]
+    row["shape"] = fake_gdb.wkb([points[0], (points[1][0], points[1][1] + 0.0005), *points[2:]])
+    gdb["make"](STREET)
+    assert saved(gdb, "change", "state") == [("shape", "not in the network")]
+    gdb[ROADS].rows.remove(street(gdb)[0])
+    for _ in range(2):
+        gdb["make"](STREET)
+        assert street(gdb) == [] and saved(gdb, "change", "state") == [("deleted", "in the network")]
+
+
+def test_keep_edit_works_in_capitals(gdb):
+    gdb["make"](STREET)
+    fields = gdb[ROADS].fields
+    fields["keep_edit"] = ("KEEP_EDIT", *fields["keep_edit"][1:])
+    street(gdb)[0].update(name="Mine", keep_edit=1)
+    gdb["make"](STREET, name="Third")
+    assert set(saved(gdb, "field", "state")) == {("name", "in the network"), ("keep_edit", "in the network")}

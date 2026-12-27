@@ -542,7 +542,8 @@ def _nodes_by_way(rows):
 
 def _changes(layer, about, saved):
     """(edits, keys of streets that were deleted before) in a layer since the toolbox recorded it. about: its description."""
-    names = [f.name for f in _value_fields(about).values()]
+    # the user can have added keep_edit in capitals
+    names = [name if name == D.KEEP_FIELD else f.name for name, f in _value_fields(about).items()]
     lower = [name.lower() for name in names]
     keys = [lower.index(name) for name in D.KEYS if name in lower]
     old, new = Q.differences(saved, lower, _rows(layer, names))
@@ -629,12 +630,12 @@ def _find_edits(roads):
     if recorded:
         found, applied = _changes(roads, about, recorded)
     elif exists and all(name in fields for name in (*D.KEYS, "length_m", D.KEEP_FIELD)):
-        names, ends = list(fields), []
+        names, way_ends = list(fields), []
 
         def nodes():
-            return _nodes_by_way(ends)
+            return _nodes_by_way(way_ends)
         for _, shape, *values in _rows(roads, [fields[name].name for name in names]):
-            ends.append([values[names.index(k)] for k in D.KEYS[:3]])
+            way_ends.append([values[names.index(k)] for k in D.KEYS[:3]])
             if values[names.index(D.KEEP_FIELD)] == 1:
                 key = tuple(values[names.index(k)] for k in D.KEYS)
                 found += D.from_marked(key, values[names.index("length_m")], names, values, bytes(shape or b""))

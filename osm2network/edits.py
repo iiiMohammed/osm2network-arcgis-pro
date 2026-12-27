@@ -462,6 +462,8 @@ class Edits(object):
                      and not stopped]
         found = [c for c in found if c not in self.back] if self.back else found
         now = {_identity(c) for c in found}
+        # a line that the user moved earlier says nothing about a street that is deleted now
+        now |= {_identity(c._replace(kind=C.SHAPE)) for c in found if c.kind == C.DELETED}
         self._keep = {_identity(c)[1] for c in found if c.field == KEEP_FIELD and c.mine == "1"}
         self._flagged, self.old_rows, again, seen = set(), [], [], set()
         for oid, change, state in rows:
