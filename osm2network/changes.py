@@ -91,6 +91,10 @@ def parts(wkb):
     return line()
 
 
+def _wkb(line):
+    return struct.pack("<BII", 1, 2, len(line)) + b"".join(struct.pack("<dd", *point) for point in line)
+
+
 def _length(line):
     return sum(math.dist(a, b) for a, b in zip(line, line[1:]))
 
@@ -133,6 +137,11 @@ def _stretch(piece, whole):
     if at is None or abs(at - begin - _length(piece[0])) > TOLERANCE * len(piece[0]):
         return None
     return begin, at
+
+
+def covers(line, piece):
+    """Whether a line passes along the whole of another one, in any direction."""
+    return any(_stretch(piece, _wkb(way)) for part in parts(line) for way in (part, part[::-1]))
 
 
 def _split_of(row, rows):

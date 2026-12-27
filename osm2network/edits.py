@@ -6,6 +6,7 @@ Khobar, Riyadh and Berlin were cut and about 1% were under another way id (Geofa
 """
 import math
 from collections import Counter, defaultdict
+from itertools import zip_longest
 
 from . import changes as C
 from . import edges as E
@@ -16,6 +17,7 @@ SAME = "now in OSM too"
 CHECK = "in the network, but OSM changed it too"
 OVERRULED = "changed again by the tool"
 OPEN = "not in the network"
+PENDING = "the run did not finish"
 
 KEEP_FIELD = "keep_edit"
 KEYS = ("osm_id", "from_node", "to_node", "way_pos")
@@ -60,10 +62,19 @@ def _fits(change):
 
 class Edit(object):
     """One edit and what became of it."""
-    __slots__ = ("change", "state", "osm_now", "put", "oid")
+    __slots__ = ("change", "state", "osm_now", "put", "oid", "fresh")
 
-    def __init__(self, change):
-        self.change, self.state, self.osm_now, self.put, self.oid = change, OPEN, None, [], None
+    def __init__(self, change, oid=None, fresh=True):
+        self.change, self.oid, self.fresh = change, oid, fresh
+        self.state, self.osm_now, self.put = OPEN, None, []
+
+    def on(self, e, original, mine):
+        """The part of this edit on one edge. It has the key of the edge, so that the next run knows it again."""
+        c = self.change
+        key = tuple(e.values[_AT[k]] for k in KEYS)
+        new = c._replace(key=key, original=original, mine=mine, length=e.values[_AT["length_m"]] if c.length else None)
+        same = _identity(new) == _identity(c) and (original, mine) == (c.original, c.mine) and _close(new.length, c.length)
+        return Edit(new, self.oid if same else None, self.fresh)
 
 
 class _Finder(object):
@@ -134,31 +145,39 @@ def from_marked(key, length, fields, values):
             if f not in skip and (v not in (None, "") or f in _CLEARED)]
 
 
-def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE):
+def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=()):
     """Change the edges as the user did. Returns (edges, edits, original, removed, extra).
 
+    oids: for each change its row in the layer of edits, or None when it was found in the roads now. That one wins.
+    edits: one for each edge and field, and one for each change that is not or not completely in the network
     original: {id of edge: {field: OSM value}} of the edited fields, for the copy that shows the edits next time
     removed: edges of deleted streets
     extra: {id of edge: {field: text}} for the user's own fields
     """
     edges = list(edges)
-    edits = [Edit(c) for c in changes]
+    edits = [Edit(c, oid, oid is None) for c, oid in zip_longest(changes, oids)]
     keep = {_key(c) for c in changes if c.field == KEEP_FIELD and c.mine == "1"}
     keys = {_key(c) for c in changes if c.kind in (C.VALUE, C.DELETED)} - {None}
     finder = _Finder(edges, ways, keys)
     lengths = {_key(c): c.length for c in changes if c.length}
     found = {key: finder.find(key, lengths.get(key)) for key in keys}
+    covered = _covered(changes)
     by_field = defaultdict(list)        # (edge, field or None for a deleted street) -> edits
-    edge_of = {}
+    edge_of, places = {}, defaultdict(list)
     for edit in edits:
         c = edit.change
-        place = found.get(_key(c)) if c.kind == C.DELETED or c.kind == C.VALUE and _fits(c) else None
+        place = None
+        if c.kind == C.DELETED and id(c) not in covered or c.kind == C.VALUE and _fits(c):
+            place = found.get(_key(c))
         for e in place[0] if place else ():
             by_field[id(e), c.field].append((edit, place))
+            places[id(edit)].append((id(e), c.field))
             edge_of[id(e)] = e
-    original, extra, gone = defaultdict(dict), defaultdict(dict), set()
+    original, extra, gone, done = defaultdict(dict), defaultdict(dict), set(), {}
     fields_of = defaultdict(dict)
     for (edge, field), asked in by_field.items():
+        if any(edit.fresh for edit, _ in asked):
+            asked = [(edit, place) for edit, place in asked if edit.fresh]
         if asked[0][1][2]:
             # the new edge is longer than the edited streets: they must cover all of it and agree
             length = edge_of[edge].values[_AT["length_m"]]
@@ -172,13 +191,47 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE):
         e = edge_of[edge]
         if None in asked:
             gone.add(edge)
-            for edit, _ in asked[None]:
-                edit.state = KEPT
+            first = asked[None][0][0]
+            done[edge, None] = first, first.on(e, first.change.original, None)
+            done[edge, None][1].state = KEPT
             continue
-        _edit(e, asked, keep, original[edge], extra[edge], profile)
+        done.update(_edit(e, asked, keep, original[edge], extra[edge], profile))
     removed = [e for e in edges if id(e) in gone]
-    return ([e for e in edges if id(e) not in gone], edits, {k: v for k, v in original.items() if v}, removed,
+    out = []
+    for edit in edits:
+        mine = places[id(edit)]
+        out += [done[place][1] for place in mine if place in done and done[place][0] is edit]
+        if not mine or any(place not in done and not (place[0] in gone and place[1]) for place in mine):
+            out.append(edit)
+    return ([e for e in edges if id(e) not in gone], out, {k: v for k, v in original.items() if v}, removed,
             {k: v for k, v in extra.items() if v})
+
+
+def _covered(changes):
+    """ids of the deleted streets that a new or changed line of the user covers, for example after merging two streets.
+
+    Such a line is not put back yet. Without the deleted street the network would have a gap.
+    """
+    lines = []
+    for c in changes:
+        if c.kind in (C.SHAPE, C.ADDED):
+            points = [p for part in C.parts(c.shape) for p in part]
+            if points:
+                lines.append((_box(points), c.shape))
+    out = set()
+    for c in changes if lines else ():
+        points = [p for part in C.parts(c.shape) for p in part] if c.kind == C.DELETED else ()
+        if points:
+            low_x, low_y, high_x, high_y = _box(points)
+            if any(x <= low_x + 1 and y <= low_y + 1 and high_x <= far_x + 1 and high_y <= far_y + 1 and C.covers(line, c.shape)
+                   for (x, y, far_x, far_y), line in lines):
+                out.add(id(c))
+    return out
+
+
+def _box(points):
+    xs, ys = zip(*points)
+    return min(xs), min(ys), max(xs), max(ys)
 
 
 def _agree(asked):
@@ -202,7 +255,8 @@ def _minutes(length, kph):
 
 
 def _edit(e, asked, keep, original, extra, profile):
-    values = list(e.values)
+    """Change one edge. Returns {(edge, field): (the edit that was used, its part on this edge)}."""
+    values, before, done = list(e.values), e.values, {}
     length = values[_AT["length_m"]]
 
     def put(field, value):
@@ -212,8 +266,8 @@ def _edit(e, asked, keep, original, extra, profile):
         edit, place = group[0]
         if field not in _AT:
             extra[field] = edit.change.mine
-            for other, _ in group:
-                other.state = KEPT
+            done[id(e), field] = edit, edit.on(e, edit.change.original, edit.change.mine)
+            done[id(e), field][1].state = KEPT
             continue
         was, mine = _mine(edit, place)
         now = values[_AT[field]]
@@ -233,13 +287,13 @@ def _edit(e, asked, keep, original, extra, profile):
         forced = any(_key(other.change) in keep for other, _ in group)
         original[field] = now
         put(field, value)
-        for other, _ in group:
-            # one edit can go to several edges: report the one that needs a look
-            state = SAME if same else KEPT if untouched or forced else CHECK
-            if other.state != CHECK:
-                other.state = state
-                other.osm_now = C.text(now)
-            other.put.append((e, field, value))
+        if field in _TIMES and edit.change.length and was is not None:
+            was = round(was * length, 6)
+        part = edit.on(e, C.text(was), C.text(value))
+        part.state = SAME if same else KEPT if untouched or forced else CHECK
+        part.osm_now = C.text(now)
+        part.put.append((e, field, value))
+        done[id(e), field] = edit, part
 
     # what follows from an edit, where the user did not set it too. The copy gets these values as well, so they are
     # not taken for edits the next time.
@@ -250,12 +304,15 @@ def _edit(e, asked, keep, original, extra, profile):
                 put("name_" + lang, name)
                 put("lang_" + lang, lang if name else None)
                 put(lang + "_source", "name" if name else None)
-    speeds = {"walk_min": rules.WALK_SPEED, "bike_min": rules.BIKE_SPEED}
+    push = values[_AT["highway"]] in rules.BIKE_PUSH_HIGHWAYS
+    speeds = {"walk_min": rules.WALK_SPEED, "bike_min": rules.BIKE_PUSH if push else rules.BIKE_SPEED}
     for field, ok in _TIMES.items():
         if field in asked or ok not in asked and not (field == "car_min" and "car_kph" in asked):
             continue
         if not values[_AT[ok]]:
             put(field, None)
+        elif before[_AT[ok]] and before[_AT[field]] and not (field == "car_min" and "car_kph" in asked):
+            continue        # OSM allows it too, so the time is right already
         elif values[_AT["highway"]] == "ferry" and "car_kph" not in asked:
             put(field, values[_AT["crossing_min"]])     # a ferry carries every mode at its own speed
         elif field != "car_min":
@@ -268,6 +325,7 @@ def _edit(e, asked, keep, original, extra, profile):
                 put("car_kph", float(kph))
             put(field, _minutes(length, kph))
     e.values = tuple(values)
+    return done
 
 
 def verify(edits, original):
@@ -301,7 +359,10 @@ class Edits(object):
     def __init__(self, found, rows=(), everything=False, applied=()):
         rows = list(rows)
         listed = {_identity(change) for _, change, _ in rows}
-        self.back = [c for c in found if c.kind == C.DELETED and c.key in applied and _identity(c) not in listed]
+        # rows of a run that did not finish have the keys of streets that are not in the roads
+        stopped = any(state == PENDING for *_, state in rows)
+        self.back = [c for c in found if c.kind == C.DELETED and c.key in applied and _identity(c) not in listed
+                     and not stopped]
         found = [c for c in found if c not in self.back] if self.back else found
         now = {_identity(c) for c in found}
         self._keep = {_identity(c)[1] for c in found if c.field == KEEP_FIELD and c.mine == "1"}
@@ -325,9 +386,8 @@ class Edits(object):
         self.exists, self.own, self.records = True, [], {}
 
     def apply(self, edges, ways, profile=rules.DEFAULT_PROFILE):
-        edges, self.edits, self.original, self.removed, self.extra = apply(edges, ways, self.changes, profile)
-        for edit, oid in zip(self.edits, self._oids):
-            edit.oid = oid
+        edges, self.edits, self.original, self.removed, self.extra = apply(edges, ways, self.changes, profile, self._oids)
+        self.old_rows += sorted({oid for oid in self._oids if oid is not None} - {edit.oid for edit in self.edits})
         self.edges = edges
         return edges
 

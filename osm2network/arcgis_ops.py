@@ -452,11 +452,13 @@ def _copy_layer(source, target):
         raise arcpy.ExecuteError("The copy %s has %d of %d features." % (target, counts[1], counts[0]))
 
 
-def _save_originals(roads, edits=None):
+def _save_originals(roads, edits, edge_list, oids):
     """Record the layers that were just written, to find what the user edits in them later.
 
     The roads hold the edits already. The record gets the values of OSM there, so it shows the same edits next time.
     """
+    if edits and edits.extra:
+        _write_own_fields(roads, edits, edge_list, oids)
     path = original_name(roads)
     if _is_enterprise(os.path.dirname(path)):
         return
@@ -619,7 +621,9 @@ def _saved_edits(path, like):
 
 
 def _write_edits(roads, edits):
-    """Write all edits to the layer of edits, as not in the network until _finish_edits says otherwise.
+    """Write all edits to the layer of edits, before the roads are replaced. _finish_edits writes their final state.
+
+    When the run stops in between and the old roads are still there, they show these edits themselves.
 
     Rows of earlier runs go when the network shows the edit again, or when the user took it back.
     """
@@ -639,7 +643,7 @@ def _write_edits(roads, edits):
     if missing:
         _add_fields(path, missing)
     now, target = datetime.datetime.now().replace(microsecond=0), arcpy.Describe(path).spatialReference
-    reference = arcpy.Describe(roads).spatialReference if new else target
+    reference = arcpy.Describe(roads).spatialReference if new and edits.exists else target
     same_place, old = target.exportToString() == reference.exportToString(), set(edits.old_rows)
     with _editing(os.path.dirname(path)):
         if old:
@@ -655,7 +659,10 @@ def _write_edits(roads, edits):
                 if shape and not same_place:
                     shape = shape.projectAs(target)
                 keys = [C.text(value) for value in c.key] + [None] * (len(D.KEYS) - len(c.key))
-                edit.oid = cursor.insertRow([shape, c.kind, *keys, c.field, c.original, c.mine, now, None, D.OPEN, c.length])
+                state = D.OPEN
+                if edit.fresh and edit.state in (D.KEPT, D.SAME, D.CHECK):
+                    state = D.CHECK if edit.state == D.CHECK else D.PENDING
+                edit.oid = cursor.insertRow([shape, c.kind, *keys, c.field, c.original, c.mine, now, None, state, c.length])
 
 
 def _warn_enterprise(roads):
@@ -724,14 +731,16 @@ def _typed(value, field):
 
 def _write_own_fields(roads, edits, edge_list, oids):
     """Write the values of the fields that the user added."""
-    names = sorted({name for values in edits.extra.values() for name in values})
+    names = sorted({name for values in edits.extra.values() for name in values}, key=str.lower)
     have = _value_fields(arcpy.Describe(roads))
     lost = [name for name in names if name.lower() not in have]
     if lost:        # the old roads were gone, for example after a run that was stopped
         _add_fields(roads, [(name, "TEXT", 32000, None) for name in lost])
         have = _value_fields(arcpy.Describe(roads))
-    rows, unfit = {}, set()
+    rows, unfit, edge_of = {}, set(), {}
     for e, oid in zip(edge_list, oids):
+        if id(e) in edits.extra:
+            edge_of[oid] = id(e)
         for name, value in edits.extra.get(id(e), {}).items():
             try:
                 rows.setdefault(oid, {})[name] = _typed(value, have[name.lower()])
@@ -743,6 +752,9 @@ def _write_own_fields(roads, edits, edge_list, oids):
     with arcpy.da.UpdateCursor(roads, ["OID@"] + names) as cursor:
         for oid, *row in cursor:
             if oid in rows:
+                # the record gets what a row has without the edit
+                edits.original.setdefault(edge_of[oid], {}).update(
+                    (name.lower(), value) for name, value in zip(names, row) if name in rows[oid])
                 cursor.updateRow([oid] + [rows[oid].get(name, value) for name, value in zip(names, row)])
 
 
@@ -754,12 +766,10 @@ def _write_states(path, edits):
                 cursor.updateRow([oid, by_oid[oid].state, by_oid[oid].osm_now])
 
 
-def _finish_edits(roads, edits, edge_list, oids):
-    """Write the fields that the user added, and in the layer of edits what became of each edit."""
+def _finish_edits(roads, edits):
+    """Write in the layer of edits what became of each edit."""
     if not edits or not edits.edits:
         return
-    if edits.extra:
-        _write_own_fields(roads, edits, edge_list, oids)
     path = _edits_layer(roads)
     try:
         _write_states(path, edits)
@@ -1052,7 +1062,8 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
                                  "replaced: %s. Delete them first, or use another geodatabase." % (table, ", ".join(related)))
     ours = [os.path.join(fds, name) for name in layers] + [path for path in remove if path == table]
     _check_shared(gdb, ours, [os.path.join(fds, name) for name in networks])
-    _check_rebuild_locks(ours, gdb, False)      # one busy layer would stop the import when the network is gone already
+    # one busy layer would stop the import when the network is gone already
+    _check_rebuild_locks(ours + _originals(roads), gdb, False)
     # names are unique across a whole geodatabase
     layers = roads, *extra_names(roads)
     names = [os.path.basename(p) for p in (*layers, *signpost_names(roads))]
@@ -1121,8 +1132,8 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
 
     oids = _insert_edges(_new_roads_fc(fds, roads_name, spatial_ref, edits.own if edits else ()), edge_list)
     _load_extras(roads, barriers, turns, spatial_ref)
-    _save_originals(roads, edits)
-    _finish_edits(roads, edits, edge_list, oids)
+    _save_originals(roads, edits, edge_list, oids)
+    _finish_edits(roads, edits)
     if _is_enterprise(gdb):
         _msg("Exit signs are supported in file geodatabases only.")
     else:
@@ -1565,6 +1576,26 @@ def _check_build(result, nd):
             raise arcpy.ExecuteError("Network build errors in %s. %s" % (nd, result.getMessage(i)))
 
 
+def _copy_records(sources, gdb, restored):
+    """Copy the record of the original roads and the layer of edits beside a copy of the feature dataset. Returns names."""
+    if _is_enterprise(gdb):
+        return []
+    backup, records, edits = os.path.dirname(restored), _originals(sources[0]), _edits_layer(sources[0])
+    paths = records + [edits] * bool(arcpy.Exists(edits) and _is_edits_layer(edits))
+    for path in paths:
+        arcpy.management.Copy(path, os.path.join(backup, os.path.basename(path)))
+    ids = {}        # the record knows a layer by its id, which is another one in the copy
+    for layer in sources if records else ():
+        copy = os.path.join(restored, _plain(layer))
+        ids[_record_key(layer, arcpy.Describe(layer))] = int(arcpy.Describe(copy).DSID)
+    for path in records:
+        with arcpy.da.UpdateCursor(os.path.join(backup, os.path.basename(path)), ["layer", "dataset"]) as cursor:
+            for name, dataset in cursor:
+                if (name, dataset) in ids:
+                    cursor.updateRow([name, ids[name, dataset]])
+    return [os.path.basename(path) for path in paths]
+
+
 def _backup_network(folder, nd, sources, template, modes, zone, profiles, signposts=False):
     """Copy the feature dataset and its dependencies, then verify the recovery network."""
     if not folder or not os.path.isdir(folder):
@@ -1583,6 +1614,7 @@ def _backup_network(folder, nd, sources, template, modes, zone, profiles, signpo
     arcpy.management.Copy(fds, restored)
     expected = [(fc, os.path.join(restored, _plain(fc))) for fc in sources]
     tables = [T.TIME_ZONE_TABLE] if zone else []
+    tables += _copy_records(sources, gdb, restored)
     if profiles:
         tables += [T.TRAFFIC_PROFILES_TABLE, T.TRAFFIC_JOIN_TABLE]
     if signposts:
@@ -1623,10 +1655,8 @@ def _copy_sources(target, fds_name, roads_name, sr, edges, barriers, turns, capa
     roads = _new_roads_fc(fds, roads_name, sr, [[*field[:-1], ""] for field in edits.own] if edits else ())
     oids = _insert_edges(roads, edges)
     _load_extras(roads, barriers, turns, sr, min_capacity=capacity)
-    _save_originals(roads, edits)
+    _save_originals(roads, edits, edges, oids)
     if edits and _is_enterprise(target):
-        if edits.extra:
-            _write_own_fields(roads, edits, edges, oids)
         if edits.edits:
             _warn_states(edits, "The target is an enterprise geodatabase, which has no list of your edits.")
     elif edits:
@@ -1634,7 +1664,7 @@ def _copy_sources(target, fds_name, roads_name, sr, edges, barriers, turns, capa
         for edit in edits.edits:
             edit.oid = None         # the target has no layer of edits yet
         _write_edits(roads, edits)
-        _finish_edits(roads, edits, edges, oids)
+        _finish_edits(roads, edits)
     if signposts is not None:
         _create_signposts(roads, sr)
         _write_signposts(roads, signposts, oids)
@@ -1760,8 +1790,8 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
                 oids = _replace_without_network(nd, gdb, sources + own, edges, roads, owns_traffic, extend=extend)
                 _widen_turns(t_fc, capacity)
                 _load_extras(roads, barriers, turns, sr, replace=True)
-                _save_originals(roads, edits)
-                _finish_edits(roads, edits, edges, oids)
+                _save_originals(roads, edits, edges, oids)
+                _finish_edits(roads, edits)
                 if signposts is not None:
                     if not own:
                         _create_signposts(roads, sr)
@@ -1874,8 +1904,8 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
                 oids = _replace_without_network(nd, gdb, sources + own, edge_list, roads, traffic)
                 if has_extras:
                     _load_extras(roads, barriers, turns, sr, replace=True)
-                _save_originals(roads, edits)
-                _finish_edits(roads, edits, edge_list, oids)
+                _save_originals(roads, edits, edge_list, oids)
+                _finish_edits(roads, edits)
                 if signed:
                     _write_signposts(roads, G.build(edge_list, ways, exits, log=_msg), oids)
             after = int(arcpy.management.GetCount(roads)[0])

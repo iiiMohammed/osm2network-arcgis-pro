@@ -1,5 +1,6 @@
 """The way of an edit through the layers: saved, put back, compared again. In a geodatabase in memory."""
 import os
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import fake_gdb
@@ -141,7 +142,7 @@ def test_a_run_that_stops_after_the_delete_loses_nothing(gdb, monkeypatch):
     with pytest.raises(RuntimeError, match="disk full"):
         gdb["make"](STREET)
     monkeypatch.setattr(ops, "_insert_edges", write)
-    assert saved(gdb, "mine", "state") == [("1", "not in the network"), ("Mine", "not in the network")]
+    assert saved(gdb, "mine", "state") == [("1", "the run did not finish"), ("Mine", "the run did not finish")]
     gdb["make"](STREET)
     assert street(gdb)[0]["name"] == "Mine" and str(street(gdb)[0]["checked"]) == "1"
 
@@ -216,3 +217,54 @@ def test_half_a_record_is_no_record(gdb, monkeypatch):
     assert ops._records(ROADS) == {}
     gdb["make"](CUT)
     assert SAVED not in gdb and any("_Before_" in str(name) for name in gdb)
+
+
+def test_a_deleted_street_that_osm_cut_later_stays_deleted(gdb):
+    gdb["make"](STREET)
+    gdb[ROADS].rows.remove(street(gdb)[0])
+    for ways, rows in ((STREET, 1), (CUT, 2), (CUT, 2), (STREET, 1), (STREET, 1)):
+        gdb["make"](ways)
+        assert street(gdb) == [] and saved(gdb, "change", "state") == [("deleted", "in the network")] * rows
+
+
+def test_an_edit_that_is_taken_back_after_a_failed_run_stays_away(gdb, monkeypatch):
+    gdb["make"](STREET)
+    street(gdb)[0]["name"] = "Mine"
+    gdb[ROADS].rows.remove(street(gdb, 21)[0])
+    ops = gdb["ops"]  # noqa: F811
+    with monkeypatch.context() as patch:
+        patch.setattr(ops.arcpy.management, "Delete", MagicMock(side_effect=RuntimeError("locked")))
+        with pytest.raises(RuntimeError, match="locked"):
+            gdb["make"](STREET)
+    street(gdb)[0]["name"] = "Old"
+    gdb["make"](STREET)
+    assert street(gdb)[0]["name"] == "Old" and street(gdb, 21) == []
+    assert saved(gdb, "change", "state") == [("deleted", "in the network")]
+
+
+def test_a_value_in_a_field_of_the_user_can_be_taken_back(gdb):
+    gdb["make"](STREET)
+    gdb[ROADS].add("checked", "SHORT")
+    street(gdb)[0]["checked"] = 3
+    for _ in range(2):
+        gdb["make"](STREET)
+        assert street(gdb)[0]["checked"] == 3
+    street(gdb)[0]["checked"] = None
+    gdb["make"](STREET)
+    assert street(gdb)[0]["checked"] is None and gdb[SAVED].rows == []
+
+
+def test_the_recovery_copy_has_the_record_and_the_edits(gdb):
+    ops = gdb["ops"]  # noqa: F811
+    gdb["make"](STREET)
+    street(gdb)[0]["name"] = "Mine"
+    gdb["make"](STREET)
+    backup = os.path.join("y.gdb", "OSM")
+    api = ops.arcpy
+    api.management.Copy = api.management.CopyFeatures
+    api.management.Copy(ROADS, os.path.join(backup, "Roads"))
+    real = api.Describe
+    api.Describe = lambda path: SimpleNamespace(**{**vars(real(path)), **({"DSID": 77} if path.startswith("y.gdb") else {})})
+    assert ops._copy_records([ROADS], "x.gdb", backup) == ["Roads_Original", "Roads_Edits"]
+    edits = ops._find_edits(os.path.join(backup, "Roads"))
+    assert edits.recorded and [c.mine for c in edits.changes] == ["Mine"]

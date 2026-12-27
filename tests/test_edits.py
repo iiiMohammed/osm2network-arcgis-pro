@@ -81,9 +81,9 @@ def test_a_speed_changes_the_time_that_the_network_reads():
 
 
 def test_a_time_is_shared_by_the_pieces_of_a_cut_street():
-    edges, (edit,), *_ = run(STREET, CUT, car_min=9.0)
+    edges, edits, *_ = run(STREET, CUT, car_min=9.0)
     assert len(value(edges, "car_min")) == 2 and sum(value(edges, "car_min")) == pytest.approx(9, abs=1e-4)
-    assert edit.state == D.KEPT
+    assert [e.state for e in edits] == [D.KEPT] * 2 and [float(e.change.mine) for e in edits] == value(edges, "car_min")
 
 
 def test_a_closed_and_an_opened_mode():
@@ -95,13 +95,14 @@ def test_a_closed_and_an_opened_mode():
 
 
 def test_a_cut_street_gets_the_edit_on_every_piece():
-    edges, (edit,), original, *_ = run(STREET, CUT, name="Mine")
-    assert value(edges, "name") == ["Mine", "Mine"] and edit.state == D.KEPT and len(original) == 2
+    edges, edits, original, *_ = run(STREET, CUT, name="Mine")
+    assert value(edges, "name") == ["Mine", "Mine"] and len(original) == 2
+    assert [(e.state, e.change.key[1:3]) for e in edits] == [(D.KEPT, ("1", "2")), (D.KEPT, ("2", "4"))]
 
 
 def test_joined_streets_need_the_same_edit():
     edges, edits, *_ = run(CUT, STREET, name="Mine")
-    assert value(edges, "name") == ["Mine"] and [e.state for e in edits] == [D.KEPT] * 2
+    assert value(edges, "name") == ["Mine"] and [(e.state, e.change.key[1:3]) for e in edits] == [(D.KEPT, ("1", "4"))]
     old, _ = network(CUT)
     one = edited(old, name="Mine")[:1]
     edges, edits, original, *_ = run(CUT, STREET, one)
@@ -128,8 +129,8 @@ def test_another_way_between_the_same_nodes_is_the_same_street_only_with_the_sam
 def test_a_deleted_street_stays_deleted():
     old, _ = network(STREET)
     changes = C.find(rows(old), [r for r in rows(old) if r[0][0] != 10], E.FIELD_NAMES)
-    edges, (edit,), _, removed, _ = run(STREET, CUT, changes)
-    assert value(edges, "name") == [] and len(removed) == 2 and edit.state == D.KEPT
+    edges, edits, _, removed, _ = run(STREET, CUT, changes)
+    assert value(edges, "name") == [] and len(removed) == 2 and [e.state for e in edits] == [D.KEPT] * 2
     assert run(STREET, SIDES, changes)[1][0].state == D.OPEN
 
 
@@ -266,3 +267,50 @@ def test_edits_with_a_short_key_do_not_replace_each_other():
     rows = [(k, C.Change(C.VALUE, ("7", None, None, None), "name", "Old", "Mine", shape), D.OPEN)
             for k, shape in enumerate((b"a", b"b"), 1)]
     assert D.Edits([], rows).old_rows == []
+
+
+def test_a_new_edit_wins_over_older_ones_that_disagree():
+    old, _ = network(CUT)
+    ways = edited(old, name="A")[0], edited(old, name="B")[1]
+    joined, = edited(network(STREET)[0], name="Mine")
+    found = D.Edits([joined], [(1, ways[0], D.OPEN), (2, ways[1], D.OPEN)])
+    edges = found.apply(*network(STREET))
+    assert value(edges, "name") == ["Mine"] and found.counts() == {D.KEPT: 1} and found.old_rows == [1, 2]
+
+
+def test_an_edit_that_fits_only_on_a_part_of_a_street_is_tried_again():
+    old, _ = network(STREET)
+    street, = edited(old, name="A")
+    half = edited(network(CUT)[0], name="B")[0]
+    found = D.Edits([], [(1, street, D.OPEN), (2, half, D.OPEN)])
+    edges = found.apply(*network(CUT))
+    assert value(edges, "name") == ["Old", "A"] and found.counts() == {D.KEPT: 1, D.OPEN: 2} and found.old_rows == []
+
+
+def test_streets_that_the_user_merged_leave_no_gap():
+    def line(*points):
+        return C._wkb([(p * 100.0, 0.0) for p in points])
+    old = [((10.0, "1", "2", 0), line(1, 2), ("Old",)), ((10.0, "2", "4", 1), line(2, 3, 4), ("Old",))]
+    for whole in (line(1, 2, 3, 4), line(4, 3, 2, 1)):
+        changes = C.find(old, [(old[0][0], whole, ("Old",))], ["name"])
+        edges, edits, _, removed, _ = run(CUT, CUT, changes)
+        assert {c.kind for c in changes} == {C.SHAPE, C.DELETED}
+        assert len(value(edges, "name")) == 2 and not removed and {e.state for e in edits} == {D.OPEN}
+    changes = C.find(old, [(old[0][0], line(1, 1.5), ("Old",))], ["name"])
+    assert len(run(CUT, CUT, changes)[3]) == 1
+
+
+def test_a_bike_is_pushed_on_a_footway():
+    footway = [(10, {"highway": "footway"}, [1, 2, 3, 4]), *SIDES]
+    closed = [(10, {"highway": "footway", "bicycle": "no"}, [1, 2, 3, 4]), *SIDES]
+    right, = value(network(footway)[0], "bike_min")
+    for now in (closed, footway):
+        assert value(run(closed, now, bike_ok=1)[0], "bike_min") == [pytest.approx(right, rel=1e-5)]
+
+
+def test_a_run_that_did_not_finish_leaves_the_roads_in_charge():
+    assert D.Edits([], [(1, change(), D.PENDING)]).changes == []
+    assert D.Edits([], [(1, change(), D.PENDING)], everything=True).changes == [change()]
+    gone = change(2, None, None, C.DELETED)
+    assert D.Edits([gone], [(1, change(), D.PENDING)], applied={gone.key}).back == []
+    assert D.Edits([gone], [(1, change(), D.KEPT)], applied={gone.key}).back == [gone]
