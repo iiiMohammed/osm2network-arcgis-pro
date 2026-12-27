@@ -1080,6 +1080,71 @@ def test_the_old_network_stays_until_the_new_template_is_ready(ops, monkeypatch)
     assert ops.arcpy.na.CreateNetworkDataset.call_args[0][2] == ["roads", "roads_barriers", "roads_turns"]
 
 
+@pytest.mark.parametrize("case, text", [("busy", "exclusive schema lock"), ("Links", "Links"), ("Rules", "Rules")])
+def test_a_build_keeps_the_old_network_when_it_cannot_replace_it(ops, monkeypatch, case, text):
+    rules = {"Rules": SimpleNamespace(dataType="Topology", featureClassNames=["OSM_ND_Junctions"])} if case == "Rules" else {}
+    _dataset(ops, monkeypatch, rules, busy="x.gdb/OSM/Roads" if case == "busy" else None)
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops._has_routing_fields = lambda *_: True
+    if case == "Links":
+        ops.arcpy.Describe("x.gdb/OSM/OSM_ND_Junctions").relationshipClassNames = ["Links"]
+    with pytest.raises(RuntimeError, match=text):
+        ops.create_network("x.gdb/OSM/Roads", time_zone=None)
+    assert not ops.arcpy.management.Delete.called and not ops.arcpy.management.CreateFileGDB.called
+
+
+def test_the_turn_layer_is_made_anew_only_when_it_is_ours(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    turns, new = "x.gdb/OSM/Roads_Turns", "x.gdb/OSM/Roads_Turns_new"
+    fields = [SimpleNamespace(name=n, type="Integer") for n in ("osm_id", "restriction", "car_r", "bike_r", "edge_count",
+              "Edge1End", "Edge1FCID", "Edge1FID", "Edge1Pos", "Edge2FCID", "Edge2FID", "Edge2Pos", "Shape_Length")]
+    ops.arcpy.ListFields.side_effect = lambda path: fields
+    monkeypatch.setattr(ops, "has_fields", lambda *_: True)
+    monkeypatch.setattr(ops, "_has_rows", lambda _: True)
+    api = ops.arcpy.management
+    ops._delete_network("x.gdb/OSM/OSM_ND", "x.gdb/OSM/Roads", turns)
+    assert [c.args[0] for c in api.Delete.call_args_list] == ["x.gdb/OSM/OSM_ND", turns]
+    api.Rename.assert_called_once_with(new, turns)
+    assert ops.arcpy.na.CreateTurnFeatureClass.call_args.args == ("x.gdb/OSM", "Roads_Turns_new", 2)
+
+    api.reset_mock()
+    api.Delete.side_effect = [RuntimeError("in use"), None]         # the network stays, so does its turn layer
+    exists = ops.arcpy.Exists.side_effect
+    with pytest.raises(RuntimeError, match="in use"):
+        ops._delete_network("x.gdb/OSM/OSM_ND", "x.gdb/OSM/Roads", turns)
+    assert [c.args[0] for c in api.Delete.call_args_list] == ["x.gdb/OSM/OSM_ND", new] and not api.Rename.called
+
+    for change in ("field", "name"):
+        api.reset_mock(side_effect=True)
+        if change == "field":
+            fields.append(SimpleNamespace(name="mine", type="Integer"))
+        else:
+            fields.pop()
+            ops.arcpy.Exists.side_effect = lambda path: path == "x.gdb/Roads_Turns_new" or exists(path)
+        ops._delete_network("x.gdb/OSM/OSM_ND", "x.gdb/OSM/Roads", turns)
+        assert [c.args[0] for c in api.Delete.call_args_list] == ["x.gdb/OSM/OSM_ND"] and not api.Rename.called
+
+
+def test_a_turn_layer_of_a_stopped_run_gets_its_name_back(ops, monkeypatch):
+    _dataset(ops, monkeypatch, hide=("Roads_Turns",))
+    exists = ops.arcpy.Exists.side_effect
+    ops.arcpy.Exists.side_effect = lambda path: path == "x.gdb/OSM/Roads_Turns_new" or exists(path)
+    ops.arcpy.CheckExtension.return_value = "Available"
+    monkeypatch.setattr(ops, "has_fields", lambda *_: True)
+    ops._has_routing_fields = MagicMock(side_effect=RuntimeError("stop here"))
+    with pytest.raises(RuntimeError, match="stop here"):
+        ops.create_network("x.gdb/OSM/Roads", time_zone=None)
+    ops.arcpy.management.Rename.assert_called_once_with("x.gdb/OSM/Roads_Turns_new", "x.gdb/OSM/Roads_Turns")
+
+
+def test_a_shapefile_gets_no_null_values(ops):
+    fields = [("name", "TEXT", 9, ""), ("places", "LONG", None, ""), ("day", "DATE", None, "")]
+    insert = ops.arcpy.da.InsertCursor.return_value.__enter__.return_value.insertRow
+    for path, row in (("folder/a.shp", ["", 0, None, "xy"]), ("x.gdb/a", [None, None, None, "xy"])):
+        ops._write_features(path, "POINT", fields, "sr", [(None, None, None, "xy")])
+        assert list(insert.call_args.args[0]) == row
+
+
 def test_a_signpost_table_is_replaced_only_with_overwrite(ops, monkeypatch):
     _dataset(ops, monkeypatch, hide=tuple(MADE) + ("OSM_ND", "OSM_ND_Junctions"))
     del_fds = ops.arcpy.Exists.side_effect

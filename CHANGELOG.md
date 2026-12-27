@@ -62,6 +62,8 @@ All notable changes are listed here. The format follows
   speeds in an existing network. **Generic** is unchanged.
 
 ### Fixed
+- **Build OSM Network Dataset** checks more before it replaces a network of the same name.
+- Points and lines can be written to a shapefile when they have empty values.
 - Crossings, kerbs and gates on footpaths are closed to cars, and points on roads a mode cannot
   use are closed to that mode. Before, a driving stop could be placed on such a point,
   away from any driving road.

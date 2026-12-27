@@ -886,7 +886,8 @@ TOOLS = {
             "Walking and Cycling travel modes.",
             "The network is built from a template that the running ArcGIS Pro exports, so it matches "
             "your Pro version. You can save that template as XML to reuse or inspect it.",
-            "A network dataset with the same name in the same feature dataset is replaced.",
+            "A network dataset with the same name in the same feature dataset is replaced when it is built on these roads "
+            "alone. The tool stops before that when your own data uses its junctions, or when another program uses the roads.",
             "Requires the Network Analyst extension.",
         ],
         "tags": ["build", "network dataset", "travel modes"],
