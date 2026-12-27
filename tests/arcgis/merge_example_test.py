@@ -18,6 +18,7 @@ import arcpy
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(os.path.dirname(HERE))]
+from fresh import fresh  # noqa: E402
 from merge_test import REPO, times  # noqa: E402
 from osm2network import arcgis_ops, edges as E  # noqa: E402
 
@@ -36,7 +37,7 @@ def main(work):
     with zipfile.ZipFile(os.path.join(folder, "amsterdam-streets.zip")) as z:
         z.extractall(work)
     streets, old = os.path.join(work, "amsterdam-streets.shp"), os.path.join(folder, "old-map.osm.pbf")
-    full, merged = os.path.join(REPO, "tests", "data", "amsterdam-centre-roads.osm.pbf"), os.path.join(work, "new-map.osm.pbf")
+    full, merged = os.path.join(REPO, "tests", "data", "amsterdam-centre-roads.osm.pbf"), fresh(work, "new-map.osm.pbf")
     fields = {k: str(f) for k, f in arcgis_ops.suggest_streets(streets)[0]}
     result = {"proposed_fields": fields}
 
@@ -54,7 +55,7 @@ def main(work):
         result["review_points"] = dict(sorted(Counter(str(p) for p, in cur).items()))
     # a definition query must be respected
     layer = arcpy.management.MakeFeatureLayer(streets, "some_streets", "frc = '5'")[0]
-    arcpy.osm2network.MergeStreetsWithOSM(old, layer, os.path.join(work, "part.osm.pbf"), FIELDS, VALUES,
+    arcpy.osm2network.MergeStreetsWithOSM(old, layer, fresh(work, "part.osm.pbf"), FIELDS, VALUES,
                                           out_streets=os.path.join(gdbs["Merged"], "Part"))
     with arcpy.da.SearchCursor(os.path.join(gdbs["Merged"], "Part"), ["highway"]) as cur:
         result["classes_with_query"] = sorted({c for c, in cur})
@@ -64,7 +65,7 @@ def main(work):
     # a driving speed of the user, with the profile that ignores speed limits
     arcpy.management.AddField(streets, "AVG_KMH", "DOUBLE")
     arcpy.management.CalculateField(streets, "AVG_KMH", "33.5")
-    speeds = os.path.join(work, "speeds.osm.pbf")
+    speeds = fresh(work, "speeds.osm.pbf")
     arcpy.osm2network.MergeStreetsWithOSM(old, streets, speeds, FIELDS + [["average_speed", "AVG_KMH"]], VALUES)
     own = os.path.join(work, "Speeds.gdb")
     if arcpy.Exists(own):

@@ -20,6 +20,7 @@ import arcpy
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
+from fresh import fresh  # noqa: E402
 from osm2network import edges as E  # noqa: E402
 
 WGS84 = arcpy.SpatialReference(4326)
@@ -91,7 +92,7 @@ def main(work, source):
     nodes = {int(i): (float(x), float(y)) for i, x, y in zip(ids, lons, lats)}
     small = [w[0] for w in ways if w[1].get("highway") in ("residential", "unclassified", "tertiary")]
     hidden = set(small[::7])
-    full, less, merged = (os.path.join(work, n) for n in ("full.osm", "less.osm", "merged.osm"))
+    full, less, merged = (fresh(work, n) for n in ("full.osm", "less.osm", "merged.osm"))
     write_osm(full, ways, nodes)
     write_osm(less, [w for w in ways if w[0] not in hidden], nodes)
     gdb = os.path.join(work, "merge.gdb")

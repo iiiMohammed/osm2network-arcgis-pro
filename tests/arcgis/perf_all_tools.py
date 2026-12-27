@@ -30,6 +30,8 @@ import traceback
 
 import arcpy
 
+from fresh import fresh
+
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -90,13 +92,13 @@ def main(osm, work, label, profile="Saudi Arabia", time_zone="Arab Standard Time
         return entry["ok"]
 
     if url:
-        dl = os.path.join(work, label + "_download.osm.pbf")
+        dl = fresh(work, label + "_download.osm.pbf")
         run("1. Download OSM Extract", lambda: tb.DownloadOSMExtract(url, dl))
     result["osm_mb"] = size_mb(osm)
 
     qgdb = new_gdb(work, label + "_quality.gdb")
     run("Check OSM Data Quality", lambda: tb.CheckOSMDataQuality(
-        osm, os.path.join(qgdb, "Issues"), os.path.join(work, label + "_quality.md")))
+        osm, os.path.join(qgdb, "Issues"), fresh(work, label + "_quality.md")))
 
     sgdb = new_gdb(work, label + "_steps.gdb")
     roads = os.path.join(sgdb, "OSM", "Roads")
@@ -105,7 +107,7 @@ def main(osm, work, label, profile="Saudi Arabia", time_zone="Arab Standard Time
         result["edges"] = int(arcpy.management.GetCount(roads)[0])
         if run("3. Add OSM Attribute Indexes", lambda: tb.AddOSMAttributeIndexes(roads)):
             run("4. Build OSM Network Dataset", lambda: tb.BuildOSMNetworkDataset(
-                roads, "OSM_ND", os.path.join(work, label + "_template.xml"), time_zone))
+                roads, "OSM_ND", fresh(work, label + "_template.xml"), time_zone))
 
     gdb = new_gdb(work, label + ".gdb")
     nd = os.path.join(gdb, "OSM", "OSM_ND")

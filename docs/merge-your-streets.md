@@ -83,7 +83,7 @@ Priority 3 is for information.
 
 For each point decide who is right:
 
-- **Your layer is wrong.** Correct it and run the tool again.
+- **Your layer is wrong.** Correct it and run the tool again with new output names.
 - **OpenStreetMap is wrong.** [Correct it there](https://www.openstreetmap.org/fixthemap), from what you
   know or have seen, so that the next download has it.
 - **Both are right.** For example two streets that end close to each other do not meet. Leave it.

@@ -2,11 +2,16 @@
 import importlib.util
 import json
 import os
+from pathlib import Path
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+
+from osm2network import signposts
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
@@ -42,12 +47,17 @@ def test_link_checks_the_entire_turn_but_ignores_unused_slots(ops):
     assert "2 of 4" in api.AddWarning.call_args.args[0]
 
 
+def _line(meters):
+    """A road that is longer in its coordinate system than on the ground."""
+    return SimpleNamespace(length=9 * meters, getLength=lambda method, unit: {("PRESERVE_SHAPE", "METERS"): meters}[method, unit])
+
+
 def test_traffic_join_keeps_ferry_times_fixed(ops, monkeypatch):
     api = ops.arcpy
     monkeypatch.setattr(ops, "_edge_fcid", lambda _: 9)
     api.da.SearchCursor.return_value.__enter__.return_value = [
-        (11, 1, "B", 7, 300, "ferry"),
-        (12, 1, "B", 2, 500, "secondary"),
+        (11, 1, "B", 7, _line(300), "ferry"),
+        (12, 1, "B", 2, _line(500), "secondary"),
     ]
     assert ops._fill_traffic_join("nd", "roads") == 2
     cursor = api.da.InsertCursor.return_value.__enter__.return_value
@@ -197,14 +207,178 @@ def test_enterprise_upgrade_requires_owner_and_default(ops, monkeypatch):
         ops._check_upgrade_owner("gis.sde", "roads")
 
 
+MADE = {"Roads": ("osm_id", "highway", "car_ok", "foot_ok"), "Roads_Barriers": ("osm_id", "barrier", "car_ok"),
+        "Roads_Turns": ("osm_id", "restriction", "car_r"), "Roads_Signposts": tuple(f[0] for f in signposts.FIELDS)}
+
+
+def _network(*edges, junctions=(), turns=(), zone="", signs=None, traffic=None):
+    """What Describe says about a network dataset."""
+    def sources(names):
+        return [SimpleNamespace(name=name) for name in names]
+    return SimpleNamespace(
+        dataType="NetworkDataset", edgeSources=sources(edges), junctionSources=sources(junctions), turnSources=sources(turns),
+        systemJunctionSource=SimpleNamespace(name="ND_Junctions"), timeZoneTableName=zone,
+        supportsDirections=signs is not None, supportsHistoricalTrafficData=traffic is not None,
+        directions=SimpleNamespace(signpostFeatureClassName=signs, signpostStreetsTableName="" if signs == "" else "Streets"),
+        historicalTrafficData=SimpleNamespace(profilesTableName=traffic, joinTableName="Join"))
+
+
+def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(), enterprise=False, owner="", busy=None):
+    """A geodatabase with a network of this toolbox in x.gdb/OSM. items: {name: a description or fields} on top of it."""
+    network = _network("Roads", junctions=["Roads_Barriers"], turns=["Roads_Turns"], signs="Roads_Signposts")
+    network.systemJunctionSource.name = "OSM_ND_Junctions"
+    found = {**MADE, "OSM_ND_Junctions": (), "OSM_ND": network, **dict(items)}
+    found = {owner + name: what for name, what in found.items() if name not in hide}
+    about = {"x.gdb/OSM/" + name: SimpleNamespace(dataType="FeatureClass", fields=what) if isinstance(what, tuple) else what
+             for name, what in found.items()}
+    about["x.gdb/OSM"] = SimpleNamespace(
+        dataType="FeatureDataset", spatialReference=SimpleNamespace(name=sr, factoryCode=1, type="Projected"),
+        children=[SimpleNamespace(name=name) for name in found])
+    ops.arcpy.da.Walk.side_effect = lambda path, datatype, onerror=None: [
+        (path, [], [n for n in found if datatype in ("Any", about["x.gdb/OSM/" + n].dataType)] if path.endswith("OSM") else [])]
+    if table:
+        about["x.gdb/Roads_Signposts_Streets"] = SimpleNamespace(fields=[f[0] for f in ops.G.STREET_FIELDS])
+    for name in root:
+        about["x.gdb/" + name] = SimpleNamespace(dataType="FeatureClass", fields=("mine",))
+    short = {"x.gdb/" + name[len(owner):] for name in found if name != owner + "OSM_ND"}
+    ops.arcpy.Exists.side_effect = lambda path: path in about or path in short
+    ops.arcpy.TestSchemaLock.side_effect = lambda path: path != busy
+    ops.arcpy.ValidateTableName.side_effect = lambda name, _: name.replace(" ", "_")
+    ops.arcpy.ListDatasets.return_value = [owner + "OSM"]
+    about["x.gdb"] = SimpleNamespace(connectionProperties=SimpleNamespace(user="GIS"))
+    if owner:       # listed by the qualified name, found by both
+        about.update({path.replace("/OSM", "/%sOSM" % owner, 1): what for path, what in list(about.items())})
+    monkeypatch.setattr(ops, "_check_versions", MagicMock())
+    ops.arcpy.Describe.side_effect = about.__getitem__
+    ops.arcpy.ListFields.side_effect = lambda path: [SimpleNamespace(name=n) for n in about[path].fields]
+    ops.arcpy.ListFeatureClasses.return_value = [n for n in found if about["x.gdb/OSM/" + n].dataType == "FeatureClass"]
+    monkeypatch.setattr(ops, "_is_enterprise", lambda _: enterprise)
+
+
+def _import(ops, monkeypatch, **options):
+    monkeypatch.setattr(ops, "_read_all", MagicMock(return_value=([], [], [5.0], [52.0], [], [], {})))
+    for name in ("_make_edges", "_ensure_gdb", "_insert_edges", "_load_extras", "_create_signposts", "_write_signposts"):
+        monkeypatch.setattr(ops, name, MagicMock(return_value=[]))
+    monkeypatch.setattr(ops.E, "build_turns", MagicMock(return_value=[]))
+    monkeypatch.setattr(ops.G, "build", MagicMock(return_value=[]))
+    made = monkeypatch.setattr(ops, "_new_roads_fc", MagicMock()) or ops._new_roads_fc
+    ops.import_osm("a.osm", "x.gdb", overwrite=True, **options)
+    return [c.args[0] for c in ops.arcpy.management.Delete.call_args_list], made.call_args.args[2]
+
+
+def test_an_overwrite_without_other_data_replaces_the_dataset(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    assert _import(ops, monkeypatch)[0] == ["x.gdb/OSM", "x.gdb/Roads_Signposts_Streets"]
+    assert ops.arcpy.management.CreateFeatureDataset.called
+
+
+def test_an_overwrite_knows_its_layers_by_their_enterprise_names(ops, monkeypatch):
+    _dataset(ops, monkeypatch, owner="db.gis.", enterprise=True)
+    ops.arcpy.ListDatasets.return_value += ["db.hr.OSM"]        # the network of another owner has the same names
+    assert _import(ops, monkeypatch)[0][0] == "x.gdb/OSM"
+    ops._own_datasets = lambda _: ["x.gdb/db.gis.OSM"]
+    with pytest.raises(RuntimeError, match="OSM_ND uses roads"):
+        ops._check_shared("x.gdb", ["x.gdb/OSM/db.gis.Roads"], [])
+
+
+def test_the_datasets_of_other_owners_are_left_out(ops, monkeypatch):
+    monkeypatch.setattr(ops, "_is_enterprise", lambda _: True)
+    ops.arcpy.ListDatasets.return_value = ["db.gis.OSM", "db.hr.OSM"]
+    user = ops.arcpy.Describe.return_value.connectionProperties
+    for user.user, found in (("GIS", ["x.sde/db.gis.OSM"]), ("LOGIN", ["x.sde/db.gis.OSM", "x.sde/db.hr.OSM"])):
+        assert ops._own_datasets("x.sde") == found
+
+
+def test_an_overwrite_leaves_the_layers_of_the_user_in_place(ops, monkeypatch):
+    topology = SimpleNamespace(dataType="Topology", featureClassNames=["Mine"])
+    _dataset(ops, monkeypatch, {"Mine": ("name",), "Rules": topology, "MyND": _network("Mine"), "ND_Junctions": ()})
+    deleted, sr = _import(ops, monkeypatch)
+    assert deleted == ["x.gdb/OSM/OSM_ND", "x.gdb/OSM/Roads_Signposts", "x.gdb/OSM/Roads_Turns", "x.gdb/OSM/Roads_Barriers",
+                       "x.gdb/OSM/Roads", "x.gdb/Roads_Signposts_Streets"]
+    assert sr.name == "UTM" and not ops.arcpy.management.CreateFeatureDataset.called
+
+
+@pytest.mark.parametrize("case, options, text", [
+    (dict(items={"Both": _network("Roads", "Mine")}), {}, "uses the roads .*Both"),
+    (dict(items={"Rules": SimpleNamespace(dataType="Topology", featureClassNames=["Roads", "Mine"])}), {}, "Rules"),
+    (dict(items={"Roads": SimpleNamespace(dataType="FeatureClass", fields=MADE["Roads"], relationshipClassNames=["Links"])}),
+     {}, "Links"),
+    (dict(items={"Roads": ("mine",)}, hide=("OSM_ND", "OSM_ND_Junctions")), {}, "has the .*name of a layer.*Roads"),
+    (dict(items={"Mine": ("name",)}), dict(spatial_ref=SimpleNamespace(name="Other", factoryCode=2)), "must stay"),
+    (dict(items={"Mine": ("name",)}, enterprise=True), {}, "enterprise"),
+    (dict(busy="x.gdb/OSM/Roads_Turns"), {}, "schema lock is required on x.gdb/OSM/Roads_Turns"),
+    (dict(items={"MyND": _network("Mine", signs="Roads_Signposts")}), {}, "OSM/MyND uses roads_signposts"),
+    (dict(items={"Ground": SimpleNamespace(dataType="Terrain")}), {}, "can depend on them: Ground"),
+    (dict(table=False, root=["Roads_Signposts_Streets"]), {}, "Roads_Signposts_Streets already exists"),
+    (dict(hide=tuple(MADE) + ("OSM_ND", "OSM_ND_Junctions"), root=["Roads"]), {}, "Roads already exists"),
+])
+def test_an_overwrite_stops_before_it_deletes_anything(ops, monkeypatch, case, options, text):
+    _dataset(ops, monkeypatch, **case)
+    with pytest.raises(RuntimeError, match="(?s)" + text):
+        _import(ops, monkeypatch, **options)
+    assert not ops.arcpy.management.Delete.called and not ops._read_all.called
+
+
+def test_a_relationship_of_the_signpost_table_stops_an_overwrite(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    ops.arcpy.Describe("x.gdb/Roads_Signposts_Streets").relationshipClassNames = ["Links"]
+    with pytest.raises(RuntimeError, match="Links"):
+        ops._check_import("x.gdb/OSM/Roads", True)
+
+
+def test_user_data_on_the_system_junctions_stops_an_overwrite(ops, monkeypatch):
+    _dataset(ops, monkeypatch, {"Rules": SimpleNamespace(dataType="Topology", featureClassNames=["OSM_ND_Junctions"])})
+    with pytest.raises(RuntimeError, match="rules|Rules"):
+        ops._check_import("x.gdb/OSM/Roads", True)
+    _dataset(ops, monkeypatch)
+    ops.arcpy.Describe("x.gdb/OSM/OSM_ND_Junctions").relationshipClassNames = ["Links"]
+    with pytest.raises(RuntimeError, match="Links"):
+        ops._check_import("x.gdb/OSM/Roads", True)
+
+
+def test_a_dataset_is_listed_when_walk_finds_nothing(ops, monkeypatch):
+    _dataset(ops, monkeypatch, {"Mine": ("name",)})
+    about = ops.arcpy.Describe("x.gdb/OSM")
+    children = vars(about).pop("children")      # not read otherwise: that makes a later template incomplete
+    names = ops._sort_dataset("x.gdb/OSM", "x.gdb/OSM/Roads")
+    about.children = children
+    ops.arcpy.da.Walk.side_effect = lambda path, onerror, datatype: onerror(OSError(path)) or iter(())
+    assert ops._sort_dataset("x.gdb/OSM", "x.gdb/OSM/Roads") == names and names[0] == ["OSM_ND"]
+
+
+def test_a_dataset_that_cannot_be_read_stops_an_overwrite(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+
+    def walk(path, onerror, datatype):
+        yield path, [], ["Roads"]
+        onerror(OSError("cannot read"))
+    ops.arcpy.da.Walk.side_effect = walk
+    with pytest.raises(OSError, match="cannot read"):
+        ops._check_import("x.gdb/OSM/Roads", True)
+
+
+def test_a_network_name_is_checked_before_the_import(ops, monkeypatch):
+    _dataset(ops, monkeypatch, {"Mine": ("name",)}, root=["Other", "Used_Junctions"])
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops.import_osm = MagicMock()
+    ops.arcpy.ListDatasets.return_value = ["OSM", "City"]
+    exists, describe = ops.arcpy.Exists.side_effect, ops.arcpy.Describe.side_effect
+    ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(children=[]) if path == "x.gdb/City" else describe(path)
+    ops.arcpy.Exists.side_effect = lambda path: path == "x.gdb/City/City_ND" or path == "x.gdb" or exists(path)
+    for name in ("roads", "Roads_Turns", "Mine", "Other", "City_ND", "my net", "Used", "N" * 151):
+        with pytest.raises(RuntimeError, match="[Cc]hoose another|not a valid name"):
+            ops.complete("a.osm", "x.gdb", network_name=name, overwrite=True, time_zone=None)
+    assert not ops.import_osm.called
+
+
 def test_oversized_turn_stops_before_overwrite(ops, monkeypatch):
     monkeypatch.setattr(ops, "_read_all", MagicMock(return_value=([],) * 7))
     monkeypatch.setattr(ops, "_make_edges", MagicMock(return_value=[]))
     build = MagicMock(side_effect=ValueError("turn exceeds 50 edges"))
     monkeypatch.setattr(ops.E, "build_turns", build)
-    ops.arcpy.Exists.return_value = True
+    _dataset(ops, monkeypatch)
     with pytest.raises(ValueError, match="50 edges"):
-        ops.import_osm("roads.osm", "project.gdb", overwrite=True)
+        ops.import_osm("roads.osm", "x.gdb", overwrite=True)
     assert build.call_args.kwargs["strict"]
     ops.arcpy.management.Delete.assert_not_called()
     ops.arcpy.management.CreateFeatureDataset.assert_not_called()
@@ -234,7 +408,7 @@ def test_profile_join_uses_directional_approach_time(ops, monkeypatch):
     api = ops.arcpy
     monkeypatch.setattr(ops, "_edge_fcid", lambda _: 8)
     api.ListFields.return_value = [SimpleNamespace(name=name) for name in ("FT_DELAY", "TF_DELAY")]
-    api.da.SearchCursor.return_value.__enter__.return_value = [(4, 1, "B", 1, 500, "primary", 30, 0)]
+    api.da.SearchCursor.return_value.__enter__.return_value = [(4, 1, "B", 1, _line(500), "primary", 30, 0)]
     assert ops._fill_traffic_join("nd", "roads") == 2
     cursor = api.da.InsertCursor.return_value.__enter__.return_value
     assert [row.args[0][:5] for row in cursor.insertRow.call_args_list] == [
@@ -354,6 +528,7 @@ def _nearest(ops, routes, count=1, types=("Metro",), matrix=(), extra=(), restri
         solver.solve.return_value.searchCursor.return_value.__enter__.return_value = rows
         solvers.append(solver)
     ops._gap = lambda *_: 0.0
+    api.Exists.return_value = False
     result = ops.nearest_stations("nd", "origins", "stations", "gdb/out", count=count, types=types, max_minutes=max_minutes)
     cursor = api.da.InsertCursor.return_value.__enter__.return_value
     return solvers, [c.args[0] for c in cursor.insertRow.call_args_list], result
@@ -403,6 +578,7 @@ def _order(ops, line_rows, stop_rows, **kw):
     cursors = [MagicMock(), MagicMock()]
     cursors[0].__enter__.return_value, cursors[1].__enter__.return_value = line_rows, stop_rows
     ops.arcpy.da.SearchCursor.side_effect = cursors
+    ops.arcpy.Exists.return_value = False
     ops.order_line_stops("lines", ["no", "dir"], "stops", ["no", "dir"], "gdb/out", "name", **kw)
     cursor = ops.arcpy.da.InsertCursor.return_value.__enter__.return_value
     return [c.args[0] for c in cursor.insertRow.call_args_list]
@@ -466,6 +642,7 @@ def test_park_and_walk_takes_the_fastest_place_and_a_real_walk_within_the_limit(
         getattr(api.nax, name).side_effect = made
         solvers += made
     ops._gap = lambda *_: 0.0
+    api.Exists.return_value = False
     ops._lonlat = lambda shape: (0.0 if shape != "p4" else 1.0, 0.0)
     assert ops.park_and_walk("nd", "origins", "goals", "lots", "gdb/out", 10.0, 1) == (1, 2)
     cursor = api.da.InsertCursor.return_value.__enter__.return_value
@@ -637,12 +814,12 @@ def _files(ops, *existing):
         if path.startswith("gone"):
             raise OSError("does not exist")
         return SimpleNamespace(catalogPath=path, dataType=kind, spatialReference="sr",
-                               workspaceType="FileSystem" if path.endswith("folder") else "LocalDatabase",
-                               children=[SimpleNamespace(dataType="NetworkDataset")] if path.endswith("OSM") else [])
+                               workspaceType="FileSystem" if path.endswith("folder") else "LocalDatabase")
     ops.arcpy.CheckExtension.return_value = "Available"
     ops.arcpy.ListDatasets.return_value = ["OSM", "Tests"]
     ops.arcpy.Exists.side_effect = lambda path: path in existing
     ops.arcpy.Describe.side_effect = describe
+    ops.arcpy.da.Walk.side_effect = lambda path, datatype: [(path, [], ["nd"] if path.endswith("OSM") else [])]
 
 
 @pytest.mark.parametrize("path, text", [
@@ -659,7 +836,7 @@ def _files(ops, *existing):
 ])
 def test_test_routes_refuse_an_output(ops, path, text):
     _files(ops, "x.gdb/Trips", "x.gdb/OSM", "x.gdb/OSM/nd")
-    assert text in ops.output_problem(path)
+    assert text in ops.output_problem(path, geodatabase_only=True)
     with pytest.raises(RuntimeError, match=text):
         ops.save_test_routes("x.gdb/OSM/nd", path)
     for outputs in ((path, "x.gdb/B"), ("x.gdb/A", path)):
@@ -677,9 +854,295 @@ def test_test_routes_accept_a_new_output(ops):
 
 def test_the_two_outputs_need_their_own_names(ops):
     _files(ops)
-    for a, b in (("x.gdb/out", "x.gdb/Out"), ("x.gdb/gis.Result", "x.gdb/Tests/Result")):
-        with pytest.raises(RuntimeError, match="two feature classes"):
+    for a, b in (("x.gdb/out", "x.gdb/Out"), ("x.gdb/Tests/Result", "x.gdb/Result/"), ("x.gdb/A", "y/../x.gdb/A")):
+        with pytest.raises(RuntimeError, match="is used twice"):
             ops.compare_test_routes("x.gdb/OSM/nd", "x.gdb/saved", a, b)
+
+
+def test_one_name_in_two_places_of_a_database_is_one_output(ops):
+    key = ops._output_key
+    assert key("x.sde/gis.owner.Result") == key("x.sde/gis.owner.Net/gis.owner.Result") == key("X.sde/result")
+    assert key("x.gdb/A") != key("x.gdb/B") and key("x.gdb/A") != key("y.gdb/A") and key("a/A.shp") != key("b/A.shp")
+    assert key("a/A") == key("a/A.shp") and key("x.gdb/../a.shp") == key("a.shp")
+
+
+def test_other_tools_refuse_only_what_exists(ops, tmp_path):
+    _files(ops, "x.gdb/Trips", "x.gdb/OSM/nd")
+    assert "x.gdb/Trips exists" in ops.output_problem("x.gdb/Trips")
+    assert "x.gdb/OSM/nd exists" in ops.output_problem("x.gdb/nd")
+    assert "gone.gdb does not exist" in ops.output_problem("gone.gdb/New")
+    for path in ("x.gdb/New", "x.gdb/OSM/New", "folder/New.shp", "x.gpkg/New", "memory/New"):
+        assert ops.output_problem(path) is None
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    (folder / "Old.shp").write_text("")
+    assert "Old.shp exists" in ops.output_problem(str(folder / "Old"))      # Pro adds the extension
+    (folder / "Table.dbf").write_text("")
+    assert "Table.dbf exists" in ops.output_problem(str(folder / "Table.shp"))
+    for k, end in enumerate(("PRJ", "cpg", "shx", "shp.xml", "name.atx")):
+        (folder / ("Part%d.%s" % (k, end))).write_text("")
+        for name in ("part%d", "Part%d.shp", "Part%d.dbf"):
+            assert "exists" in ops.output_problem(str(folder / (name % k)))
+    (folder / "Town.osm.pbf").write_text("")
+    (folder / "Town.gpx").write_text("")
+    assert ops.output_problem(str(folder / "Town.shp")) is None
+    old, new = tmp_path / "old.osm", str(tmp_path / "new.osm")
+    old.write_text("old")
+    assert list(ops.output_problems(["x.gdb/New", None], [str(old), new, None])) == [str(old)]
+
+
+def test_no_shapefile_is_written_into_a_geodatabase(ops, tmp_path):
+    _files(ops)
+    (tmp_path / "x.gdb").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "x.gdb", target_is_directory=True)
+    assert "as a folder, not as a geodatabase" in ops.output_problem(str(tmp_path / "link" / "New"))
+
+
+def test_the_dialog_does_not_look_into_every_dataset(ops):
+    _files(ops, "x.gdb/Trips", "x.gdb/OSM/nd")
+    assert "x.gdb/Trips exists" in ops.output_problem("x.gdb/Trips", validating=True)
+    assert "x.gdb/Trips exists" in ops.output_problem("x.gdb/Tests/Trips", validating=True)
+    assert ops.output_problem("x.gdb/nd", validating=True) is None
+    assert not ops.arcpy.ListDatasets.called
+
+
+def test_no_function_works_over_an_old_output(ops, tmp_path):
+    """Called from Python there is no validation, so the functions refuse too, before they read anything."""
+    _files(ops, "x.gdb/old")
+    ops.arcpy.da.SearchCursor.side_effect = AssertionError("read")
+    fc, new, path = "x.gdb/old", "x.gdb/new", tmp_path / "old.osm"
+    path.write_text("old")
+    file, free = str(path), str(tmp_path / "free.osm")
+    for run in (lambda: ops.check_network("nd", out_routes=fc),
+                lambda: ops.merge_streets("a.osm", "l", file),
+                lambda: ops.merge_streets("a.osm", "l", free, out_streets=fc),
+                lambda: ops.merge_streets("a.osm", "l", free, out_review=fc),
+                lambda: ops.merge_streets("a.osm", "l", free, out_links=fc),
+                lambda: ops.import_stations("a.osm", fc),
+                lambda: ops.import_lines("a.osm", fc, new),
+                lambda: ops.import_lines("a.osm", new, fc),
+                lambda: ops.order_line_stops("l", ["a"], "s", ["a"], fc),
+                lambda: ops.nearest_stations("nd", "o", "s", fc),
+                lambda: ops.import_parking("a.osm", fc),
+                lambda: ops.check_with_gps("a.osm", ["a.gpx"], out_streets=fc),
+                lambda: ops.check_with_gps("a.osm", ["a.gpx"], out_repairs=fc),
+                lambda: ops.check_with_gps("a.osm", ["a.gpx"], out_osm=file),
+                lambda: ops.apply_gps_repairs("a.osm", "l", file),
+                lambda: ops.park_and_walk("nd", "o", "d", "p", fc),
+                lambda: ops.quality_report("a.osm", fc),
+                lambda: ops.quality_report("a.osm", None, file),
+                lambda: ops.solve_od_matrix("nd", "o", "d", fc),
+                lambda: ops.create_network("x.gdb/OSM/Roads", template_out=file),
+                lambda: ops.download_extract("https://example.com/a.osm", file)):
+        with pytest.raises(RuntimeError, match="never replaces data"):
+            run()
+    assert path.read_text() == "old" and not ops.arcpy.management.Delete.called
+
+
+def test_a_cancelled_run_is_cleaned_up_and_keeps_its_error(ops, tmp_path):
+    ops.arcpy.management.Delete.side_effect = [RuntimeError("locked"), None]
+    file = tmp_path / "a.osm"
+    file.write_text("half")
+    with pytest.raises(KeyboardInterrupt):
+        with ops._undo_on_error(["a", "b"], str(file)):
+            raise KeyboardInterrupt
+    assert ops.arcpy.management.Delete.call_count == 2 and not file.exists()
+    assert "locked" in ops.arcpy.AddWarning.call_args.args[0]
+
+
+def test_several_outputs_are_written_together_or_not_at_all(ops):
+    ops._write_features = MagicMock(side_effect=[None, None, RuntimeError("disk full")])
+    with pytest.raises(RuntimeError, match="disk full"):
+        ops._write_together(("a", 1), ("b", 2), ("c", 3))
+    assert [c.args for c in ops.arcpy.management.Delete.call_args_list] == [("a",), ("b",)]
+
+
+def test_a_failed_download_leaves_other_files_alone(ops, tmp_path):
+    out, other = tmp_path / "a.osm", tmp_path / "a.osm.part"
+    other.write_text("mine")
+    ops.urllib = MagicMock()
+    ops.urllib.request.urlopen.return_value.__exit__.return_value = False
+    read = ops.urllib.request.urlopen.return_value.__enter__.return_value.read
+    read.side_effect = [b"half", OSError("connection lost")]
+    with pytest.raises(OSError, match="lost"):
+        ops.download_extract("https://example.com/a.osm", str(out))
+    assert [p.name for p in tmp_path.iterdir()] == ["a.osm.part"]
+    ops.urllib.request.urlopen.return_value.__enter__.return_value.headers = {"Content-Length": "3"}
+    read.side_effect = [b"al", b""]
+    with pytest.raises(RuntimeError, match="2 of 3 bytes"):
+        ops.download_extract("https://example.com/a.osm", str(out))
+    assert not out.exists()
+    read.side_effect = [b"all", b""]
+    ops.download_extract("https://example.com/a.osm", str(out))
+    assert out.read_bytes() == b"all" and other.read_text() == "mine"
+
+
+def test_a_download_never_replaces_a_file_made_meanwhile(ops, tmp_path):
+    out = tmp_path / "b.osm"
+    ops.urllib = MagicMock()
+    ops.urllib.request.urlopen.return_value.__exit__.return_value = False
+    read = ops.urllib.request.urlopen.return_value.__enter__.return_value.read
+    ops.urllib.request.urlopen.return_value.__enter__.return_value.headers = {}
+    read.side_effect = lambda _: b"" if out.exists() else out.write_text("mine") and b"new"
+    with pytest.raises(FileExistsError, match="while this tool was running"):
+        ops.download_extract("https://example.com/b.osm", str(out))
+    assert out.read_text() == "mine" and [p.name for p in tmp_path.iterdir()] == ["b.osm"]
+
+
+def test_a_network_never_takes_the_place_of_other_data(ops):
+    _files(ops, "x.gdb/OSM/Mine")
+    ops._has_routing_fields = lambda *_: True
+    with pytest.raises(RuntimeError, match="not a network dataset"):
+        ops.create_network("x.gdb/OSM/Roads", "Mine")
+    assert not ops.arcpy.management.Delete.called
+
+
+def test_time_zones_of_another_network_stop_the_tool_first(ops):
+    ops.arcpy.Exists.return_value = True
+    ops._check_import = MagicMock(return_value=([], [], []))
+    ops._sort_dataset = MagicMock(return_value=[["OSM_ND"], [], [], []])
+    ops.arcpy.Describe.return_value.dataType = "NetworkDataset"
+    ops.import_osm = MagicMock()
+    own = [SimpleNamespace(name="OBJECTID", type="OID"), SimpleNamespace(name="MSTIMEZONE", type="String")]
+    noted = own + [SimpleNamespace(name="note", type="String")]
+    cursor = ops.arcpy.da.SearchCursor.return_value.__enter__
+    ops.arcpy.CheckExtension.return_value = "Available"
+    for rows, fields in (([("A",), ("B",)], own), ([("A",)], noted), ([], [SimpleNamespace(name="other", type="String")])):
+        cursor.return_value, ops.arcpy.ListFields.return_value = rows, fields
+        for run in (lambda: ops.complete("a.osm", "x.gdb", overwrite=True), lambda: ops.create_network("x.gdb/OSM/Roads")):
+            with pytest.raises(RuntimeError, match="other data"):
+                run()
+    assert not ops.arcpy.management.Delete.called and not ops.import_osm.called
+    for rows, fields in (([("A",)], own), ([], own), ([("UTC",)], noted), ([("UTC",), ("A",)], own)):
+        cursor.return_value, ops.arcpy.ListFields.return_value = rows, fields
+        ops._check_time_zone_table("x.gdb", "UTC")
+
+
+def test_shared_tables_stay_while_another_network_uses_them(ops, monkeypatch):
+    _dataset(ops, monkeypatch, {"Second": _network("Mine", zone="TimeZones", traffic="OSM_DailyProfiles")}, root=["TimeZones"])
+    ops.arcpy.ListFields.side_effect = lambda _: [SimpleNamespace(name="MSTIMEZONE", type="String")]
+    ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = [("A",)]
+    ops._check_time_zone_table("x.gdb", "A")
+    ops._check_time_zone_table("x.gdb", "UTC", ["x.gdb/OSM/Second"])       # the network goes too
+    with pytest.raises(RuntimeError, match="Second uses timezones.*choose A"):
+        ops._check_time_zone_table("x.gdb", "UTC")
+    ops._check_traffic_tables("x.gdb")      # there are none yet
+    ops.arcpy.Exists.side_effect = lambda _: True
+    with pytest.raises(RuntimeError, match="was not made by this toolbox"):
+        ops._check_traffic_tables("x.gdb")
+    monkeypatch.setattr(ops, "has_fields", lambda *_: True)
+    ops._check_traffic_tables("x.gdb", ["x.gdb/OSM/Second"])
+    with pytest.raises(RuntimeError, match="Second uses osm_dailyprofiles"):
+        ops._check_traffic_tables("x.gdb")
+    assert not ops.arcpy.management.Delete.called
+
+
+def test_a_build_replaces_only_a_network_on_these_roads(ops, monkeypatch):
+    _dataset(ops, monkeypatch, {"Mine": ("name",), "MyND": _network("Mine")})
+    ops.arcpy.CheckExtension.return_value = "Available"
+    with pytest.raises(RuntimeError, match="MyND exists and uses other layers"):
+        ops.create_network("x.gdb/OSM/Roads", "MyND", time_zone=None)
+    assert not ops.arcpy.management.Delete.called
+
+
+def test_a_second_network_on_the_same_roads_stops_first(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops._has_routing_fields = lambda *_: True
+    with pytest.raises(RuntimeError, match="OSM_ND uses these roads"):
+        ops.create_network("x.gdb/OSM/Roads", "OSM_ND2", time_zone=None)
+    assert not ops.arcpy.management.CreateFileGDB.called and not ops.arcpy.management.Delete.called
+
+
+def test_the_old_network_stays_until_the_new_template_is_ready(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops._has_routing_fields = lambda *_: True
+    ops.arcpy.management.CreateFeatureDataset.return_value.getOutput.return_value = "work/plain.gdb/OSM"
+    ops._export_template = MagicMock(side_effect=RuntimeError("incomplete"))
+    with pytest.raises(RuntimeError, match="incomplete"):
+        ops.create_network("x.gdb/OSM/Roads", time_zone=None)
+    ops._export_template.assert_called_once()
+    assert ops._export_template.call_args[0][0] == "work/plain.gdb/OSM/OSM_ND"
+    assert ops.arcpy.na.CreateNetworkDataset.call_args[0][:3] == (
+        "work/plain.gdb/OSM", "OSM_ND", ["Roads", "Roads_Barriers", "Roads_Turns"])
+    scratch = ops.arcpy.management.CreateFileGDB.return_value.getOutput.return_value
+    ops.arcpy.management.Delete.assert_called_once_with(scratch)
+    ops._export_template.side_effect = None
+    monkeypatch.setattr(ops.T, "build_file", MagicMock(side_effect=RuntimeError("unexpected layout")))
+    with pytest.raises(RuntimeError, match="unexpected layout"):
+        ops.create_network("x.gdb/OSM/Roads", time_zone=None)
+    assert {c.args[0] for c in ops.arcpy.management.Delete.call_args_list} == {scratch}
+    listed = ops.arcpy.ListFeatureClasses.return_value
+    ops.arcpy.ListFeatureClasses.return_value = ["db.gis." + name.lower() for name in listed]
+    with pytest.raises(RuntimeError, match="unexpected layout"):
+        ops.create_network("x.gdb/OSM/Roads", time_zone=None)
+    assert ops.arcpy.na.CreateNetworkDataset.call_args[0][2] == ["roads", "roads_barriers", "roads_turns"]
+
+
+def test_a_signpost_table_is_replaced_only_with_overwrite(ops, monkeypatch):
+    _dataset(ops, monkeypatch, hide=tuple(MADE) + ("OSM_ND", "OSM_ND_Junctions"))
+    del_fds = ops.arcpy.Exists.side_effect
+    ops.arcpy.Exists.side_effect = lambda path: path != "x.gdb/OSM" and del_fds(path)
+    ops.arcpy.ListDatasets.return_value = []
+    with pytest.raises(RuntimeError, match="Turn on Overwrite"):
+        ops._check_import("x.gdb/OSM/Roads", False)
+    assert ops._check_import("x.gdb/OSM/Roads", True)[0] == ["x.gdb/Roads_Signposts_Streets"]
+
+
+def test_nothing_is_imported_when_the_network_cannot_be_made(ops, tmp_path):
+    ops.import_osm = MagicMock()
+    ops.arcpy.CheckExtension.return_value = "Unavailable"
+    with pytest.raises(RuntimeError, match="extension"):
+        ops.complete("a.osm", "x.gdb", overwrite=True)
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops._is_enterprise = lambda _: False
+    with pytest.raises(RuntimeError, match="Traffic profile CSV"):
+        ops.complete("a.osm", "x.gdb", overwrite=True, traffic=str(tmp_path / "gone.csv"))
+    assert not ops.import_osm.called
+
+
+def test_a_file_of_a_failed_run_is_removed(ops, tmp_path, monkeypatch):
+    """Left behind, it would refuse the same run again."""
+    osm = str(ROOT / "tests" / "data" / "quality.osm")
+    report = str(tmp_path / "report.md")
+    _files(ops)
+    ops._write_features = MagicMock(side_effect=RuntimeError("disk full"))
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="disk full"):
+            ops.quality_report(osm, "x.gdb/issues", report)
+    assert not os.path.exists(report)
+    from osm2network import quality
+    with monkeypatch.context() as patch:
+        patch.setattr(quality, "to_markdown", lambda *_: "\ud800")      # cannot be written
+        for _ in range(2):
+            with pytest.raises(UnicodeEncodeError):
+                ops.quality_report(osm, None, report)
+    assert not os.path.exists(report)
+
+    merged = tmp_path / "merged.osm"
+    rep = {"links": [], "driving_speeds": 0, "speeds": 0, "outside": 0, "not_connected": 0}
+    ops.M = SimpleNamespace(merge_file=lambda *_, **kw: merged.write_text("new") and (rep, [], []), Options=MagicMock(),
+                            ADVICE={})
+    ops.arcpy.Describe.side_effect = None
+    ops.arcpy.Describe.return_value.dataType = "FeatureDataset"
+    ops.arcpy.ListFields.return_value = [SimpleNamespace(name="N", type="String", domain="")]
+    ops.arcpy.da.ListSubtypes.return_value = {}
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="disk full"):
+            ops.merge_streets("a.osm", "layer", str(merged), [["name", "N"]], out_review="x.gdb/review")
+    assert not merged.exists()
+
+
+def test_layers_of_a_failed_repair_are_removed(ops):
+    _files(ops)
+    rep = dict.fromkeys(("recordings", "drives", "km", "with_pct", "against_pct", "off_pct", "driven_km", "street_km"), 1)
+    ops.gps = SimpleNamespace(DRIVES=2, read_gpx=lambda *_, **kw: [], check=lambda *_, **kw: ([], [], dict(rep, by_car=1)),
+                              REVERSE="r", LINK="l", STREET="s")
+    ops._repair = MagicMock(side_effect=RuntimeError("damaged"))
+    with pytest.raises(RuntimeError, match="damaged"):
+        ops.check_with_gps("a.osm", ["a.gpx"], out_streets="x.gdb/streets", out_osm="b.osm")
+    ops.arcpy.management.Delete.assert_called_once_with("x.gdb/streets")
 
 
 def test_a_network_that_cannot_be_used_is_named(ops):
@@ -696,9 +1159,11 @@ def test_nothing_is_left_of_an_output_that_fails(ops):
         yield (1,)
         raise ValueError("no more")
     fields = [("n", "LONG", None, "N")]
+    ops.arcpy.da.InsertCursor.return_value.__exit__.return_value = False
     with pytest.raises(ValueError):
         ops._write_features("x.gdb/out", "POLYLINE", fields, "sr", rows())
-    assert not ops.arcpy.management.CreateFeatureclass.called and not ops.arcpy.management.Delete.called
+    ops.arcpy.management.Delete.assert_called_once_with("x.gdb/out")
+    ops.arcpy.management.Delete.reset_mock()
     ops.arcpy.management.CreateFeatureclass.side_effect = RuntimeError("exists")
     with pytest.raises(RuntimeError):
         ops._write_features("x.gdb/out", "POLYLINE", fields, "sr", [(1,)])

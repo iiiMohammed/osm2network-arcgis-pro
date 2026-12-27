@@ -34,6 +34,15 @@ def _param(name, label, datatype, direction="Input", required=True, category=Non
                            parameterType=ptype, direction=direction, category=category)
 
 
+def _refuse_existing(*outputs, files=(), geodatabase_only=False):
+    """An error in the validation, because ArcGIS Pro deletes an existing output before a tool runs."""
+    problems = arcgis_ops.output_problems([p.valueAsText for p in outputs], [p.valueAsText for p in files],
+                                          validating=True, geodatabase_only=geodatabase_only)
+    for p in (*outputs, *files):
+        if p.valueAsText in problems:
+            p.setErrorMessage(problems[p.valueAsText])
+
+
 def _osm_file_param(label="Input OSM File"):
     p = _param("in_osm_file", label, "DEFile")
     p.filter.list = ["pbf", "osm"]
@@ -137,6 +146,9 @@ class ImportParking(object):
         spaces.filter.list = ["Short", "Long", "Float", "Double", "Text"]
         return [osm, out, own, name, spaces]
 
+    def updateMessages(self, parameters):
+        _refuse_existing(parameters[1])
+
     def execute(self, parameters, messages):
         arcgis_ops.import_parking(*[p.valueAsText for p in parameters])
 
@@ -169,6 +181,7 @@ class DriveParkAndWalk(object):
         return arcpy.CheckExtension("Network") == "Available"
 
     def updateMessages(self, parameters):
+        _refuse_existing(parameters[4])
         walk = parameters[5]
         if walk.value is not None and walk.value <= 0:
             walk.setErrorMessage("Enter a number above 0.")
@@ -248,11 +261,14 @@ class CheckStreetsWithGPSTracks(object):
         for name in ("time_field", "trip_field", "vehicle_field"):
             p[name].enabled = bool(p["in_points"].value)
         p["mapillary_extent"].enabled = bool(p["mapillary_token"].value)
-        p["out_osm_file"].enabled = p["street_class"].enabled = bool(p["repair_streets"].value)
+        p["street_class"].enabled = bool(p["repair_streets"].value)
+        # keep a file that is still set within reach: ArcGIS Pro would delete it also when it is not used
+        p["out_osm_file"].enabled = p["street_class"].enabled or bool(p["out_osm_file"].value)
 
     def updateMessages(self, parameters):
         p = {q.name: q for q in parameters}
         own = p["in_gpx"].value or p["in_points"].value
+        _refuse_existing(p["out_streets"], p["out_repairs"], files=[p["out_osm_file"]])
         if p["in_osm_file"].value and not own and not p["mapillary_token"].value:
             p["in_gpx"].setErrorMessage("Give your own GPS tracks, a Mapillary access token, or both.")
         if p["in_points"].value and not p["time_field"].value:
@@ -303,6 +319,7 @@ class ApplyGPSRepairs(object):
         return [osm, repairs, out, cls]
 
     def updateMessages(self, parameters):
+        _refuse_existing(files=parameters[2:3])
         _check_osm_copy(parameters[0], parameters[2])
 
     def execute(self, parameters, messages):
@@ -324,6 +341,9 @@ class DownloadOSMExtract(object):
         out = _param("out_file", "Output OSM File", "DEFile", direction="Output")
         out.filter.list = ["pbf", "osm"]
         return [url, out]
+
+    def updateMessages(self, parameters):
+        _refuse_existing(files=parameters[1:2])
 
     def execute(self, parameters, messages):
         arcgis_ops.download_extract(parameters[0].valueAsText, parameters[1].valueAsText)
@@ -407,6 +427,9 @@ class BuildOSMNetworkDataset(object):
 
     def isLicensed(self):
         return arcpy.CheckExtension("Network") == "Available"
+
+    def updateMessages(self, parameters):
+        _refuse_existing(files=parameters[2:3])
 
     def execute(self, parameters, messages):
         p = parameters
@@ -549,19 +572,14 @@ class CheckOSMNetwork(object):
     def isLicensed(self):
         return arcpy.CheckExtension("Network") == "Available"
 
+    def updateMessages(self, parameters):
+        _refuse_existing(parameters[3])
+
     def execute(self, parameters, messages):
         p = parameters
         arcgis_ops.check_network(p[0].valueAsText, int(p[1].value),
                                  int(p[2].value) if p[2].value is not None else 42,
                                  p[3].valueAsText)
-
-
-def _refuse_existing(*outputs):
-    """An error in the validation, because ArcGIS Pro deletes an existing output before a tool runs."""
-    for p in outputs:
-        problem = arcgis_ops.output_problem(p.valueAsText, validating=True) if p.valueAsText else None
-        if problem:
-            p.setErrorMessage(problem)
 
 
 class SaveTestRoutes(object):
@@ -600,7 +618,7 @@ class SaveTestRoutes(object):
             p.enabled = not parameters[2].value
 
     def updateMessages(self, parameters):
-        _refuse_existing(parameters[1])
+        _refuse_existing(parameters[1], geodatabase_only=True)
 
     def execute(self, parameters, messages):
         p = parameters
@@ -635,7 +653,7 @@ class CompareTestRoutes(object):
         return arcpy.CheckExtension("Network") == "Available"
 
     def updateMessages(self, parameters):
-        _refuse_existing(*parameters[2:4])
+        _refuse_existing(*parameters[2:4], geodatabase_only=True)
         for p in parameters[4:6]:
             if p.value is not None and p.value <= 0:
                 p.setErrorMessage("Enter a number above 0.")
@@ -675,6 +693,7 @@ class SolveODCostMatrix(object):
         return arcpy.CheckExtension("Network") == "Available"
 
     def updateMessages(self, parameters):
+        _refuse_existing(parameters[3])
         for p in parameters[6:8]:
             if p.value is not None and p.value <= 0:
                 p.setErrorMessage("Enter a value above 0, or leave it empty.")
@@ -826,6 +845,9 @@ class CheckOSMDataQuality(object):
         rep.filter.list = ["md", "txt"]
         return [osm, out, rep]
 
+    def updateMessages(self, parameters):
+        _refuse_existing(parameters[1], files=parameters[2:3])
+
     def execute(self, parameters, messages):
         p = parameters
         arcgis_ops.quality_report(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText)
@@ -920,12 +942,8 @@ class MergeStreetsWithOSM(object):
             return      # the layer cannot be read yet; the check of the parameter says why
 
     def updateMessages(self, parameters):
-        osm, out = parameters[0].valueAsText, parameters[2].valueAsText
-        if osm and out:
-            if os.path.abspath(osm) == os.path.abspath(out):
-                parameters[2].setErrorMessage("Choose another file. The input file is never changed.")
-            elif osm.lower().endswith(".pbf") != out.lower().endswith(".pbf"):
-                parameters[2].setErrorMessage("Use the type of the input file: .osm.pbf or .osm.")
+        _refuse_existing(*parameters[7:9], parameters[10], files=parameters[2:3])
+        _check_osm_copy(parameters[0], parameters[2])
         fields, values = self._tables(parameters)
         try:
             fieldmap.from_tables(fields, [])
@@ -979,6 +997,9 @@ class ImportOSMStations(object):
         types = _station_types_param()
         return [osm, out, types]
 
+    def updateMessages(self, parameters):
+        _refuse_existing(parameters[1])
+
     def execute(self, parameters, messages):
         p = parameters
         arcgis_ops.import_stations(p[0].valueAsText, p[1].valueAsText, p[2].values or stations.TYPES)
@@ -998,6 +1019,9 @@ class ImportOSMTransitLines(object):
         stops = _param("out_line_stops", "Output Line Stops", "DEFeatureClass", direction="Output")
         types = _station_types_param()
         return [osm, out, stops, types]
+
+    def updateMessages(self, parameters):
+        _refuse_existing(*parameters[1:3])
 
     def execute(self, parameters, messages):
         p = parameters
@@ -1028,6 +1052,9 @@ class OrderStopsAlongLines(object):
         name.parameterDependencies = ["in_stops"]
         side = _driving_side_param()
         return [lines_in, line_fields, stops_in, stop_fields, out, name, side]
+
+    def updateMessages(self, parameters):
+        _refuse_existing(parameters[4])
 
     def execute(self, parameters, messages):
         p = parameters
@@ -1066,6 +1093,9 @@ class FindNearestStations(object):
 
     def isLicensed(self):
         return arcpy.CheckExtension("Network") == "Available"
+
+    def updateMessages(self, parameters):
+        _refuse_existing(parameters[3])
 
     def execute(self, parameters, messages):
         p = parameters

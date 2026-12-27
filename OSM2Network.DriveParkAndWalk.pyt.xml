@@ -29,8 +29,8 @@
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The points written by Import Parking.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="out_routes" displayname="Output Routes" type="Required" direction="Output" datatype="Feature Class" expression="out_routes">
-        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The line feature class to write. An existing one is replaced. origin_id and dest_id hold the ObjectID of the origin and the destination, and rank is 1 for the fastest place.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
-        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The line feature class to write. An existing one is replaced. origin_id and dest_id hold the ObjectID of the origin and the destination, and rank is 1 for the fastest place.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The line feature class to write. It must be a new name. origin_id and dest_id hold the ObjectID of the origin and the destination, and rank is 1 for the fastest place.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The line feature class to write. It must be a new name. origin_id and dest_id hold the ObjectID of the origin and the destination, and rank is 1 for the fastest place.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="max_walk" displayname="Longest Walk (minutes)" type="Optional" direction="Input" datatype="Double" expression="{max_walk}">
         <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Leave out parking places that are a longer walk from the destination than this many minutes. Default: 10.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>

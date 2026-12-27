@@ -63,6 +63,9 @@ def known_distances(work):
     checks = []
 
     def check(label, own_args, args, expected):
+        for path in (lots, out):        # the tools never replace data
+            if arcpy.Exists(path):
+                arcpy.management.Delete(path)
         tb.ImportParking(osm, lots, *own_args)
         print(arcpy.GetMessages())
         tb.DriveParkAndWalk(nd, origins, shops, lots, out, *args)
