@@ -1063,6 +1063,16 @@ def test_the_old_network_stays_until_the_new_template_is_ready(ops, monkeypatch)
         "work/plain.gdb/OSM", "OSM_ND", ["Roads", "Roads_Barriers", "Roads_Turns"])
     scratch = ops.arcpy.management.CreateFileGDB.return_value.getOutput.return_value
     ops.arcpy.management.Delete.assert_called_once_with(scratch)
+    ops._export_template.side_effect = None
+    monkeypatch.setattr(ops.T, "build_file", MagicMock(side_effect=RuntimeError("unexpected layout")))
+    with pytest.raises(RuntimeError, match="unexpected layout"):
+        ops.create_network("x.gdb/OSM/Roads", time_zone=None)
+    assert {c.args[0] for c in ops.arcpy.management.Delete.call_args_list} == {scratch}
+    listed = ops.arcpy.ListFeatureClasses.return_value
+    ops.arcpy.ListFeatureClasses.return_value = ["db.gis." + name.lower() for name in listed]
+    with pytest.raises(RuntimeError, match="unexpected layout"):
+        ops.create_network("x.gdb/OSM/Roads", time_zone=None)
+    assert ops.arcpy.na.CreateNetworkDataset.call_args[0][2] == ["roads", "roads_barriers", "roads_turns"]
 
 
 def test_a_signpost_table_is_replaced_only_with_overwrite(ops, monkeypatch):

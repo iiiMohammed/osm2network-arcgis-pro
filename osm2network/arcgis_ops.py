@@ -958,16 +958,9 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
         turn_source = _dataset_name(turns) if arcpy.Exists(turns) else None
         _progress("Creating a plain network to read Pro's template format")
         model = "ELEVATION_FIELDS" if directed and use_levels else "NO_ELEVATION"
-        _plain_template(roads, barriers if junction_source else None, turns if turn_source else None, network_name, model,
-                        work, base_xml)
-        if old:
-            arcpy.management.Delete(nd)
-
-        if time_zone:
-            _time_zone_table(os.path.dirname(fds), time_zone)
-            _msg("Time zone: " + time_zone)
-        if profiles:
-            _traffic_tables(os.path.dirname(fds), profiles)
+        # the names as the database lists them: their case can differ from the path
+        layers = [os.path.join(fds, name) if name else None for name in (source, junction_source, turn_source)]
+        _plain_template(*layers, network_name, model, work, base_xml)
         _progress("Adding costs, restrictions, travel modes and directions to the template")
         # templates name sources without the database and owner qualifiers
         plain = lambda n: n.split(".")[-1] if n else n
@@ -982,6 +975,13 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
         with _undo_on_error(file=template_out):
             if template_out:
                 shutil.copyfile(out_xml, template_out)
+            if old:
+                arcpy.management.Delete(nd)
+            if time_zone:
+                _time_zone_table(os.path.dirname(fds), time_zone)
+                _msg("Time zone: " + time_zone)
+            if profiles:
+                _traffic_tables(os.path.dirname(fds), profiles)
             _progress("Creating the network dataset from the template")
             arcpy.na.CreateNetworkDatasetFromTemplate(out_xml, fds)
             if traffic:
