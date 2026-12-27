@@ -255,8 +255,8 @@ def _check_rebuild_locks(sources, gdb, traffic, preview=False):
         if not arcpy.TestSchemaLock(target):
             blocked.append(target)
             reason = ("An exclusive schema lock is required on %s. Stop services using this network, "
-                      "close ArcGIS Pro maps and other connections using it, then retry after the lock "
-                      "is released. Keep the data store registered." % target)
+                      "remove its layers from open maps, also in this ArcGIS Pro, and close other connections "
+                      "using it, then retry after the lock is released. Keep the data store registered." % target)
             if preview:
                 arcpy.AddWarning("Blocked: " + reason)
             else:
@@ -1004,8 +1004,6 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
             _check_junctions(fds, nd)
             if _is_enterprise(fds):
                 _check_versions(fds)
-            present = [layer for layer in (roads, barriers, turns) if arcpy.Exists(layer)]
-            _check_rebuild_locks(present, os.path.dirname(fds), False)
         else:
             _check_network_name(os.path.dirname(fds), network_name)
             if arcpy.Exists(os.path.join(os.path.dirname(fds), network_name + JUNCTIONS)):
