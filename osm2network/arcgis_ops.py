@@ -42,6 +42,7 @@ from . import template as T
 
 DEFAULT_FDS = "OSM"
 DEFAULT_ROADS = "Roads"
+JUNCTIONS = "_Junctions"        # Pro adds this to the name of a network for its system junctions
 DEFAULT_NETWORK = "OSM_ND"
 DEFAULT_TIME_ZONE = "UTC"
 TRAVEL_MODES = ("Driving", "Walking", "Cycling")
@@ -831,11 +832,27 @@ def _own_layers(roads):
     return {_plain(path).lower(): fields for path, fields in marks.items()}
 
 
+def _children(fds):
+    """(path, name, data type) of everything in a feature dataset.
+
+    Not Describe(fds).children: when a layer of the old network is open in the same process, Pro then keeps the old
+    definition and exports an incomplete template of the new network. Measured in Pro 3.8.
+    """
+    errors = []         # Walk passes over an error by default: the dataset would look empty, and be deleted
+    paths = [os.path.join(folder, name) for folder, folders, names in arcpy.da.Walk(fds, onerror=errors.append, datatype="Any")
+             for name in folders + names]
+    if errors and paths:
+        raise errors[0]
+    if not paths:       # Walk reports an error for an empty dataset, so ask again
+        paths = [os.path.join(fds, child.name) for child in arcpy.Describe(fds).children]
+    return [(path, os.path.basename(path), arcpy.Describe(path).dataType) for path in paths]
+
+
 def _dataset_items(fds):
     """{lower-case name: (path, data type)} of everything in a feature dataset."""
     with arcpy.EnvManager(workspace=os.path.dirname(fds)):
         items = {name: "FeatureClass" for name in arcpy.ListFeatureClasses(feature_dataset=os.path.basename(fds)) or []}
-    items.update((child.name, child.dataType) for child in arcpy.Describe(fds).children)
+    items.update((name, kind) for _, name, kind in _children(fds))
     return {_plain(name).lower(): (os.path.join(fds, name), kind) for name, kind in items.items()}
 
 
@@ -865,9 +882,8 @@ def _check_shared(gdb, names, gone, advice="Delete that network first, or use an
     # plain names: the database lists a dataset by its qualified name, also when a path holds the plain one
     names, gone = ({_plain(name).lower() for name in group} for group in (names, gone))
     for fds in _own_datasets(gdb) if names else ():
-        for child in arcpy.Describe(fds).children:
-            path = os.path.join(fds, child.name)
-            if child.dataType == "NetworkDataset" and _plain(path).lower() not in gone:
+        for path, _, kind in _children(fds):
+            if kind == "NetworkDataset" and _plain(path).lower() not in gone:
                 used = names & _network_uses(arcpy.Describe(path))
                 if used:
                     raise arcpy.ExecuteError("Nothing was changed. The network %s uses %s, which would be replaced. %s"
@@ -887,20 +903,20 @@ def _sort_dataset(fds, roads):
     layers = [name for name, fields in made.items()
               if name in items and items[name][1] == "FeatureClass" and has_fields(items[name][0], fields)]
     networks, junctions, tied = [], [], [name for name in made if name in items and name not in layers]
+    relations, topologies = {}, {}
     for name, (path, kind) in items.items():
         about = arcpy.Describe(path)
         if kind == "NetworkDataset":
             system = about.systemJunctionSource.name
             sources = [s.name for s in (*about.edgeSources, *about.junctionSources, *about.turnSources) if s.name != system]
         elif kind == "Topology":
-            sources = about.featureClassNames
+            topologies[name] = {_plain(source).lower() for source in about.featureClassNames}
+            continue
         elif kind not in ("FeatureClass", "RelationshipClass"):
             tied.append(name)
             continue
         else:
-            if name in layers:      # a relationship class would be deleted with the layer
-                tied += [_plain(relation) for relation in
-                         getattr(about, "relationshipClassNames", None) or []]
+            relations[name] = [_plain(relation) for relation in getattr(about, "relationshipClassNames", None) or []]
             continue
         used = [_plain(source).lower() in layers for source in sources]
         if kind == "NetworkDataset" and used and all(used):
@@ -908,6 +924,9 @@ def _sort_dataset(fds, roads):
             junctions.append(_plain(system).lower())
         elif any(used):
             tied.append(name)
+    replaced = {*layers, *junctions}        # a relationship class would be deleted with its layer
+    tied += [relation for name in relations if name in replaced for relation in relations[name]]
+    tied += [name for name, members in topologies.items() if members & replaced]
     others = [name for name in items if name not in (*networks, *junctions, *layers, *tied)]
     return [[os.path.basename(items[name][0]) if name in items else name for name in names]
             for names in (networks, layers, others, tied)]
@@ -915,6 +934,12 @@ def _sort_dataset(fds, roads):
 
 def _known(spatial_ref):
     return spatial_ref is not None and bool(spatial_ref.name) and spatial_ref.name != "Unknown"
+
+
+def _check_network_name(gdb, name):
+    if arcpy.ValidateTableName(name, gdb) != name or len(name + JUNCTIONS) > 160:       # the limit of a file geodatabase
+        raise arcpy.ExecuteError("%s is not a valid name for a network dataset. Use letters, digits and underscores, begin "
+                                 "with a letter, and keep it short." % name)
 
 
 def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
@@ -961,9 +986,13 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
             remove = [os.path.join(fds, name) for name in networks + layers[::-1]] + remove
         else:
             remove = [fds] + remove
-        replaced.update(_plain(name).lower() for name in networks + layers)
+        replaced |= set(_dataset_items(fds)) - {_plain(name).lower() for name in others}
         if _is_enterprise(gdb):
             _check_versions(fds)
+    related = getattr(arcpy.Describe(table), "relationshipClassNames", None) if table in remove else None
+    if related:
+        raise arcpy.ExecuteError("Nothing was changed. A relationship class or attachments of yours use %s, which would be "
+                                 "replaced: %s. Delete them first, or use another geodatabase." % (table, ", ".join(related)))
     ours = [os.path.join(fds, name) for name in layers] + [path for path in remove if path == table]
     _check_shared(gdb, ours, [os.path.join(fds, name) for name in networks])
     _check_rebuild_locks(ours, gdb, False)      # one busy layer would stop the import when the network is gone already
@@ -973,14 +1002,13 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
     _check_edit_names(roads)
     if network_name and network_name.lower() in [n.lower() for n in names]:
         raise arcpy.ExecuteError("The roads use the name %s. Choose another network name." % network_name)
-    if network_name and arcpy.ValidateTableName(network_name, gdb) != network_name:
-        raise arcpy.ExecuteError("%s is not a valid name for a network dataset. Use letters, digits and underscores, and "
-                                 "begin with a letter." % network_name)
+    if network_name:
+        _check_network_name(gdb, network_name)
     if network_name and arcpy.Exists(gdb):      # Pro does not find a network of another dataset by a short path
         for dataset in _own_datasets(gdb):
             if _plain(dataset).lower() != _plain(fds).lower() and arcpy.Exists(os.path.join(dataset, network_name)):
                 raise arcpy.ExecuteError("%s already exists in %s. Choose another network name." % (network_name, dataset))
-    for name in names + ([network_name] if network_name else []):
+    for name in names + ([network_name, network_name + JUNCTIONS] if network_name else []):
         kept = name.lower() in [_plain(n).lower() for n in others]
         if kept or name.lower() not in replaced and arcpy.Exists(os.path.join(gdb, name)):
             raise arcpy.ExecuteError("%s already exists in %s. Choose another name or geodatabase." % (name, gdb))
@@ -1205,6 +1233,30 @@ def _read_profiles(gdb, traffic, time_zone):
     return profiles
 
 
+def _plain_template(roads, barriers, turns, network_name, model, work, base_xml):
+    """Write the template of a plain network dataset on layers like these, made in a scratch geodatabase.
+
+    Not in the real feature dataset: while a layer of the old network is open in the same process, Pro exports an
+    incomplete template there (measured in Pro 3.8). The old network can also stay until the template is ready.
+    """
+    fds = os.path.dirname(roads)
+    scratch = arcpy.management.CreateFileGDB(work, "plain.gdb").getOutput(0)
+    spare = arcpy.management.CreateFeatureDataset(scratch, _plain(fds), arcpy.Describe(fds).spatialReference).getOutput(0)
+    for layer, kind in ((roads, "POLYLINE"), (barriers, "POINT")):
+        if layer:
+            arcpy.management.CreateFeatureclass(spare, _plain(layer), kind, layer)
+    extent = arcpy.Describe(roads).extent
+    if extent.XMin <= extent.XMax:      # not for NaN; one line from corner to corner gives the template the real extent
+        with arcpy.da.InsertCursor(os.path.join(spare, _plain(roads)), ["SHAPE@"]) as cur:
+            cur.insertRow([arcpy.Polyline(arcpy.Array([extent.lowerLeft, extent.upperRight]))])
+    if turns:
+        arcpy.na.CreateTurnFeatureClass(spare, _plain(turns))
+    sources = [_plain(layer) for layer in (roads, barriers, turns) if layer]
+    arcpy.na.CreateNetworkDataset(spare, network_name, sources, model)
+    _export_template(os.path.join(spare, network_name), base_xml)
+    arcpy.management.Delete(scratch)
+
+
 def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_zone=DEFAULT_TIME_ZONE,
                    traffic=None, driving_side="Right", use_levels=True):
     """Create and build a network dataset with Driving, Walking and Cycling modes.
@@ -1248,24 +1300,26 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
             if not old:
                 raise arcpy.ExecuteError("%s exists and uses other layers than the roads of this toolbox. Choose another "
                                          "network name." % nd)
+        else:
+            _check_network_name(os.path.dirname(fds), network_name)
+            if arcpy.Exists(os.path.join(os.path.dirname(fds), network_name + JUNCTIONS)):
+                raise arcpy.ExecuteError("%s%s already exists. Choose another network name." % (network_name, JUNCTIONS))
         if time_zone:
             _check_time_zone_table(os.path.dirname(fds), time_zone, old)
         if profiles:
             _check_traffic_tables(os.path.dirname(fds), old)
-        if old:
-            arcpy.management.Delete(nd)
         work = tempfile.mkdtemp(prefix="osm2network_")
         base_xml = os.path.join(work, "base_template.xml")
         out_xml = os.path.join(work, "osm_network.xml")
 
         junction_source = _dataset_name(barriers) if arcpy.Exists(barriers) else None
         turn_source = _dataset_name(turns) if arcpy.Exists(turns) else None
-        sources = [source] + [x for x in (junction_source, turn_source) if x]
         _progress("Creating a plain network to read Pro's template format")
         model = "ELEVATION_FIELDS" if directed and use_levels else "NO_ELEVATION"
-        arcpy.na.CreateNetworkDataset(fds, network_name, sources, model)
-        _export_template(nd, base_xml)
-        arcpy.management.Delete(nd)
+        _plain_template(roads, barriers if junction_source else None, turns if turn_source else None, network_name, model,
+                        work, base_xml)
+        if old:
+            arcpy.management.Delete(nd)
 
         if time_zone:
             _time_zone_table(os.path.dirname(fds), time_zone)
@@ -2071,7 +2125,7 @@ def output_problem(path, validating=False, geodatabase_only=False):
     database = in_dataset or (about.dataType == "Workspace" and not folder.lower().endswith(".gpkg")
                               and about.workspaceType in ("LocalDatabase", "RemoteDatabase"))
     if geodatabase_only:
-        if in_dataset and any(child.dataType == "NetworkDataset" for child in about.children):
+        if in_dataset and any(names for *_, names in arcpy.da.Walk(folder, datatype="NetworkDataset")):
             return ("Save the result outside the feature dataset of a network, which is replaced when the network is "
                     "created again.")
         if not database:

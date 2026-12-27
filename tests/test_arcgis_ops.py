@@ -230,7 +230,8 @@ def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(),
              for name, what in found.items()}
     about["x.gdb/OSM"] = SimpleNamespace(
         dataType="FeatureDataset", spatialReference=SimpleNamespace(name=sr, factoryCode=1, type="Projected"),
-        children=[SimpleNamespace(name=name, dataType=about["x.gdb/OSM/" + name].dataType) for name in found])
+        children=[SimpleNamespace(name=name) for name in found])
+    ops.arcpy.da.Walk.side_effect = lambda path, onerror, datatype: [(path, [], list(found) if path.endswith("OSM") else [])]
     if table:
         about["x.gdb/Roads_Signposts_Streets"] = SimpleNamespace(fields=[f[0] for f in ops.G.STREET_FIELDS])
     for name in root:
@@ -315,15 +316,53 @@ def test_an_overwrite_stops_before_it_deletes_anything(ops, monkeypatch, case, o
     assert not ops.arcpy.management.Delete.called and not ops._read_all.called
 
 
+def test_a_relationship_of_the_signpost_table_stops_an_overwrite(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    ops.arcpy.Describe("x.gdb/Roads_Signposts_Streets").relationshipClassNames = ["Links"]
+    with pytest.raises(RuntimeError, match="Links"):
+        ops._check_import("x.gdb/OSM/Roads", True)
+
+
+def test_user_data_on_the_system_junctions_stops_an_overwrite(ops, monkeypatch):
+    _dataset(ops, monkeypatch, {"Rules": SimpleNamespace(dataType="Topology", featureClassNames=["OSM_ND_Junctions"])})
+    with pytest.raises(RuntimeError, match="rules|Rules"):
+        ops._check_import("x.gdb/OSM/Roads", True)
+    _dataset(ops, monkeypatch)
+    ops.arcpy.Describe("x.gdb/OSM/OSM_ND_Junctions").relationshipClassNames = ["Links"]
+    with pytest.raises(RuntimeError, match="Links"):
+        ops._check_import("x.gdb/OSM/Roads", True)
+
+
+def test_a_dataset_is_listed_when_walk_finds_nothing(ops, monkeypatch):
+    _dataset(ops, monkeypatch, {"Mine": ("name",)})
+    about = ops.arcpy.Describe("x.gdb/OSM")
+    children = vars(about).pop("children")      # not read otherwise: that makes a later template incomplete
+    names = ops._sort_dataset("x.gdb/OSM", "x.gdb/OSM/Roads")
+    about.children = children
+    ops.arcpy.da.Walk.side_effect = lambda path, onerror, datatype: onerror(OSError(path)) or iter(())
+    assert ops._sort_dataset("x.gdb/OSM", "x.gdb/OSM/Roads") == names and names[0] == ["OSM_ND"]
+
+
+def test_a_dataset_that_cannot_be_read_stops_an_overwrite(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+
+    def walk(path, onerror, datatype):
+        yield path, [], ["Roads"]
+        onerror(OSError("cannot read"))
+    ops.arcpy.da.Walk.side_effect = walk
+    with pytest.raises(OSError, match="cannot read"):
+        ops._check_import("x.gdb/OSM/Roads", True)
+
+
 def test_a_network_name_is_checked_before_the_import(ops, monkeypatch):
-    _dataset(ops, monkeypatch, {"Mine": ("name",)}, root=["Other"])
+    _dataset(ops, monkeypatch, {"Mine": ("name",)}, root=["Other", "Used_Junctions"])
     ops.arcpy.CheckExtension.return_value = "Available"
     ops.import_osm = MagicMock()
     ops.arcpy.ListDatasets.return_value = ["OSM", "City"]
     exists, describe = ops.arcpy.Exists.side_effect, ops.arcpy.Describe.side_effect
     ops.arcpy.Describe.side_effect = lambda path: SimpleNamespace(children=[]) if path == "x.gdb/City" else describe(path)
     ops.arcpy.Exists.side_effect = lambda path: path == "x.gdb/City/City_ND" or path == "x.gdb" or exists(path)
-    for name in ("roads", "Roads_Turns", "Mine", "Other", "City_ND", "my net"):
+    for name in ("roads", "Roads_Turns", "Mine", "Other", "City_ND", "my net", "Used", "N" * 151):
         with pytest.raises(RuntimeError, match="[Cc]hoose another|not a valid name"):
             ops.complete("a.osm", "x.gdb", network_name=name, overwrite=True, time_zone=None)
     assert not ops.import_osm.called
@@ -772,12 +811,12 @@ def _files(ops, *existing):
         if path.startswith("gone"):
             raise OSError("does not exist")
         return SimpleNamespace(catalogPath=path, dataType=kind, spatialReference="sr",
-                               workspaceType="FileSystem" if path.endswith("folder") else "LocalDatabase",
-                               children=[SimpleNamespace(dataType="NetworkDataset")] if path.endswith("OSM") else [])
+                               workspaceType="FileSystem" if path.endswith("folder") else "LocalDatabase")
     ops.arcpy.CheckExtension.return_value = "Available"
     ops.arcpy.ListDatasets.return_value = ["OSM", "Tests"]
     ops.arcpy.Exists.side_effect = lambda path: path in existing
     ops.arcpy.Describe.side_effect = describe
+    ops.arcpy.da.Walk.side_effect = lambda path, datatype: [(path, [], ["nd"] if path.endswith("OSM") else [])]
 
 
 @pytest.mark.parametrize("path, text", [
@@ -1000,6 +1039,22 @@ def test_a_build_replaces_only_a_network_on_these_roads(ops, monkeypatch):
     ops.arcpy.CheckExtension.return_value = "Available"
     with pytest.raises(RuntimeError, match="MyND exists and uses other layers"):
         ops.create_network("x.gdb/OSM/Roads", "MyND", time_zone=None)
+    assert not ops.arcpy.management.Delete.called
+
+
+def test_the_old_network_stays_until_the_new_template_is_ready(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops._has_routing_fields = lambda *_: True
+    ops.arcpy.Describe("x.gdb/OSM/Roads").extent = SimpleNamespace(XMin=0, XMax=1, lowerLeft="a", upperRight="b")
+    ops.arcpy.management.CreateFeatureDataset.return_value.getOutput.return_value = "work/plain.gdb/OSM"
+    ops._export_template = MagicMock(side_effect=RuntimeError("incomplete"))
+    with pytest.raises(RuntimeError, match="incomplete"):
+        ops.create_network("x.gdb/OSM/Roads", time_zone=None)
+    ops._export_template.assert_called_once()
+    assert ops._export_template.call_args[0][0] == "work/plain.gdb/OSM/OSM_ND"
+    assert ops.arcpy.na.CreateNetworkDataset.call_args[0][:3] == (
+        "work/plain.gdb/OSM", "OSM_ND", ["Roads", "Roads_Barriers", "Roads_Turns"])
     assert not ops.arcpy.management.Delete.called
 
 
