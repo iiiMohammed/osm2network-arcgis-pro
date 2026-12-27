@@ -1839,13 +1839,15 @@ def _write_features(path, shape_type, fields, spatial_ref, rows, shape="SHAPE@",
         empty = None
         if path.lower().endswith(".shp"):       # a shapefile has no null values
             empty = ["" if f[1] == "TEXT" else None if f[1] == "DATE" else 0 for f in fields]
-            if any(value == 0 for value in empty):
-                arcpy.AddWarning("A shapefile cannot hold empty numbers: they are written as 0. Use a geodatabase to keep them.")
+        zeros = False
         with arcpy.da.InsertCursor(path, [f[0] for f in fields] + [shape]) as cur:
             for row in rows:
                 if empty:
+                    zeros = zeros or any(value is None and e == 0 for value, e in zip(row, empty))
                     row = [e if value is None else value for value, e in zip(row, empty)] + list(row[len(empty):])
                 cur.insertRow(row)
+        if zeros:
+            arcpy.AddWarning("A shapefile cannot hold empty numbers: they are written as 0. Use a geodatabase to keep them.")
 
 
 @contextmanager

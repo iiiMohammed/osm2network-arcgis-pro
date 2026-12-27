@@ -1100,6 +1100,9 @@ def test_a_shapefile_gets_no_null_values(ops):
     for path, row in (("folder/a.shp", ["", 0, None, "xy"]), ("x.gdb/a", [None, None, None, "xy"])):
         ops._write_features(path, "POINT", fields, "sr", [(None, None, None, "xy")])
         assert list(insert.call_args.args[0]) == row
+    ops.arcpy.AddWarning.assert_called_once()
+    ops._write_features("folder/a.shp", "POINT", fields, "sr", [(None, 5, None, "xy")])
+    ops.arcpy.AddWarning.assert_called_once()       # no number was empty
 
 
 def test_a_signpost_table_is_replaced_only_with_overwrite(ops, monkeypatch):
