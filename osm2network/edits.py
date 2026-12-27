@@ -36,6 +36,9 @@ _ENDS = ("ft_delay", "tf_delay", "f_elev", "t_elev")
 _WHOLE = ("length_m", "crossing_min", "wait_min", *_ENDS)
 _KIND = {name: kind for name, kind, _, _ in E.FIELDS}
 LIMITS = {"SHORT": 2 ** 15 - 1, "LONG": 2 ** 31 - 1, "DOUBLE": 1e300}
+# what the network and the exit signs cannot do without
+_NEEDED = {"highway", "oneway", "bike_oneway", "car_ok", "foot_ok", "bike_ok", "car_prv", "foot_prv", "bike_prv",
+           "roundabout", "unpaved", "toll", "limited", "length_m", "f_elev", "t_elev", "ft_delay", "tf_delay"}
 # lines of the user at most this many meters from both ends of a deleted street can stand for it
 BESIDE = 10.0
 # what a user can clear on a street of a network without a record
@@ -57,6 +60,8 @@ def _fits(change):
         cast(change.field, change.original)
         value = cast(change.field, change.mine)
     except (ValueError, OverflowError):
+        return False
+    if value in (None, "") and change.field in _NEEDED:
         return False
     limit = LIMITS.get(_KIND.get(change.field))
     if limit:
@@ -87,37 +92,41 @@ class _Finder(object):
     def __init__(self, edges, ways, keys, before):
         self.before = before
         wanted = {n for key in keys for n in key[1:3]}
-        self.places = {}
-        for way, _, refs in ways:
-            if not wanted.isdisjoint(refs):
-                self.places[way] = refs
+        self.places = defaultdict(list)     # a merged file can have several ways with one id, which are parts of a way
         self.by_node = defaultdict(set)
-        for way, refs in self.places.items():
-            for n in wanted.intersection(refs):
-                self.by_node[n].add(way)
+        for way, _, refs in ways:
+            shared = wanted.intersection(refs)
+            if shared:
+                for n in shared:
+                    self.by_node[n].add((way, len(self.places[way])))
+                self.places[way].append(refs)
         self.all, self.at = edges, None
         self.edges = defaultdict(list)
         for e in edges:
-            way = int(e.values[0])
-            if way in self.places:
-                start = e.values[_AT["way_pos"]]
-                self.edges[way].append((start, self.places[way].index(e.ends[1], start + 1), e))
+            way, start = int(e.values[0]), e.values[_AT["way_pos"]]
+            for part, refs in enumerate(self.places.get(way, ())):
+                if start < len(refs) and refs[start] == e.ends[0] and e.ends[1] in refs[start + 1:]:
+                    self.edges[way, part].append((start, refs.index(e.ends[1], start + 1), e))
+                    break
 
     def find(self, key, length):
         """(edges, whether the line is turned, whether one edge is longer than the stretch), or None."""
         way, first, last, pos = key
-        for start, _, e in self.edges.get(way, ()):
-            if start == pos and e.ends == (first, last):
-                return [e], False, False
-        ways = self.by_node[first] & self.by_node[last]
-        if way in ways:
-            return self._on(way, first, last)
-        return self._other(way, first, last, ways, length) or self._chain(way, first, last, length)
+        for part in range(len(self.places.get(way, ()))):
+            for start, _, e in self.edges[way, part]:
+                if start == pos and e.ends == (first, last):
+                    return [e], False, False
+        both = self.by_node[first] & self.by_node[last]
+        own = [place for place in both if place[0] == way]
+        if own:
+            return self._on(own[0], first, last) if len(own) == 1 else None
+        if self.before is None:
+            return None
+        return self._other(first, last, both, length) or self._chain(way, first, last, length)
 
-    def _other(self, way, first, last, ways, length):
+    def _other(self, first, last, places, length):
         # a way that was there beside the edited one is another street
-        ways = [w for w in ways if not {first, last} <= self.before(w)]
-        found = [self._on(w, first, last) for w in ways]
+        found = [self._on(place, first, last) for place in places if not {first, last} <= self.before(place[0])]
         if len(found) != 1 or not found[0]:
             return None
         # another way between the same nodes can be another street
@@ -158,14 +167,14 @@ class _Finder(object):
             return None
         return [e for e, _ in found[0]], found[0][0][1], False
 
-    def _on(self, way, first, last):
-        refs = self.places[way]
+    def _on(self, place, first, last):
+        refs = self.places[place[0]][place[1]]
         if refs.count(first) != 1 or refs.count(last) != 1 or first == last:
             return None
         a, b = refs.index(first), refs.index(last)
         low, high = min(a, b), max(a, b)
         at, inside = low, []
-        for start, end, e in sorted(self.edges[way], key=lambda x: x[0]):
+        for start, end, e in sorted(self.edges[place], key=lambda x: x[0]):
             if start <= low and high <= end and (start, end) != (low, high):
                 return [e], a > b, True
             if start == at and end <= high:
@@ -183,6 +192,24 @@ def _key(change):
         return None
 
 
+def _same_place(key, place, length, ends):
+    """Whether the edges are where the edited street was. Merging a layer again can give its numbers to other streets.
+
+    ends: ((lon, lat), (lon, lat)) of the edited street
+    """
+    if not place or min(key[:3]) > 0:
+        return place
+    edges, turned, longer = place
+    size = sum(e.values[_AT["length_m"]] for e in edges)
+    if longer or not ends or not length or abs(size - length) > 1 + 0.01 * length:
+        return None
+    first, last = edges[0].coords[0], edges[-1].coords[-1]
+    if turned:
+        first, last = edges[-1].coords[-1], edges[0].coords[0]
+    far = max(E.haversine(*a, *b) for a, b in zip(ends, (first, last)))
+    return place if far <= 1 else None
+
+
 def from_marked(key, length, fields, values):
     """The values of a street with keep_edit in a network that has no record of the original, as edits without an original."""
     skip = {*KEYS, "length_m", "f_elev", "t_elev"}     # the tool measures and assigns these
@@ -190,12 +217,14 @@ def from_marked(key, length, fields, values):
             if f not in skip and (v not in (None, "") or f in _CLEARED)]
 
 
-def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=lambda way: set(),
-          near=C.TOLERANCE):
+def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=None, near=C.TOLERANCE,
+          ends=None):
     """Change the edges as the user did. Returns (edges, edits, original, removed, extra).
 
     oids: for each change its row in the layer of edits, or None when it was found in the roads now. That one wins.
-    before: gives the OSM nodes at which the edges of a way began and ended in the edited roads, empty when not known
+    before: gives the OSM nodes at which the edges of a way began and ended in the edited roads. Without it, an edit
+        cannot go to a way with another id
+    ends: gives the first and last (lon, lat) of a change, or None
     near: C.TOLERANCE in the units of the lines
     edits: one for each edge and field, and one for each change that is not or not completely in the network
     original: {id of edge: {field: OSM value}} of the edited fields, for the copy that shows the edits next time
@@ -209,6 +238,9 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=l
     finder = _Finder(edges, ways, keys, before)
     lengths = {_key(c): c.length for c in changes if c.length}
     found = {key: finder.find(key, lengths.get(key)) for key in keys}
+    numbered = {_key(c): c for c in changes if _key(c) in keys and min(_key(c)[:3]) < 0 and c.shape} if ends else {}
+    found = {key: _same_place(key, place, lengths.get(key), numbered.get(key) and ends(numbered[key]))
+             for key, place in found.items()}
     covered = _covered(changes, near)
     by_field = defaultdict(list)        # (edge, field or None for a deleted street) -> edits
     edge_of, places = {}, defaultdict(list)
@@ -261,16 +293,16 @@ def _covered(changes, near):
     Such lines are not put back yet. Without the deleted street the network would have a gap. The user can have merged two
     streets, or have drawn the street again in several parts or beside the old place.
     """
-    near *= BESIDE / C.TOLERANCE
+    beside = near * BESIDE / C.TOLERANCE
     lines = [part for c in changes if c.kind in (C.SHAPE, C.ADDED) for part in C.parts(c.shape) if len(part) > 1]
     gone = [(c, [p for part in C.parts(c.shape) for p in part]) for c in changes if c.kind == C.DELETED] if lines else []
     gone = [(c, points) for c, points in gone if points]
     if not gone:
         return set()
     boxes = np.array([[min(xs), min(ys), max(xs), max(ys)] for xs, ys in (zip(*line) for line in lines)])
-    boxes += [-near, -near, near, near]
+    boxes += [-beside, -beside, beside, beside]
 
-    def touching(point):
+    def touching(point, near=beside):
         x, y = point
         hits = np.flatnonzero((boxes[:, 0] <= x) & (boxes[:, 1] <= y) & (boxes[:, 2] >= x) & (boxes[:, 3] >= y))
         return [i for i in hits.tolist() if C.distance(point, lines[i]) <= near]
@@ -286,7 +318,9 @@ def _covered(changes, near):
                 group[head(i)] = head(other)
     out = set()
     for c, points in gone:
-        first, last = ({head(i) for i in touching(p)} for p in (points[0], points[-1]))
+        # one line at one end of a short street leads nowhere
+        close = max(near, min(beside, math.dist(points[0], points[-1]) / 4))
+        first, last = ({head(i) for i in touching(p, close)} for p in (points[0], points[-1]))
         if first & last:
             out.add(id(c))
     return out
@@ -443,11 +477,12 @@ class Edits(object):
         self.recorded = not everything
         # whether the roads are there, the fields that the user added, and the records of all layers
         self.exists, self.own, self.records = True, [], {}
-        self.before, self.near = lambda way: set(), C.TOLERANCE     # see apply
+        self.before, self.near, self.ends = None, C.TOLERANCE, None      # see apply
+        self.reference = None       # the coordinate system of the lines
 
     def apply(self, edges, ways, profile=rules.DEFAULT_PROFILE):
         edges, self.edits, self.original, self.removed, self.extra = apply(edges, ways, self.changes, profile, self._oids,
-                                                                                    self.before, self.near)
+                                                                                    self.before, self.near, self.ends)
         self.old_rows += sorted({oid for oid in self._oids if oid is not None} - {edit.oid for edit in self.edits})
         self.edges = edges
         return edges

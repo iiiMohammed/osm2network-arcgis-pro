@@ -84,16 +84,16 @@ def test_a_copy_of_a_street_is_a_new_street():
     assert [k[:2] for k in kinds([*OLD, street(1, LINE)])] == [("added", 1)]     # exactly on top of it
 
 
-def test_a_moved_and_a_turned_line_are_new_shapes():
+def test_a_moved_line_is_a_new_shape_and_a_turned_one_is_not():
     assert kinds([street(1, [(0.0, 0.0), (100.0, 3.0), (100.0, 80.0)]), *OLD[1:]]) == [("shape", 1, None, None, None)]
-    assert kinds([street(1, LINE[::-1]), *OLD[1:]]) == [("shape", 1, None, None, None)]
+    assert kinds([street(1, LINE[::-1]), *OLD[1:]]) == []
 
 
 def test_a_cut_ring_has_not_changed():
     ring = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.0)]
     old = [street(1, ring)]
     assert kinds([street(1, ring[:3]), street(1, ring[2:])], old) == []
-    assert kinds([street(1, ring[::-1])], old) == [("shape", 1, None, None, None)]
+    assert kinds([street(1, ring[::-1])], old) == []
 
 
 @pytest.mark.parametrize("kind, extra", [(2, 0), (1002, 1), (2002, 1), (3002, 2), (0x80000002, 1), (0x40000002, 1),
@@ -136,3 +136,14 @@ def test_random_edits_are_found_exactly(seed):
         pick.shuffle(new)
     found = [(c.kind, c.key[0] and int(c.key[0]) if c.key[0] is not None else None, c.field) for c in C.find(old, new, FIELDS)]
     assert sorted(found, key=repr) == sorted(expected, key=repr)
+
+
+@pytest.mark.parametrize("oneway, ft, tf, expected", [
+    ("FT", 5.0, 0.0, [("oneway", "TF")]), ("TF", 5.0, 0.0, []), ("B", 5.0, 0.0, [("oneway", "B")]),
+    ("TF", 5.0, 9.0, [("ft_delay", "9")])])
+def test_a_turned_one_way_street_keeps_its_meaning(oneway, ft, tf, expected):
+    fields = ["oneway", "ft_delay", "tf_delay"]
+    for line, kinds in ((LINE[::-1], []), ([(100.0, 80.0), (90.0, 3.0), (0.0, 0.0)], ["shape"])):
+        found = C.find([((1,), wkb(LINE), ("FT", 5.0, 0.0))], [((1,), wkb(line), (oneway, ft, tf))], fields)
+        assert [c.kind for c in found if c.kind != "value"] == kinds
+        assert [(c.field, c.mine) for c in found if c.kind == "value"] == expected

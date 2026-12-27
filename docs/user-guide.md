@@ -602,10 +602,15 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
   whole street is not put back, because nobody knows which piece it belongs to. An edited
   barrier or turn layer is saved whole, with `_Edited_` and the time in its name.
 - A street that you deleted stays in the network while lines that you drew or changed lead from one of its ends to the other,
-  up to 10 m beside them. For example, you merged two streets, or drew the street again. Without it, the network would have a
+  up to 10 m beside them (less for a street shorter than 40 m). For example, you merged two streets, or drew the street again. Without it, the network would have a
   gap, because your lines are not put back yet.
 - When you delete all streets at once, the next run loads them again from OpenStreetMap, with the edits of earlier runs.
 - In a field of yours that has a default value, a street without a value gets the default in the new roads.
+- When you turn the line of a one-way street around (Flip Line), its direction is the edit. The line itself stays as in
+  OpenStreetMap, and so does a turned street without a one-way direction.
+- [Merge Streets With OSM](merge-your-streets.md) numbers the streets of your layer again each time. An edit on such a street
+  comes back only when the street has the same number and place in the new file. Otherwise it is `not in the network`.
+- The tool does not take an empty value in a field that the network needs, for example `highway` or `oneway`.
 - A street that ArcGIS Pro only cut in two, where you [snapped a new street to
   it](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/network-dataset-street-editing.html), is not an edit.
 

@@ -95,8 +95,10 @@ def _length(line):
     return sum(math.dist(a, b) for a, b in zip(line, line[1:]))
 
 
-def _same_line(a, b, near):
+def _same_line(a, b, near, turned=False):
     a, b = parts(a), parts(b)
+    if turned:
+        a = [part[::-1] for part in a[::-1]]
     return len(a) == len(b) and all(
         len(p) == len(q) and all(math.dist(v, w) <= near for v, w in zip(p, q)) for p, q in zip(a, b))
 
@@ -147,6 +149,34 @@ def distance(point, line):
     return out
 
 
+_ALONG = {"FT": "TF", "TF": "FT"}
+_ENDS = {"ft_delay": "tf_delay", "tf_delay": "ft_delay", "f_elev": "t_elev", "t_elev": "f_elev"}
+
+
+def _is_turned(old, new):
+    """Whether the ends of a changed line lie nearer to the other ends of the old one."""
+    a, b = ([p for part in parts(line) for p in part] for line in (old, new))
+    return bool(a and b) and (math.dist(a[0], b[-1]) + math.dist(a[-1], b[0])
+                              < math.dist(a[0], b[0]) + math.dist(a[-1], b[-1]))
+
+
+def _as_before(old, new, fields):
+    """The new row with its values for the direction that the line had before the user turned it around.
+
+    The one-way fields follow the line, so turning a one-way street is an edit of its direction. The delays and levels
+    belong to the ends. The Flip Line tool leaves them as they are, so only new values there are edits.
+    """
+    was, values = dict(zip(fields, old[2])), dict(zip(fields, new[2]))
+    now = dict(values)
+    for name in ("oneway", "bike_oneway"):
+        if name in now:
+            now[name] = _ALONG.get(now[name], now[name])
+    for name, other in _ENDS.items():
+        if name in now and other in now:
+            now[name] = values[other] if values[other] != was[other] else was[name]
+    return new[0], new[1], tuple(now[name] for name in fields)
+
+
 def _split_of(row, rows, near):
     """The rows that together are exactly the given row, cut at new points."""
     if len(rows) < 2:
@@ -188,8 +218,8 @@ def _values_changed(old, new, fields, kind=VALUE):
 def find(old, new, fields, near=TOLERANCE):
     """Every change between the saved rows and the current ones, as a list of Change.
 
-    A street that was only cut into pieces has not changed. One whose line was turned around has, because one-way
-    streets follow the direction of the line. near: TOLERANCE in the units of the lines.
+    A street that was only cut into pieces or whose line was turned around has not changed, but the direction of a one-way
+    street that was turned has. near: TOLERANCE in the units of the lines.
     """
     old, new = leftovers(old, new)
     now = defaultdict(list)
@@ -202,14 +232,19 @@ def find(old, new, fields, near=TOLERANCE):
     for key, rows in was.items():
         found, left = now.pop(key, []), []
         for row in rows:
+            turned = False
             same = next((i for i, r in enumerate(found) if r[1] == row[1]), None)
             if same is None:
                 same = next((i for i, r in enumerate(found) if _same_line(r[1], row[1], near)), None)
+            if same is None:
+                same = next((i for i, r in enumerate(found) if _same_line(r[1], row[1], near, True)), None)
+                turned = same is not None
             pieces = [found[same]] if same is not None else _split_of(row, found, near)
             if not pieces:
                 left.append(row)
                 continue
-            changed = [list(_values_changed(row, piece, fields)) for piece in pieces]
+            changed = [list(_values_changed(row, _as_before(row, piece, fields) if turned else piece, fields))
+                       for piece in pieces]
             # what all pieces have is an edit of the whole street. Pro copies the values when it cuts a street
             common = set.intersection(*({(c.field, c.mine) for c in some} for some in changed))
             line = pieces[0][1] if len(pieces) == 1 else row[1]
@@ -220,6 +255,8 @@ def find(old, new, fields, near=TOLERANCE):
         # a line with the same key is what is left of the street, so the street was not deleted
         for row, new_row in zip(left, found):
             out.append(Change(SHAPE, key, None, None, None, new_row[1]))
+            if _is_turned(row[1], new_row[1]):
+                new_row = _as_before(row, new_row, fields)
             out += _values_changed(row, new_row, fields, VALUE if len(left) == len(found) == 1 else PART)
         both = min(len(left), len(found))
         out += [Change(DELETED, key, None, _full(row, fields), None, row[1], _length_m(row, fields)) for row in left[both:]]

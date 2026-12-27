@@ -340,3 +340,31 @@ def test_a_barrier_goes_with_its_deleted_street(gdb):
     finally:
         ops.E.build_edges, ops.E.close_unreached_points, ops.E.assign_levels = build, close, levels
     assert [b.node for b in barriers] == [1, 2]
+
+
+def test_edited_barriers_are_saved_when_the_roads_were_emptied(gdb):
+    ops, points = gdb["ops"], ROADS + "_Barriers"  # noqa: F811
+    gdb["make"](STREET)
+    gdb[points] = fake_gdb.Table([("delay", "DOUBLE")])
+    gdb[points].insert(["delay"], [5.0])
+    ops._empty_originals(ROADS)
+    ops._save_originals(ROADS, None, [], [])
+    gdb[points].rows[0]["delay"] = 9.0
+    gdb[ROADS].rows.clear()
+    edits = ops._find_edits(ROADS)
+    ops._save_edits(ROADS, edits)
+    assert [name for name in gdb if "_Barriers_Edited_" in str(name)] and not any("_Before_" in str(name) for name in gdb)
+
+
+def test_deleted_streets_stay_deleted_in_a_new_dataset_in_degrees(gdb):
+    gdb["make"](STREET)
+    gdb[ROADS].rows.remove(street(gdb)[0])
+    gdb[ROADS].insert(["SHAPE@", "name"], [fake_gdb.wkb([(51, 27), (51.001, 27)]), "New"])
+    gdb["make"](STREET)
+    del gdb[ROADS]
+    gdb["make"](STREET)
+    assert street(gdb) == []
+
+
+def test_the_nodes_of_merged_streets_are_known(gdb):
+    assert gdb["ops"]._nodes_by_way([(-7.0, "-3", "4"), (-7.0, "4", None), (None, "x", "")]) == {-7: {-3, 4}, 0: set()}

@@ -495,11 +495,11 @@ def _save_originals(roads, edits, edge_list, oids):
 def _without_edits(rows, names, edits, spatial_ref):
     """The rows of the roads with the values of OSM where the user has others, and the streets that the user deleted."""
     names = [name.lower() for name in names]
-    way, start = names.index("osm_id") + 2, names.index("way_pos") + 2 if "way_pos" in names else None
-    at = [E.FIELD_NAMES.index(name) for name in ("osm_id", "way_pos")]
-    values = {tuple(int(e.values[k]) for k in at): edits.original[id(e)] for e in edits.edges if id(e) in edits.original}
+    keys = [name for name in D.KEYS if name in names]
+    places, at = [names.index(name) + 2 for name in keys], [E.FIELD_NAMES.index(name) for name in keys]
+    values = {tuple(C.text(e.values[k]) for k in at): edits.original[id(e)] for e in edits.edges if id(e) in edits.original}
     for row in rows:
-        osm = values and values.get((int(row[way]), int(row[start])))
+        osm = values and values.get(tuple(C.text(row[k]) for k in places))
         if osm:
             row = (*row[:2], *(osm.get(name, value) for name, value in zip(names, row[2:])))
         yield row
@@ -530,7 +530,11 @@ def _near(spatial_ref):
 def _nodes_by_way(rows):
     out = {}
     for way, first, last in rows:
-        out.setdefault(int(way or 0), set()).update(int(n) for n in (first, last) if n and n.isdigit())
+        for node in (first, last):
+            try:
+                out.setdefault(int(way or 0), set()).add(int(node))
+            except (TypeError, ValueError):     # drawn by the user
+                pass
     return out
 
 
@@ -601,25 +605,27 @@ def _find_edits(roads):
     saved = arcpy.Exists(path) and _is_edits_layer(path)
     if not exists and not saved:
         return None
-    records, recorded, found, applied, own, near, nodes = {}, None, [], (), [], C.TOLERANCE, dict
+    like = roads if exists else path
+    records, recorded, found, applied, own, nodes = {}, None, [], (), [], None
     if exists:
         _progress("Looking for your own edits in the roads")
         about, records = arcpy.Describe(roads), _records(roads)
-        near = _near(about.spatialReference)
         fields, recorded = _value_fields(about), records.get(_record_key(roads, about))
         own = [[f.name, _FIELD_TYPES[f.type], f.aliasName, f.length, "" if f.defaultValue is None else f.defaultValue,
                 f.domain or ""]
                for name, f in fields.items()
                if name not in E.FIELD_NAMES and name != D.KEEP_FIELD and f.type in _FIELD_TYPES]
+        if recorded and all(name in Q.Block(recorded[0]).names for name in D.KEYS):
+            blocks = recorded
+
+            def nodes():
+                return _nodes_by_way(row for data in blocks for row in Q.Block(data).columns(D.KEYS[:3]))
         if recorded and not int(arcpy.management.GetCount(roads)[0]):
             # nobody deletes every street one by one: the roads were emptied to load them again
             _msg("%s is empty, so all streets come from OpenStreetMap again, with the edits in %s" % (roads, path))
             exists, recorded = False, None
     if recorded:
         found, applied = _changes(roads, about, recorded)
-
-        def nodes():
-            return _nodes_by_way(row for data in recorded for row in Q.Block(data).columns(D.KEYS[:3]))
     elif exists and all(name in fields for name in (*D.KEYS, "length_m", D.KEEP_FIELD)):
         names, ends = list(fields), []
 
@@ -630,13 +636,21 @@ def _find_edits(roads):
             if values[names.index(D.KEEP_FIELD)] == 1:
                 key = tuple(values[names.index(k)] for k in D.KEYS)
                 found += D.from_marked(key, values[names.index("length_m")], names, values)
-    edits = D.Edits(found, _saved_edits(path, roads if exists else path) if saved else (), everything=not recorded,
+    edits = D.Edits(found, _saved_edits(path, like) if saved else (), everything=not recorded,
                     applied=applied if saved else ())
     if edits.back:
         _msg("Streets that you deleted before and whose rows you removed from %s come back: %d" % (path, len(edits.back)))
-    edits.exists, edits.own, edits.records, edits.near = exists, own, records, near
-    ways = functools.lru_cache(None)(nodes)         # few runs need it
-    edits.before = lambda way: ways().get(way, set())
+    edits.exists, edits.own, edits.records = exists, own, records
+    edits.reference = reference = arcpy.Describe(like).spatialReference
+    edits.near = _near(reference)
+    if nodes:
+        ways = functools.lru_cache(None)(nodes)         # few runs need it
+        edits.before = lambda way: ways().get(way, set())
+
+    def ends(change):
+        line = arcpy.FromWKB(bytearray(change.shape), reference).projectAs(arcpy.SpatialReference(4326))
+        return tuple((point.X, point.Y) for point in (line.firstPoint, line.lastPoint))
+    edits.ends = ends
     return edits
 
 
@@ -676,7 +690,7 @@ def _write_edits(roads, edits):
     if missing:
         _add_fields(path, missing)
     now, target = datetime.datetime.now().replace(microsecond=0), arcpy.Describe(path).spatialReference
-    reference = arcpy.Describe(roads).spatialReference if new and edits.exists else target
+    reference = edits.reference
     same_place, old = target.exportToString() == reference.exportToString(), set(edits.old_rows)
     with _editing(os.path.dirname(path)):
         if old:
@@ -713,18 +727,15 @@ def _save_edits(roads, edits):
         _warn_enterprise(roads)
         return
     gdb, saved = os.path.dirname(os.path.dirname(roads)), []
-    if not edits.exists:
-        _write_edits(roads, edits)
-        return
     for layer in (roads, *extra_names(roads)):
         if layer == roads:
-            if edits.recorded:
+            if edits.recorded or not edits.exists:
                 continue        # its edits are known already
             recorded = None
         elif arcpy.Exists(layer):
             about = arcpy.Describe(layer)
             recorded = edits.records.get(_record_key(layer, about))
-            if recorded and not _changes(layer, about, recorded)[0]:
+            if recorded and not _changes(layer, about, recorded)[0] or not recorded and not edits.exists:
                 continue
         else:
             continue
@@ -732,7 +743,7 @@ def _save_edits(roads, edits):
         _copy_layer(layer, copy)
         saved.append(copy)
     _write_edits(roads, edits)
-    if not edits.recorded:
+    if not edits.recorded and edits.exists:
         arcpy.AddWarning("This network has no record of the original roads, so the tool cannot tell which values you edited. "
                          "Only streets with 1 in the field keep_edit keep theirs. The old layers are saved in: "
                          + ", ".join(saved))

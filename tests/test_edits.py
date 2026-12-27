@@ -47,7 +47,7 @@ CUT = [*STREET, (30, {"highway": "service"}, [2, 6])]
 def run(old, new, changes=None, tags=None, **values):
     before, _ = network(old)
     edges, ways = network(new, **(tags or {}))
-    return D.apply(edges, ways, edited(before, **values) if changes is None else changes)
+    return D.apply(edges, ways, edited(before, **values) if changes is None else changes, before=lambda way: set())
 
 
 def test_a_value_comes_back_and_the_copy_keeps_the_osm_value():
@@ -353,3 +353,41 @@ def test_a_part_that_was_another_street_before_does_not_get_the_edit():
     edges, ways = network(HALF)
     changes = edited(old, name="Mine")
     assert D.apply(edges, ways, changes, before=lambda way: {2, 4} if way == 31 else set())[1][0].state == D.OPEN
+
+
+@pytest.mark.parametrize("field", ["highway", "oneway", "car_ok"])
+def test_a_value_that_the_network_needs_cannot_be_empty(field):
+    old, _ = network(STREET)
+    edges, (edit,), *_ = run(STREET, STREET, **{field: None})
+    assert edit.state == D.OPEN and value(edges, field) == value(old, field)
+
+
+def test_a_way_whose_parts_kept_its_id_can_be_edited():
+    parts = [(10, None, [1, 2, 3]), (10, None, [3, 4]), *SIDES, (30, {"highway": "service"}, [2, 6])]
+    old, _ = network(parts)
+    for ends in ((1, 2), (2, 3), (3, 4)):
+        change, = [c for c in edited(old, name="Mine") if c.key[1:3] == tuple(map(str, ends))]
+        edges, (edit,), *_ = run(parts, parts, [change])
+        assert edit.state == D.KEPT and [e.ends for e in edges if e.values[AT["name"]] == "Mine"] == [ends]
+
+
+def test_a_number_of_the_merge_tool_counts_only_in_the_same_place():
+    merged = [(-17, None, [1, 2, 3, 4]), *SIDES]
+    change, = [c._replace(shape=b"line") for c in edited(network(merged)[0], way=-17, name="Mine")]
+    edges, ways = network(merged)
+    here = NODES[1], NODES[4]
+    for ends, length, state in ((here, change.length, D.KEPT), (here[::-1], change.length, D.OPEN), (None, change.length, D.OPEN),
+                                ((NODES[5], NODES[8]), change.length, D.OPEN), (here, 200.0, D.OPEN)):
+        edit, = D.apply(edges, ways, [change._replace(length=length)], ends=lambda _, ends=ends: ends)[1]
+        assert edit.state == state
+
+
+def test_an_edit_does_not_go_to_another_way_when_the_old_ways_are_not_known():
+    edges, ways = network([(11, None, [1, 2, 3, 4]), *SIDES])
+    assert D.apply(edges, ways, edited(network(STREET)[0], name="Mine"))[1][0].state == D.OPEN
+
+
+def test_a_line_at_one_end_of_a_short_street_does_not_stand_for_it():
+    short = C.Change(C.DELETED, (10.0, "1", "4", 0), None, "{}", None, meters((0, 0), (8, 0)))
+    for line, found in (((8, 0), (90, 0)), False), (((0, 1), (8, 1)), True):
+        assert bool(D._covered([short, C.Change(C.ADDED, (None,) * 4, None, None, "{}", meters(*line))], C.TOLERANCE)) == found
