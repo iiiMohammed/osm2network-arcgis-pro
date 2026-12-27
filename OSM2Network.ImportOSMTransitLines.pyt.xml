@@ -17,8 +17,8 @@
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The OpenStreetMap file to read: an .osm.pbf extract (for example from Geofabrik) or an .osm XML file. Start with a city or a small region; a large country takes longer and needs several GB of memory.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="out_lines" displayname="Output Lines" type="Required" direction="Output" datatype="Feature Class" expression="out_lines">
-        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The line feature class to write (WGS 84). It must be a new name.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
-        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The line feature class to write (WGS 84). It must be a new name.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The line feature class to write (WGS 84), in a geodatabase: a shapefile cuts the field names. It must be a new name.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The line feature class to write (WGS 84), in a geodatabase: a shapefile cuts the field names. It must be a new name.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="out_line_stops" displayname="Output Line Stops" type="Required" direction="Output" datatype="Feature Class" expression="out_line_stops">
         <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The point feature class for the stops of each line (WGS 84). It must be a new name.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>

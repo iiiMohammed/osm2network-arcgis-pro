@@ -1094,6 +1094,15 @@ def test_a_build_keeps_the_old_network_when_it_cannot_replace_it(ops, monkeypatc
     assert not ops.arcpy.management.Delete.called and not ops.arcpy.management.CreateFileGDB.called
 
 
+def test_long_field_names_need_a_place_that_keeps_them(ops):
+    _files(ops)
+    for path, table, ok in (("folder/od", True, False), ("folder/od.dbf", True, False), ("folder/od.csv", True, True),
+                            ("folder/New.shp", False, False), ("folder/New", False, False), ("x.gdb/New", False, True),
+                            ("x.gdb/New", True, True), ("x.gpkg/New", False, True)):
+        problem = ops.output_problem(path, table=table, long_names=not table)
+        assert (problem is None) == ok, (path, problem)
+
+
 def test_a_shapefile_gets_no_null_values(ops):
     fields = [("name", "TEXT", 9, ""), ("places", "LONG", None, ""), ("day", "DATE", None, "")]
     insert = ops.arcpy.da.InsertCursor.return_value.__enter__.return_value.insertRow

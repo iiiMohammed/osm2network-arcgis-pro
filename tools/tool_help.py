@@ -329,7 +329,8 @@ TOOLS = {
                         "are used.", None),
             "destinations": ("The points to travel to. If the layer has a selection, only the selected "
                              "points are used.", None),
-            "out_table": ("The table to write, for example in a file geodatabase. It must be a new name.", None),
+            "out_table": ("The table to write, for example in a file geodatabase. In a folder, end its name with .csv. It "
+                          "must be a new name.", None),
             "travel_mode": ("The name of a travel mode of the network, for example Driving or Walking. "
                             "Default: Driving.", None),
             "processes": ("How many processes to use (1 to 32). The tool never starts more than there are "
@@ -538,7 +539,8 @@ TOOLS = {
         "tags": ["public transport", "metro", "train", "bus", "line", "route", "OpenStreetMap"],
         "params": {
             "in_osm_file": _OSM_FILE,
-            "out_lines": ("The line feature class to write (WGS 84). It must be a new name.", None),
+            "out_lines": ("The line feature class to write (WGS 84), in a geodatabase: a shapefile cuts the field names. "
+                          "It must be a new name.", None),
             "out_line_stops": ("The point feature class for the stops of each line (WGS 84). It must be a new name.", None),
             "station_types": _TYPES,
         },

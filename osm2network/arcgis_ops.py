@@ -1739,13 +1739,15 @@ def _shapefile_part(path):
     return None
 
 
-def output_problem(path, validating=False, geodatabase_only=False):
+def output_problem(path, validating=False, geodatabase_only=False, table=False, long_names=False):
     """Why a tool cannot write a feature class or table to a path, or None.
 
     validating: a geodatabase that does not exist yet is no problem, as an earlier step of a model can make it. A
     network dataset with this name in another feature dataset is left to the run: Pro does not find it by this path, so
     it deletes nothing, and to look into every feature dataset makes the dialog slow.
     geodatabase_only: the result belongs in a geodatabase, outside the feature dataset of a network.
+    table: the output is a table with field names of more than 10 characters. long_names: the same for a layer. A
+    shapefile and a dBASE table cut such names, and a table without an extension in a folder fails.
 
     The tools never replace data. With arcpy.env.overwriteOutput, ArcGIS Pro deletes an existing output after the
     validation and before a tool runs, so the old result is lost even when the run fails, and an input when the output
@@ -1774,6 +1776,11 @@ def output_problem(path, validating=False, geodatabase_only=False):
         if re.search(r"\.gdb([\\/]|$)", os.path.realpath(folder), re.IGNORECASE):
             return ("ArcGIS Pro reads %s as a folder, not as a geodatabase. Use the path of the geodatabase itself. If it "
                     "was made in this session, restart ArcGIS Pro or Python." % folder)
+        if not folder.lower().endswith(".gpkg"):
+            if table and os.path.splitext(name)[1].lower() not in (".csv", ".txt"):
+                return "Save the table in a geodatabase, or end its name with .csv: %s" % path
+            if long_names:
+                return "Save the result in a geodatabase. A shapefile cuts the names of its fields: %s" % path
         part = _shapefile_part(path)
         return _EXISTS % part if part else None
     # A name is unique in the whole geodatabase. Pro finds a feature class of a feature dataset without the name of the
@@ -1799,11 +1806,14 @@ def _output_key(path):
     return base, name.split(".")[-1] if base.endswith(".sde") else name
 
 
-def output_problems(paths, files=(), validating=False, geodatabase_only=False):
-    """{path: why it cannot be written} for the outputs of one tool: feature classes or tables, and files."""
+def output_problems(paths, files=(), validating=False, **rules):
+    """{path: why it cannot be written} for the outputs of one tool: feature classes or tables, and files.
+
+    rules: see output_problem.
+    """
     found, seen = {}, set()
     for path in filter(None, paths):
-        problem = output_problem(path, validating, geodatabase_only)
+        problem = output_problem(path, validating, **rules)
         key = _output_key(path)
         if not problem and key in seen:
             problem = "Give each output its own name: %s is used twice." % path
@@ -1816,9 +1826,9 @@ def output_problems(paths, files=(), validating=False, geodatabase_only=False):
     return found
 
 
-def _check_outputs(*paths, files=(), geodatabase_only=False):
+def _check_outputs(*paths, files=(), **rules):
     """Stop before any work when an output cannot be written."""
-    for problem in output_problems(paths, files, geodatabase_only=geodatabase_only).values():
+    for problem in output_problems(paths, files, **rules).values():
         raise arcpy.ExecuteError(problem)
 
 
@@ -2351,6 +2361,7 @@ def import_stations(osm_file, out_stations, types=S.TYPES):
 def import_lines(osm_file, out_lines, out_stops, types=S.TYPES):
     """Write the transit lines of an OSM file and their stops in travel order. Returns the number of lines."""
     _check_outputs(out_lines, out_stops)
+    _check_outputs(out_lines, long_names=True)
     _progress("Reading transit lines and their stops")
     found = L.read_lines(osm_file, types, log=_msg)
     if not found:
@@ -3500,7 +3511,7 @@ def solve_od_matrix(nd, origins, destinations, out_table, mode=od_matrix.DEFAULT
     """Write the exact cost of every origin-destination pair to a table. Returns the number of pairs."""
     _check_na()
     try:
-        _check_outputs(out_table)
+        _check_outputs(out_table, table=True)
         network = arcpy.Describe(nd).catalogPath
         if mode not in arcpy.nax.GetTravelModes(network):
             raise arcpy.ExecuteError("The network has no travel mode named %s." % mode)
