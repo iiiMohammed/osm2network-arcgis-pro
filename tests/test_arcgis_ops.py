@@ -262,6 +262,7 @@ def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(),
         what = about[path]
         if hasattr(what, "fields"):
             what.fields, what.DSID = [_Field(name) for name in what.fields], 1
+            what.spatialReference = SimpleNamespace(type="Projected", metersPerUnit=1.0)
         return what
     ops.arcpy.Describe.side_effect = describe
     ops.arcpy.ListFields.side_effect = lambda path: [_Field(name) for name in about[path].fields]

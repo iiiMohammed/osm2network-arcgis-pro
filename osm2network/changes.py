@@ -99,63 +99,63 @@ def _length(line):
     return sum(math.dist(a, b) for a, b in zip(line, line[1:]))
 
 
-def _same_line(a, b):
+def _same_line(a, b, near):
     a, b = parts(a), parts(b)
     return len(a) == len(b) and all(
-        len(p) == len(q) and all(math.dist(v, w) <= TOLERANCE for v, w in zip(p, q)) for p, q in zip(a, b))
+        len(p) == len(q) and all(math.dist(v, w) <= near for v, w in zip(p, q)) for p, q in zip(a, b))
 
 
-def _position(point, line, start=0.0):
+def _position(point, line, near, start=0.0):
     """Distance along the line of the first place at or after start where it passes the point, or None."""
     done = 0.0
     for a, b in zip(line, line[1:]):
         size = math.dist(a, b)
-        if size and done + size >= start - TOLERANCE:
+        if size and done + size >= start - near:
             t = ((point[0] - a[0]) * (b[0] - a[0]) + (point[1] - a[1]) * (b[1] - a[1])) / size / size
             t = min(max(t, 0.0), 1.0)
-            near = a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])
-            if math.dist(point, near) <= TOLERANCE and done + t * size >= start - TOLERANCE:
+            place = a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])
+            if math.dist(point, place) <= near and done + t * size >= start - near:
                 return done + t * size
         done += size
     return None
 
 
-def _stretch(piece, whole):
+def _stretch(piece, whole, near):
     """(from, to) along the whole line that the piece covers in the same direction, or None."""
     piece, whole = parts(piece), parts(whole)
     if len(piece) != 1 or len(whole) != 1:
         return None
-    begin = at = _position(piece[0][0], whole[0])
+    begin = at = _position(piece[0][0], whole[0], near)
     for a, b in zip(piece[0], piece[0][1:]):
         if at is None:
             return None
-        end = _position(b, whole[0], at)
-        middle = _position(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), whole[0], at)
-        if end is None or middle is None or middle > end + TOLERANCE:
+        end = _position(b, whole[0], near, at)
+        middle = _position(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), whole[0], near, at)
+        if end is None or middle is None or middle > end + near:
             return None
         at = end
-    if at is None or abs(at - begin - _length(piece[0])) > TOLERANCE * len(piece[0]):
+    if at is None or abs(at - begin - _length(piece[0])) > near * len(piece[0]):
         return None
     return begin, at
 
 
-def covers(line, piece):
+def covers(line, piece, near=TOLERANCE):
     """Whether a line passes along the whole of another one, in any direction."""
-    return any(_stretch(piece, _wkb(way)) for part in parts(line) for way in (part, part[::-1]))
+    return any(_stretch(piece, _wkb(way), near) for part in parts(line) for way in (part, part[::-1]))
 
 
-def _split_of(row, rows):
+def _split_of(row, rows, near):
     """The rows that together are exactly the given row, cut at new points."""
     if len(rows) < 2:
         return []
-    found = sorted(((stretch, i) for i, new in enumerate(rows) for stretch in [_stretch(new[1], row[1])] if stretch))
+    found = sorted(((stretch, i) for i, new in enumerate(rows) for stretch in [_stretch(new[1], row[1], near)] if stretch))
     pieces, at = [], 0.0
     for (begin, end), i in found:
-        if abs(begin - at) <= 2 * TOLERANCE:
+        if abs(begin - at) <= 2 * near:
             pieces.append(rows[i])
             at = end
     whole = sum(map(_length, parts(row[1])))
-    return pieces if len(pieces) > 1 and abs(at - whole) <= 2 * TOLERANCE else []
+    return pieces if len(pieces) > 1 and abs(at - whole) <= 2 * near else []
 
 
 def text(value):
@@ -182,11 +182,11 @@ def _values_changed(old, new, fields, kind=VALUE):
             yield Change(kind, old[0], field, text(was), text(now), new[1], _length_m(old, fields))
 
 
-def find(old, new, fields):
+def find(old, new, fields, near=TOLERANCE):
     """Every change between the saved rows and the current ones, as a list of Change.
 
     A street that was only cut into pieces has not changed. One whose line was turned around has, because one-way
-    streets follow the direction of the line.
+    streets follow the direction of the line. near: TOLERANCE in the units of the lines.
     """
     old, new = leftovers(old, new)
     now = defaultdict(list)
@@ -201,8 +201,8 @@ def find(old, new, fields):
         for row in rows:
             same = next((i for i, r in enumerate(found) if r[1] == row[1]), None)
             if same is None:
-                same = next((i for i, r in enumerate(found) if _same_line(r[1], row[1])), None)
-            pieces = [found[same]] if same is not None else _split_of(row, found)
+                same = next((i for i, r in enumerate(found) if _same_line(r[1], row[1], near)), None)
+            pieces = [found[same]] if same is not None else _split_of(row, found, near)
             if not pieces:
                 left.append(row)
                 continue

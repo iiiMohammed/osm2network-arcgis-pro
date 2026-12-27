@@ -7,7 +7,7 @@ import fake_gdb
 import numpy as np
 import pytest
 from test_arcgis_ops import ops  # noqa: F401
-from test_edits import AT, CUT, NODES, STREET, network
+from test_edits import AT, CUT, NODES, SIDES, STREET, network
 
 from osm2network import changes as C
 
@@ -194,8 +194,7 @@ def test_a_deletion_is_taken_back_with_its_row(gdb):
         assert len(street(gdb)) == 1 and gdb[SAVED].rows == []
 
 
-def test_a_kept_edit_survives_a_cut_by_the_user(gdb, monkeypatch):
-    monkeypatch.setattr(C, "TOLERANCE", 1e-8)       # the coordinates here are degrees
+def test_a_kept_edit_survives_a_cut_by_the_user(gdb):
     gdb["make"](STREET)
     street(gdb)[0]["name"] = "Mine"
     gdb["make"](STREET)
@@ -268,3 +267,35 @@ def test_the_recovery_copy_has_the_record_and_the_edits(gdb):
     assert ops._copy_records([ROADS], "x.gdb", backup) == ["Roads_Original", "Roads_Edits"]
     edits = ops._find_edits(os.path.join(backup, "Roads"))
     assert edits.recorded and [c.mine for c in edits.changes] == ["Mine"]
+
+
+def test_a_deletion_does_not_move_to_a_street_that_was_there_already(gdb):
+    twice = [(10, None, [1, 4]), *SIDES, (11, {"highway": "residential"}, [1, 2, 3, 4])]
+    gdb["make"](twice)
+    gdb[ROADS].rows.remove(street(gdb)[0])
+    for ways in (twice, twice[1:], twice[1:]):
+        gdb["make"](ways)
+        assert len(street(gdb, 11)) == 1
+    assert saved(gdb, "change", "state") == [("deleted", "not in the network")]
+    gdb["make"]([*SIDES, (12, None, [1, 4])])
+    assert street(gdb, 12) == []
+
+
+def test_the_layer_of_edits_follows_when_the_roads_are_gone(gdb):
+    gdb["make"](STREET)
+    gdb[ROADS].rows.remove(street(gdb)[0])
+    gdb["make"](STREET)
+    del gdb[ROADS]
+    for _ in range(3):
+        gdb["make"](CUT)
+        assert street(gdb) == [] and len(gdb[SAVED].rows) == 2
+
+
+def test_a_street_that_moved_a_little_is_noticed_in_degrees(gdb):
+    gdb["make"](STREET)
+    row, = street(gdb)
+    row["shape"] = fake_gdb.wkb([(x, y + 0.004) for x, y in C.parts(row["shape"])[0]])
+    gdb["make"](STREET)
+    assert saved(gdb, "change", "state") == [("shape", "not in the network")]
+    feet = SimpleNamespace(type="Projected", metersPerUnit=0.3048)
+    assert gdb["ops"]._near(feet) == pytest.approx(C.TOLERANCE / 0.3048)

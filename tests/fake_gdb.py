@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 TYPES = {"TEXT": "String", "LONG": "Integer", "SHORT": "SmallInteger", "DOUBLE": "Double", "DATE": "Date", "BLOB": "Blob"}
-SR = SimpleNamespace(name="UTM", factoryCode=1, type="Projected", exportToString=lambda: "UTM")
+SR = SimpleNamespace(name="UTM", factoryCode=1, type="Geographic", exportToString=lambda: "UTM")
 
 
 def wkb(line):

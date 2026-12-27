@@ -5,6 +5,7 @@ from a Python window or a standalone script run with ArcGIS Pro's Python.
 """
 from contextlib import contextmanager, nullcontext
 import datetime
+import functools
 import json
 import math
 import os
@@ -515,6 +516,19 @@ def _rows(layer, names):
         yield from cursor
 
 
+def _near(spatial_ref):
+    """The distance that counts as the same place, in the units of a coordinate system."""
+    meters = 111320.0 if spatial_ref.type == "Geographic" else spatial_ref.metersPerUnit or 1.0     # of a degree
+    return C.TOLERANCE / meters
+
+
+def _nodes_by_way(rows):
+    out = {}
+    for way, first, last in rows:
+        out.setdefault(int(way or 0), set()).update(int(n) for n in (first, last) if n and n.isdigit())
+    return out
+
+
 def _changes(layer, about, saved):
     """(edits, keys of streets that were deleted before) in a layer since the toolbox recorded it. about: its description."""
     names = [f.name for f in _value_fields(about).values()]
@@ -523,7 +537,7 @@ def _changes(layer, about, saved):
     old, new = Q.differences(saved, lower, _rows(layer, names))
     applied = {tuple(values[k] for k in keys) for oid, _, values in old if oid == _DELETED}
     old, new = ([(tuple(values[k] for k in keys), line, values) for _, line, values in rows] for rows in (old, new))
-    return C.find(old, new, names), applied
+    return C.find(old, new, names, _near(about.spatialReference)), applied
 
 
 def _value_fields(about):
@@ -582,10 +596,11 @@ def _find_edits(roads):
     saved = arcpy.Exists(path) and _is_edits_layer(path)
     if not exists and not saved:
         return None
-    records, recorded, found, applied, own = {}, None, [], (), []
+    records, recorded, found, applied, own, near, nodes = {}, None, [], (), [], C.TOLERANCE, dict
     if exists:
         _progress("Looking for your own edits in the roads")
         about, records = arcpy.Describe(roads), _records(roads)
+        near = _near(about.spatialReference)
         fields, recorded = _value_fields(about), records.get(_record_key(roads, about))
         own = [[f.name, _FIELD_TYPES[f.type], f.aliasName, f.length, "" if f.defaultValue is None else f.defaultValue,
                 f.domain or ""]
@@ -593,9 +608,16 @@ def _find_edits(roads):
                if name not in E.FIELD_NAMES and name != D.KEEP_FIELD and f.type in _FIELD_TYPES]
     if recorded:
         found, applied = _changes(roads, about, recorded)
+
+        def nodes():
+            return _nodes_by_way(row for data in recorded for row in Q.Block(data).columns(D.KEYS[:3]))
     elif exists and all(name in fields for name in (*D.KEYS, "length_m", D.KEEP_FIELD)):
-        names = list(fields)
+        names, ends = list(fields), []
+
+        def nodes():
+            return _nodes_by_way(ends)
         for _, _, *values in _rows(roads, [fields[name].name for name in names]):
+            ends.append([values[names.index(k)] for k in D.KEYS[:3]])
             if values[names.index(D.KEEP_FIELD)] == 1:
                 key = tuple(values[names.index(k)] for k in D.KEYS)
                 found += D.from_marked(key, values[names.index("length_m")], names, values)
@@ -603,7 +625,9 @@ def _find_edits(roads):
                     applied=applied if saved else ())
     if edits.back:
         _msg("Streets that you deleted before and whose rows you removed from %s come back: %d" % (path, len(edits.back)))
-    edits.exists, edits.own, edits.records = exists, own, records
+    edits.exists, edits.own, edits.records, edits.near = exists, own, records, near
+    ways = functools.lru_cache(None)(nodes)         # few runs need it
+    edits.before = lambda way: ways().get(way, set())
     return edits
 
 
@@ -1120,7 +1144,7 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
         _msg("Coordinate system: %s (picked from the data's center)" % spatial_ref.name)
 
     _ensure_gdb(gdb)
-    if remove:
+    if remove or edits:         # the roads can be gone after a run that was stopped, but not the layer of edits
         _save_edits(roads, edits)
     if networks:
         _msg("Deleted with the old roads, because they are built on them alone: " + ", ".join(sorted(networks)))

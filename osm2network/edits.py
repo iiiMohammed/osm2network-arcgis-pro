@@ -80,7 +80,8 @@ class Edit(object):
 class _Finder(object):
     """Finds the edges between two nodes of a way."""
 
-    def __init__(self, edges, ways, keys):
+    def __init__(self, edges, ways, keys, before):
+        self.before = before
         wanted = {n for key in keys for n in key[1:3]}
         self.places = {}
         for way, _, refs in ways:
@@ -106,6 +107,8 @@ class _Finder(object):
         ways = self.by_node[first] & self.by_node[last]
         if way in ways:
             return self._on(way, first, last)
+        # a way that was there beside the edited one is another street
+        ways = [w for w in ways if not {first, last} <= self.before(w)]
         found = [self._on(w, first, last) for w in ways]
         if len(found) != 1 or not found[0]:
             return None
@@ -145,10 +148,13 @@ def from_marked(key, length, fields, values):
             if f not in skip and (v not in (None, "") or f in _CLEARED)]
 
 
-def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=()):
+def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=lambda way: set(),
+          near=C.TOLERANCE):
     """Change the edges as the user did. Returns (edges, edits, original, removed, extra).
 
     oids: for each change its row in the layer of edits, or None when it was found in the roads now. That one wins.
+    before: gives the OSM nodes at which the edges of a way began and ended in the edited roads, empty when not known
+    near: C.TOLERANCE in the units of the lines
     edits: one for each edge and field, and one for each change that is not or not completely in the network
     original: {id of edge: {field: OSM value}} of the edited fields, for the copy that shows the edits next time
     removed: edges of deleted streets
@@ -158,10 +164,10 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=()):
     edits = [Edit(c, oid, oid is None) for c, oid in zip_longest(changes, oids)]
     keep = {_key(c) for c in changes if c.field == KEEP_FIELD and c.mine == "1"}
     keys = {_key(c) for c in changes if c.kind in (C.VALUE, C.DELETED)} - {None}
-    finder = _Finder(edges, ways, keys)
+    finder = _Finder(edges, ways, keys, before)
     lengths = {_key(c): c.length for c in changes if c.length}
     found = {key: finder.find(key, lengths.get(key)) for key in keys}
-    covered = _covered(changes)
+    covered = _covered(changes, near)
     by_field = defaultdict(list)        # (edge, field or None for a deleted street) -> edits
     edge_of, places = {}, defaultdict(list)
     for edit in edits:
@@ -207,7 +213,7 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=()):
             {k: v for k, v in extra.items() if v})
 
 
-def _covered(changes):
+def _covered(changes, near):
     """ids of the deleted streets that a new or changed line of the user covers, for example after merging two streets.
 
     Such a line is not put back yet. Without the deleted street the network would have a gap.
@@ -223,8 +229,8 @@ def _covered(changes):
         points = [p for part in C.parts(c.shape) for p in part] if c.kind == C.DELETED else ()
         if points:
             low_x, low_y, high_x, high_y = _box(points)
-            if any(x <= low_x + 1 and y <= low_y + 1 and high_x <= far_x + 1 and high_y <= far_y + 1 and C.covers(line, c.shape)
-                   for (x, y, far_x, far_y), line in lines):
+            if any(x <= low_x + near and y <= low_y + near and high_x <= far_x + near and high_y <= far_y + near
+                   and C.covers(line, c.shape, near) for (x, y, far_x, far_y), line in lines):
                 out.add(id(c))
     return out
 
@@ -384,9 +390,11 @@ class Edits(object):
         self.recorded = not everything
         # whether the roads are there, the fields that the user added, and the records of all layers
         self.exists, self.own, self.records = True, [], {}
+        self.before, self.near = lambda way: set(), C.TOLERANCE     # see apply
 
     def apply(self, edges, ways, profile=rules.DEFAULT_PROFILE):
-        edges, self.edits, self.original, self.removed, self.extra = apply(edges, ways, self.changes, profile, self._oids)
+        edges, self.edits, self.original, self.removed, self.extra = apply(edges, ways, self.changes, profile, self._oids,
+                                                                                    self.before, self.near)
         self.old_rows += sorted({oid for oid in self._oids if oid is not None} - {edit.oid for edit in self.edits})
         self.edges = edges
         return edges

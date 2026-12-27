@@ -87,6 +87,14 @@ class Block(object):
             values[name] = None if value != value else value
         return int(self.ids[i]), self._lines[self._ends[i]:self._ends[i + 1]], tuple(values.get(name) for name in names)
 
+    def columns(self, names):
+        """The values of some fields of all rows, as an iterable of tuples."""
+        out = []
+        for name in names:
+            column, kind = self._columns[self.names.index(name)]
+            out.append(column.tolist() if kind is None else [kind[k] for k in column.tolist()])
+        return zip(*out)
+
     def changed(self, names, rows):
         """(indexes here, indexes in rows) of the rows that are not the same in both. rows: (id, line, *values)."""
         if not rows:
