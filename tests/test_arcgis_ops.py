@@ -1095,9 +1095,12 @@ def test_a_build_keeps_the_old_network_when_it_cannot_replace_it(ops, monkeypatc
 
 
 @pytest.mark.parametrize("options", [{}, {"preview_upgrade": True}])
-def test_an_update_stops_when_user_data_uses_the_junctions(ops, monkeypatch, options):
-    _dataset(ops, monkeypatch)
-    ops.arcpy.Describe("x.gdb/OSM/OSM_ND_Junctions").relationshipClassNames = ["Links"]
+@pytest.mark.parametrize("layer, link, text", [
+    ("OSM_ND_Junctions", "Links", "Links"), ("Roads", "Roads__ATTACHREL", "attachments"), ("Roads", None, "Rules"),
+    ("Roads", "Visits", None)])
+def test_an_update_stops_when_user_data_is_in_the_way(ops, monkeypatch, options, layer, link, text):
+    _dataset(ops, monkeypatch, {} if link else {"Rules": SimpleNamespace(dataType="Topology", featureClassNames=["Roads"])})
+    ops.arcpy.Describe("x.gdb/OSM/" + layer).relationshipClassNames = [link] if link else []
     ops.arcpy.CheckExtension.return_value = "Available"
     ops.arcpy.management.GetCount.return_value = [1]
     ops.arcpy.ListFields.side_effect = lambda *_: [SimpleNamespace(name=name) for name in ops.E.FIELD_NAMES]
@@ -1107,7 +1110,13 @@ def test_an_update_stops_when_user_data_uses_the_junctions(ops, monkeypatch, opt
         monkeypatch.setattr(ops, name, MagicMock(return_value=value))
     monkeypatch.setattr(ops.E, "build_turns", MagicMock(return_value=[]))
     options = {**options, "action": ops.ACTION_UPGRADE} if options else {}
-    with pytest.raises(RuntimeError, match="Nothing was changed.*Links"):
+    if not text:            # a relationship class on the roads does not stop Truncate Table
+        monkeypatch.setattr(ops, "_check_upgrade_fields", MagicMock(side_effect=RuntimeError("went on")))
+        ops._export_template.side_effect = RuntimeError("went on")
+        with pytest.raises(RuntimeError, match="went on"):
+            ops.update_network("x.gdb/OSM/OSM_ND", "new.osm", **options)
+        return
+    with pytest.raises(RuntimeError, match="Nothing was changed.*" + text):
         ops.update_network("x.gdb/OSM/OSM_ND", "new.osm", **options)
     assert not ops._export_template.called and not ops.arcpy.management.Delete.called
 

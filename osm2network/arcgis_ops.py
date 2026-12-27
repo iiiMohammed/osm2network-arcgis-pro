@@ -908,6 +908,20 @@ def _check_junctions(fds, nd):
                                  "Delete it first, or choose another geodatabase." % (nd, ", ".join(sorted(used_by))))
 
 
+def _check_can_empty(fds, sources):
+    """Stop when an update could not empty its sources: Truncate Table refuses attachments and members of a topology."""
+    names = {_plain(source).lower() for source in sources}
+    found = [name for path, name, kind in _children(fds) if kind == "Topology"
+             and names & {_plain(member).lower() for member in arcpy.Describe(path).featureClassNames}]
+    for source in sources:
+        links = getattr(arcpy.Describe(source), "relationshipClassNames", None) or []
+        found += ["the attachments of " + _plain(source) for link in links if _plain(link).lower().endswith("__attachrel")]
+    if found:
+        raise arcpy.ExecuteError("Nothing was changed. The update cannot replace the rows of the network's layers while they "
+                                 "have attachments or belong to a topology: %s. Remove them first, or use Create upgraded copy."
+                                 % ", ".join(sorted(set(found))))
+
+
 def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_zone=DEFAULT_TIME_ZONE,
                    traffic=None, driving_side="Right", use_levels=True):
     """Create and build a network dataset with Driving, Walking and Cycling modes.
@@ -1264,6 +1278,7 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
         owns_traffic = _owns_traffic(nd, roads)
         _check_rebuild_locks(sources + _existing_signposts(roads), gdb, owns_traffic, preview)
         _check_junctions(fds, nd)
+        _check_can_empty(fds, sources + _existing_signposts(roads))
         if enterprise:
             _check_upgrade_owner(gdb, roads)
             _check_versions(fds, preview)
@@ -1434,6 +1449,7 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         else:
             _check_rebuild_locks(sources + _existing_signposts(roads), gdb, traffic)
             _check_junctions(fds, nd)
+            _check_can_empty(fds, sources + _existing_signposts(roads))
             template = os.path.join(tempfile.mkdtemp(prefix="osm2network_"), "network.xml")
             _progress("Saving the network's template")
             _export_template(nd, template)
