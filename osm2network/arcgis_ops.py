@@ -1263,6 +1263,7 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
     if not copy:
         owns_traffic = _owns_traffic(nd, roads)
         _check_rebuild_locks(sources + _existing_signposts(roads), gdb, owns_traffic, preview)
+        _check_junctions(fds, nd)
         if enterprise:
             _check_upgrade_owner(gdb, roads)
             _check_versions(fds, preview)
@@ -1432,6 +1433,7 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
             _replace_in_network(gdb, sources, edge_list, barriers, turns if has_extras else (), sr)
         else:
             _check_rebuild_locks(sources + _existing_signposts(roads), gdb, traffic)
+            _check_junctions(fds, nd)
             template = os.path.join(tempfile.mkdtemp(prefix="osm2network_"), "network.xml")
             _progress("Saving the network's template")
             _export_template(nd, template)

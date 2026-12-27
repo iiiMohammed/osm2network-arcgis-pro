@@ -594,7 +594,8 @@ and the networks that are built on them alone, also one that you made or changed
 When your data uses the roads (a topology, a relationship class or a network with your own sources), or has the name of
 a layer that the tool writes, the tool stops before it deletes anything and names the data. In an enterprise geodatabase
 it also stops when the feature dataset holds your own layers. **Build OSM Network Dataset** replaces a network dataset of the same name when
-it is built on these roads alone. Remove the layers of the old network from your maps before you use **Overwrite**: while
+it is built on these roads alone. Build and Update stop first when your own data uses the junctions of the old network.
+In an enterprise geodatabase, Build also stops when the feature dataset is registered as versioned: use Update instead. Remove the layers of the old network from your maps before you use **Overwrite**: while
 one is open, the tool stops with a message about a schema lock and changes nothing. No tool replaces the time zone, traffic or signpost tables while another network uses
 them.
 

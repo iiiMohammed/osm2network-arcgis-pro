@@ -1094,6 +1094,24 @@ def test_a_build_keeps_the_old_network_when_it_cannot_replace_it(ops, monkeypatc
     assert not ops.arcpy.management.Delete.called and not ops.arcpy.management.CreateFileGDB.called
 
 
+@pytest.mark.parametrize("options", [{}, {"preview_upgrade": True}])
+def test_an_update_stops_when_user_data_uses_the_junctions(ops, monkeypatch, options):
+    _dataset(ops, monkeypatch)
+    ops.arcpy.Describe("x.gdb/OSM/OSM_ND_Junctions").relationshipClassNames = ["Links"]
+    ops.arcpy.CheckExtension.return_value = "Available"
+    ops.arcpy.management.GetCount.return_value = [1]
+    ops.arcpy.ListFields.side_effect = lambda *_: [SimpleNamespace(name=name) for name in ops.E.FIELD_NAMES]
+    for name, value in (("_line_source", "x.gdb/OSM/Roads"), ("_read_all", ([],) * 7), ("_has_routing_fields", True),
+                        ("_make_edges", []), ("_check_turn_capacity", None), ("_owns_traffic", False),
+                        ("_turn_fids", ["f"] * 5), ("_export_template", None)):
+        monkeypatch.setattr(ops, name, MagicMock(return_value=value))
+    monkeypatch.setattr(ops.E, "build_turns", MagicMock(return_value=[]))
+    options = {**options, "action": ops.ACTION_UPGRADE} if options else {}
+    with pytest.raises(RuntimeError, match="Nothing was changed.*Links"):
+        ops.update_network("x.gdb/OSM/OSM_ND", "new.osm", **options)
+    assert not ops._export_template.called and not ops.arcpy.management.Delete.called
+
+
 def test_long_field_names_need_a_place_that_keeps_them(ops):
     _files(ops)
     for path, table, ok in (("folder/od", True, False), ("folder/od.dbf", True, False), ("folder/od.csv", True, True),
