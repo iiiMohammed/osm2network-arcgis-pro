@@ -134,10 +134,9 @@ def main(osm, work):
                "upgrade": lambda: ops.update_network(nd, osm, action=ops.ACTION_UPGRADE, backup_folder=backups)}
     create(False)
     for layer in ("Roads", "Roads_Barriers", "Roads_Turns"):
-        full = os.path.join(gdb, "OSM", layer)
-        check("original of " + layer, arcpy.management.GetCount(full)[0] == arcpy.management.GetCount(full + "_Original")[0])
+        check("record of " + layer, ops._recorded(roads, os.path.join(gdb, "OSM", layer)))
     with arcpy.EnvManager(extent=arcpy.Extent(0, 0, 1, 1), outputCoordinateSystem=arcpy.SpatialReference(3857)):
-        create()        # the environment must not cut or move the copies
+        create()        # the environment must not cut or move the record
     check("nothing is reported without edits, overwrite", tables() == [], tables())
     actions["refresh"]()
     check("nothing is reported without edits, refresh", tables() == [], tables())
@@ -190,7 +189,7 @@ def main(osm, work):
         found = tables()
         check("an edited barrier layer is saved", sum(n.startswith("Roads_Barriers_Edited_") for n in found) == 1, found)
 
-    # a network of an older version has no copies. A marked street keeps its values
+    # a network of an older version has no record. A marked street keeps its values
     ops._delete_originals(roads)
     arcpy.management.Delete(saved)
     named = expected[0][0]
@@ -203,7 +202,7 @@ def main(osm, work):
         found = [way for way, _ in cursor]
     check("only the marked street of an older network keeps its name", found == [named], found)
     check("the layers of an older network are saved", sum("_Before_" in n for n in tables()) == 3, tables())
-    check("and have copies from then on", len(ops._originals(roads)) == 3)
+    check("and have a record from then on", ops._recorded(roads, roads))
 
     result.update(failed=failed, seconds={k: round(v, 1) for k, v in SECONDS.items()},
                   roads=int(arcpy.management.GetCount(roads)[0]))

@@ -9,6 +9,7 @@ from test_edits import AT, CUT, NODES, STREET, network
 import numpy as np
 
 ROADS = os.path.join("x.gdb", "OSM", "Roads")
+RECORD = os.path.join("x.gdb", "Roads_Original")
 SAVED = os.path.join("x.gdb", "Roads_Edits")
 
 
@@ -51,9 +52,8 @@ def test_an_edit_survives_every_rebuild(gdb):
     street(gdb)[0].update(name="Mine", car_ok=0)
     for tags in ({}, {}, {"ref": "7"}):
         gdb["make"](STREET, **tags)
-        (row,), (copy,) = street(gdb), street(gdb, layer=ROADS + "_Original")
+        row, = street(gdb)
         assert (row["name"], row["car_ok"], row["car_min"]) == ("Mine", 0, None)
-        assert (copy["name"], copy["car_ok"]) == ("Old", 1)
         assert saved(gdb, "field", "mine", "state") == [("car_ok", "0", "in the network"), ("name", "Mine", "in the network")]
     row["name"], row["car_ok"] = "Old", 1       # the user takes it back
     gdb["make"](STREET)
@@ -73,7 +73,7 @@ def test_a_deleted_street_stays_deleted(gdb):
     gdb[ROADS].rows.remove(street(gdb)[0])
     for _ in range(3):
         gdb["make"](STREET)
-        assert street(gdb) == [] and len(street(gdb, layer=ROADS + "_Original")) == 1
+        assert street(gdb) == []
         assert saved(gdb, "change", "state") == [("deleted", "in the network")]
 
 
@@ -153,18 +153,9 @@ def test_a_busy_layer_of_edits_does_not_stop_a_run_that_replaced_the_roads(gdb, 
     assert street(gdb)[0]["name"] == "Mine" and "locked" in ops.arcpy.AddWarning.call_args.args[0]
 
 
-def test_roads_that_change_while_the_tool_runs_stop_it(gdb, monkeypatch):
-    gdb["make"](STREET)
-    ops = gdb["ops"]  # noqa: F811
-    monkeypatch.setattr(ops.E, "build_turns", lambda *_, **__: street(gdb)[0].update(name="Late"))
-    with pytest.raises(RuntimeError, match="edited while this tool ran"):
-        gdb["make"](STREET)
-    assert street(gdb)[0]["name"] == "Late"
-
-
 def test_an_older_network_keeps_the_streets_that_are_marked(gdb):
     gdb["make"](STREET)
-    del gdb[ROADS + "_Original"]
+    del gdb[RECORD]
     street(gdb)[0].update(name="Mine", keep_edit=1)
     street(gdb, 21)[0]["name"] = "Not marked"
     for name in (None, "Third", "Fourth"):

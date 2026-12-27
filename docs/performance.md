@@ -57,6 +57,21 @@ network dataset:
 | Delete Rows tool on a network source | 2,939 s |
 | Truncate Table on a network source | not allowed (ERROR 001395) |
 
+To find the [edits of the user](user-guide.md#your-own-edits), the tools need a record of the roads as they were written.
+Ways to make and to use one with 330,416 Riyadh edges and 45 fields (2026-12-27, each the slower of two runs):
+
+| Method | Riyadh |
+|---|---|
+| Copy Features | 13.1 s, 88 MB |
+| Copy | 12.2 s, 88 MB |
+| Export Features | 18.5 s, 88 MB |
+| Copy Rows, without lines | 10.6 s, 67 MB |
+| Read all fields and lines with a search cursor | 3.6 s |
+| Read them with `TableToArrowTable` | 13.3 s |
+| Compare the roads with a full copy, row by row | 14.4 s |
+
+So the record is a table with compressed columns (`snapshot.py`), made from one read of the roads.
+
 The insert cursor "projects automatically" when a geometry's spatial reference differs from the
 feature class
 ([InsertCursor](https://pro.arcgis.com/en/pro-app/latest/arcpy/data-access/insertcursor-class.htm)),

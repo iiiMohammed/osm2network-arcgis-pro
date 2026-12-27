@@ -5,7 +5,7 @@ import struct
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-TYPES = {"TEXT": "String", "LONG": "Integer", "SHORT": "SmallInteger", "DOUBLE": "Double", "DATE": "Date"}
+TYPES = {"TEXT": "String", "LONG": "Integer", "SHORT": "SmallInteger", "DOUBLE": "Double", "DATE": "Date", "BLOB": "Blob"}
 SR = SimpleNamespace(name="UTM", factoryCode=1, type="Projected", exportToString=lambda: "UTM")
 
 
@@ -111,12 +111,15 @@ def connect(api):
         setattr(api.da, name, cursor)
     tools = api.management
     tools.CopyFeatures, tools.Delete, tools.AddFields, tools.CreateFeatureclass = copy, delete, add_fields, create
+    tools.CreateTable = create
     tools.CreateFeatureDataset = lambda gdb, name, _: tables.update({os.path.join(gdb, name): None})
     tools.TruncateTable = lambda path: tables[path].rows.clear()
     tools.GetCount = lambda path: [str(len(tables[path].rows))]
     api.ListFields, api.Exists = fields, tables.__contains__
     api.FromWKB = lambda data, _: bytes(data)
+    api.AsShape = lambda data, _: SimpleNamespace(projectAs=lambda __: SimpleNamespace(WKB=wkb(data["paths"][0])))
     api.Describe = lambda path: SimpleNamespace(
+        DSID=1 + sorted(n for n in tables if isinstance(n, str)).index(path),
         dataType="FeatureDataset" if tables.get(path) is None else "FeatureClass", spatialReference=SR, OIDFieldName="OBJECTID",
         shapeFieldName="Shape")
     api.EnvManager = MagicMock()

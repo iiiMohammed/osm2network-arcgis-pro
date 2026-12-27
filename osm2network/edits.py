@@ -117,7 +117,7 @@ def _key(change):
 
 
 def from_marked(key, length, fields, values):
-    """The values of a street with keep_edit in a network that has no original copy, as edits without an original."""
+    """The values of a street with keep_edit in a network that has no record of the original, as edits without an original."""
     skip = {*KEYS, "length_m", "f_elev", "t_elev"}     # the tool measures and assigns these
     return [C.Change(C.VALUE, key, f, None, C.text(v), None, length) for f, v in zip(fields, values)
             if f not in skip and v not in (None, "")]
@@ -279,9 +279,9 @@ def _identity(change):
 class Edits(object):
     """The edits found in the roads together with those of earlier runs, and where they go.
 
-    found: changes between the roads and their original copy
+    found: changes between the roads and their record
     rows: (ObjectID, change, state) of the layer of edits
-    everything: the roads or their copy are gone, so the layer of edits is the only record left
+    everything: the roads or their record are gone, so the layer of edits is the only record left
     """
 
     def __init__(self, found, rows=(), everything=False):
@@ -302,7 +302,7 @@ class Edits(object):
         self.changes = list(found) + [change for _, change in again]
         self._oids = [None] * len(found) + [oid for oid, _ in again]
         self.edges, self.edits, self.original, self.removed, self.extra = [], [], {}, [], {}
-        self.own, self.mark = [], None      # the user's own fields, and the state of the roads that were read
+        self.own, self.recorded = [], not everything        # own: the fields that the user added
 
     def apply(self, edges, ways, profile=rules.DEFAULT_PROFILE):
         edges, self.edits, self.original, self.removed, self.extra = apply(edges, ways, self.changes, profile)

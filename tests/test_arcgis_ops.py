@@ -254,7 +254,8 @@ def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(),
 
 def _import(ops, monkeypatch, **options):
     monkeypatch.setattr(ops, "_read_all", MagicMock(return_value=([], [], [5.0], [52.0], [], [], {})))
-    for name in ("_make_edges", "_ensure_gdb", "_insert_edges", "_load_extras", "_create_signposts", "_write_signposts"):
+    for name in ("_make_edges", "_ensure_gdb", "_insert_edges", "_load_extras", "_create_signposts", "_write_signposts",
+                 "_save_originals", "_finish_edits"):
         monkeypatch.setattr(ops, name, MagicMock(return_value=[]))
     monkeypatch.setattr(ops.E, "build_turns", MagicMock(return_value=[]))
     monkeypatch.setattr(ops.G, "build", MagicMock(return_value=[]))
@@ -1327,9 +1328,8 @@ def test_edits_are_saved_before_anything_is_deleted(ops, monkeypatch):
     steps = MagicMock()
     ops.arcpy.management.Delete = steps.delete
     monkeypatch.setattr(ops, "_save_edits", steps.save)
-    monkeypatch.setattr(ops, "_save_originals", steps.originals)
     _import(ops, monkeypatch)
-    assert [c[0] for c in steps.method_calls] == ["save", "delete", "delete", "originals"]
+    assert [c[0] for c in steps.method_calls] == ["save", "delete", "delete"]
     steps.save.side_effect = RuntimeError("disk full")
     steps.delete.reset_mock()
     with pytest.raises(RuntimeError, match="disk full"):
@@ -1337,14 +1337,15 @@ def test_edits_are_saved_before_anything_is_deleted(ops, monkeypatch):
     steps.delete.assert_not_called()
 
 
-def test_the_copies_go_with_the_roads_and_a_layer_of_the_user_does_not(ops, monkeypatch):
-    copy = ("osm_id", ops.ORIGINAL_MARK)
+def test_the_record_of_the_roads_goes_before_them(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
     monkeypatch.setattr(ops, "_save_edits", MagicMock())
-    _dataset(ops, monkeypatch, {"Mine": ("name",), "Roads_Original": copy})
-    assert "x.gdb/OSM/Roads_Original" in _import(ops, monkeypatch)[0]
+    monkeypatch.setattr(ops, "_find_edits", MagicMock())
+    monkeypatch.setattr(ops, "_originals", lambda _: ["x.gdb/Roads_Original"])
+    assert _import(ops, monkeypatch)[0][0] == "x.gdb/Roads_Original"
 
 
-@pytest.mark.parametrize("name", ["Roads_Edits", "Roads_Original", "Roads_Turns_Original"])
+@pytest.mark.parametrize("name", ["Roads_Edits", "Roads_Original"])
 def test_other_data_with_a_name_for_the_edits_stops_the_tool(ops, monkeypatch, name):
     _dataset(ops, monkeypatch, root=[name])
     with pytest.raises(RuntimeError, match=name):

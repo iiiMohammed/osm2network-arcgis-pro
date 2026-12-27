@@ -587,8 +587,8 @@ can review it, or reuse it with Esri's **Create Network Dataset From Template** 
 The toolbox writes `Roads`, `Roads_Barriers` and `Roads_Turns` again each time you create the network with **Overwrite
 Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geodatabase it keeps what you edited in the roads:
 
-- Beside each layer is a copy of what the toolbox wrote, for example `Roads_Original`. The network does not use the copies.
-  Do not edit or delete them: the tool compares the roads with them to find your edits.
+- The table `Roads_Original` at the root of the geodatabase is a compressed record of what the toolbox wrote. Do not edit or
+  delete it: the tool compares the roads with it to find your edits.
 - Changed values, deleted streets and the values in fields that you added go into the new roads, before the tool looks for
   the largest connected network and builds the turns. The other values of a street still follow OpenStreetMap.
 - The tool finds a street by its OSM way and the OSM nodes at its ends. So it also finds one that OpenStreetMap has cut,
@@ -599,6 +599,8 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
   barrier or turn layer is saved whole, with `_Edited_` and the time in its name.
 - A street that ArcGIS Pro only cut in two, where you [snapped a new street to
   it](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/network-dataset-street-editing.html), is not an edit.
+
+Save your edits and close the map before you run a tool: an edit that you save while it runs can be missed.
 
 All edits are in the layer `Roads_Edits` at the root of the geodatabase. `field`, `original` and `mine` name the edited field
 and hold both values. New and deleted streets have all their values in one text. The field `state` says what became of the edit:
@@ -614,7 +616,7 @@ and hold both values. New and deleted streets have all their values in one text.
 To take an edit back, type the old value in `Roads` again. To keep your values without a review when OpenStreetMap changes the
 same field, set `keep_edit` to 1 on the street in `Roads`.
 
-A network from an earlier version has no copies, so nobody can tell its edits from OpenStreetMap values. The first time, the
+A network from an earlier version has no such record, so nobody can tell its edits from OpenStreetMap values. The first time, the
 tool saves its old layers whole, with `_Before_` and the time in their names. To keep streets that you edited in such a network,
 add a short integer field `keep_edit` to its `Roads` first and set it to 1 on them: they keep all their values. This needs a network
 that has the fields `from_node`, `to_node` and `way_pos`. **Create upgraded copy** puts the edits of the roads into the copy and leaves the
