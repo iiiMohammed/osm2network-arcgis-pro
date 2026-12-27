@@ -2193,8 +2193,8 @@ def output_problem(path, validating=False, geodatabase_only=False):
                               and about.workspaceType in ("LocalDatabase", "RemoteDatabase"))
     if geodatabase_only:
         if in_dataset and any(names for *_, names in arcpy.da.Walk(folder, datatype="NetworkDataset")):
-            return ("Save the result outside the feature dataset of a network, which is replaced when the network is "
-                    "created again.")
+            return ("Save the result outside the feature dataset of a network: a layer in it can stop the network from "
+                    "being created again.")
         if not database:
             return "Save the result in a geodatabase. A shapefile or GeoPackage does not work here: %s" % path
     if not database:        # a name without its extension becomes a shapefile, whose attributes are a dBASE table
@@ -3868,17 +3868,20 @@ def _fill_traffic_join(nd, roads):
         with arcpy.da.UpdateCursor(join, ["OID@"]) as cur:
             for _ in cur:
                 cur.deleteRow()
-        source_fields = ["OID@", "car_ok", "oneway", "car_min", "SHAPE@LENGTH", "highway"]
+        source_fields = ["OID@", "car_ok", "oneway", "car_min", "SHAPE@", "highway"]
         names = {f.name.lower() for f in arcpy.ListFields(roads)}
         if {"ft_delay", "tf_delay"} <= names:
             source_fields.extend(["ft_delay", "tf_delay"])
         with arcpy.da.SearchCursor(roads, source_fields) as src, \
                 arcpy.da.InsertCursor(join, fields) as cur:
-            for oid, ok, ow, minutes, meters, highway, *delays in src:
-                if ok != 1 or not minutes or not meters or highway == "ferry":
+            for oid, ok, ow, minutes, shape, highway, *delays in src:
+                if ok != 1 or not minutes or not shape or highway == "ferry":
                     continue
-                # the evaluator divides the Length attribute (shape length, meters) by this speed,
-                # so use the same length: free flow then equals DriveTime exactly
+                # the evaluator divides the Length attribute by this speed, so use the same length: free flow then
+                # equals DriveTime. Length is on the ellipsoid; SHAPE@LENGTH is not (0.611 of it in Web Mercator at 52 N).
+                meters = shape.getLength("PRESERVE_SHAPE", "METERS")
+                if not meters:
+                    continue
                 for direction, start, end, delay in (("FT", 0.0, 1.0, delays[0] if delays else 0),
                                                       ("TF", 1.0, 0.0, delays[1] if delays else 0)):
                     if ow in (direction, "B"):

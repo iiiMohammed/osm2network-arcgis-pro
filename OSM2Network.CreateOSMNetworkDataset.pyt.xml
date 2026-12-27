@@ -29,7 +29,7 @@
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The name of the network dataset. Default: OSM_ND.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="spatial_reference" displayname="Coordinate System" type="Optional" direction="Input" datatype="Spatial Reference" expression="{spatial_reference}">
-        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The projected coordinate system of the feature dataset. Leave it empty to use the UTM zone at the center of the data, which gives correct lengths in meters.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
+        <dialogReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;The projected coordinate system of the feature dataset. Leave it empty to use the UTM zone at the center of the data, which gives correct lengths in meters. When the feature dataset holds your own layers, the roads take its coordinate system.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</dialogReference>
         <pythonReference>&lt;DIV STYLE="text-align:Left;"&gt;&lt;DIV&gt;&lt;P&gt;&lt;SPAN&gt;Spatial reference. None (default) picks the UTM zone at the center of the data.&lt;/SPAN&gt;&lt;/P&gt;&lt;/DIV&gt;&lt;/DIV&gt;</pythonReference>
       </param>
       <param name="overwrite" displayname="Overwrite Existing Feature Dataset" type="Optional" direction="Input" datatype="Boolean" expression="{overwrite}">

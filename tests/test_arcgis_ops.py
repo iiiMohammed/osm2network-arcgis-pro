@@ -47,12 +47,17 @@ def test_link_checks_the_entire_turn_but_ignores_unused_slots(ops):
     assert "2 of 4" in api.AddWarning.call_args.args[0]
 
 
+def _line(meters):
+    """A road that is longer in its coordinate system than on the ground."""
+    return SimpleNamespace(length=9 * meters, getLength=lambda method, unit: {("PRESERVE_SHAPE", "METERS"): meters}[method, unit])
+
+
 def test_traffic_join_keeps_ferry_times_fixed(ops, monkeypatch):
     api = ops.arcpy
     monkeypatch.setattr(ops, "_edge_fcid", lambda _: 9)
     api.da.SearchCursor.return_value.__enter__.return_value = [
-        (11, 1, "B", 7, 300, "ferry"),
-        (12, 1, "B", 2, 500, "secondary"),
+        (11, 1, "B", 7, _line(300), "ferry"),
+        (12, 1, "B", 2, _line(500), "secondary"),
     ]
     assert ops._fill_traffic_join("nd", "roads") == 2
     cursor = api.da.InsertCursor.return_value.__enter__.return_value
@@ -418,7 +423,7 @@ def test_profile_join_uses_directional_approach_time(ops, monkeypatch):
     api = ops.arcpy
     monkeypatch.setattr(ops, "_edge_fcid", lambda _: 8)
     api.ListFields.return_value = [SimpleNamespace(name=name) for name in ("FT_DELAY", "TF_DELAY")]
-    api.da.SearchCursor.return_value.__enter__.return_value = [(4, 1, "B", 1, 500, "primary", 30, 0)]
+    api.da.SearchCursor.return_value.__enter__.return_value = [(4, 1, "B", 1, _line(500), "primary", 30, 0)]
     assert ops._fill_traffic_join("nd", "roads") == 2
     cursor = api.da.InsertCursor.return_value.__enter__.return_value
     assert [row.args[0][:5] for row in cursor.insertRow.call_args_list] == [
