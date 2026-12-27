@@ -595,6 +595,8 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
   joined to another street, drawn the other way around or given another way id, also when only a part of it got another id.
 - A car speed that you change in `car_kph` also changes `car_min`, which the network reads, unless you edited `car_min`
   yourself. A new `name` also changes `name_ar` and `name_en` where these only repeat the name.
+- A time that you typed (`car_min`, `walk_min`, `bike_min`) is kept as a speed. When OpenStreetMap changes the length of the street,
+  the time and `mine` change with it.
 - When you open a street for another direction or mode, the tool computes its time. It does not add the delay of a signal or
   sign that OpenStreetMap gives for that direction only: type it in `ft_delay` or `tf_delay`.
 - New streets, moved lines and values on a piece of a street that you cut are saved but not put back yet. A value that all
@@ -627,7 +629,7 @@ and hold both values. New and deleted streets have all their values in one text.
 | `now in OSM too` | OpenStreetMap has your value now, and the street follows it from here on | Nothing |
 | `in the network, but OSM changed it too` | Your value won. `osm_now` holds the other one | Compare them. Delete the row to keep yours, or type the value of `osm_now` in the roads |
 | `changed again by the tool` | A later step replaced your value. For example, a street that you opened for cars is not connected to the largest car network | Connect the street in OpenStreetMap, or turn off **Keep Only the Largest Connected Network** |
-| `the run did not finish` | The tool stopped before the new network was complete | Run it again before you edit more. If that fails, the old layers are damaged: delete the feature dataset and all other layers of the toolbox except `Roads_Edits` and `Roads_Original`, and create the network again. Your edits come back from these two |
+| `the run did not finish` | The tool stopped before the new network was complete | Run it again before you edit more. If that fails, the old layers are damaged and ArcGIS Pro can refuse to delete them. Make a new file geodatabase, copy `Roads_Edits`, `Roads_Original` and your own layers into it, and create the network there. Your edits come back from the first two |
 | `not in the network` | The street is gone from the file, or the edit cannot be put back yet | The tool tries again in each run. Delete the row to give the edit up |
 
 To take an edit back, type the old value in `Roads` again. To take a deletion back, delete its row in `Roads_Edits`: the next
