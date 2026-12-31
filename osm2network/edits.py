@@ -4,6 +4,7 @@ An edit is a changes.Change. It belongs to the stretch of a way between two OSM 
 when the way was cut, joined to another one, turned around or got another id. In a year 0.3% to 3.3% of the segments of
 Khobar, Riyadh and Berlin were cut and about 1% were under another way id (Geofabrik extracts of 2026-01-01 and 2026-12-25).
 """
+import json
 import math
 from collections import Counter, defaultdict
 from itertools import zip_longest
@@ -253,7 +254,7 @@ def from_marked(key, length, fields, values, shape=None, saved=None):
 
 
 def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=None, near=C.TOLERANCE,
-          ends=None):
+          ends=None, drawn=()):
     """Change the edges as the user did. Returns (edges, edits, original, removed, extra).
 
     oids: for each change its row in the layer of edits, or None when it was found in the roads now. That one wins.
@@ -261,6 +262,7 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=N
         cannot go to a way with another id
     ends: gives the first and last (lon, lat) of a change, or None
     near: C.TOLERANCE in the units of the lines
+    drawn: ids of the ways of drawn streets
     edits: one for each edge and field, and one for each change that is not or not completely in the network
     original: {id of edge: {field: OSM value}} of the edited fields, for the copy that shows the edits next time
     removed: edges of deleted streets
@@ -279,7 +281,7 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=N
                 and min(_key(c)[:3]) < 0} if ends else {}
     found = {key: _same_place(key, place, lengths.get(key), numbered.get(key) and ends(numbered[key]))
              for key, place in found.items()}
-    covered = _covered(changes, near)
+    covered = _covered([c for c in changes if c.kind != C.DELETED or not _key(c) or _key(c)[0] not in drawn], near)
     by_field = defaultdict(list)        # (edge, field or None for a deleted street) -> edits
     edge_of, places = {}, defaultdict(list)
     for edit in edits:
@@ -535,7 +537,8 @@ class Edits(object):
             if state == CHECK:
                 self._flagged.add(me)
             # what is in the network is found there, unless the user took it back
-            wanted = (state in (None, OPEN, OVERRULED) or state == SAME and me[1] in self._keep
+            # a drawn street is only here: the record has it as a street of the toolbox
+            wanted = (change.kind == C.ADDED or state in (None, OPEN, OVERRULED) or state == SAME and me[1] in self._keep
                       or everything and state != SAME)
             if wanted and me not in now and me not in seen:
                 seen.add(me)
@@ -551,14 +554,30 @@ class Edits(object):
         self.before, self.near, self.ends = None, C.TOLERANCE, None      # see apply
         self.reference = None       # the coordinate system of the lines
         self.definitions = {}       # {lower-case name: definition} of the user's fields that edits of earlier runs have
+        self.lines, self.drawn = [], {}     # see drawn_lines and drawn.add
+        self.degrees = None         # gives a line in WGS 84
         self.unsaved = []           # fields of the user with values that cannot be put back
 
     def apply(self, edges, ways, profile=rules.DEFAULT_PROFILE):
-        edges, self.edits, self.original, self.removed, self.extra = apply(edges, ways, self.changes, profile, self._oids,
-                                                                                    self.before, self.near, self.ends)
+        edges, self.edits, self.original, self.removed, self.extra = apply(
+            edges, ways, self.changes, profile, self._oids, self.before, self.near, self.ends, self.drawn)
+        kept = {id(self.lines[n][0]) for n in self.drawn.values()}
+        for edit in self.edits:
+            if id(edit.change) in kept:
+                edit.state = KEPT
+        for e in edges:
+            if e.values[0] in self.drawn:
+                own = json.loads(self.lines[self.drawn[e.values[0]]][2])
+                self.extra[id(e)] = {**{name: C.text(v) for name, v in own.items() if name.lower() not in E.FIELD_NAMES},
+                                     **self.extra.get(id(e), {})}
         self.old_rows += sorted({oid for oid in self._oids if oid is not None} - {edit.oid for edit in self.edits})
         self.edges = edges
         return edges
+
+    def drawn_lines(self):
+        """[(change, line, values as JSON)] of the streets that the user drew."""
+        return [(c, line, c.mine) for c in self.changes if c.kind == C.ADDED and c.shape
+                for line in C.parts(self.degrees(c.shape)) if len(line) > 1]
 
     def verify(self):
         verify(self.edits, self.original)

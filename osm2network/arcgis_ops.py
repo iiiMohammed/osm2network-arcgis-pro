@@ -23,6 +23,7 @@ import arcpy
 import numpy as np
 
 from . import changes as C
+from . import drawn
 from . import edits as D
 from . import edges as E
 from . import fieldmap as F
@@ -347,6 +348,11 @@ def _make_edges(ways, ids, lons, lats, keep_connected, barriers=None, profile=ru
     _progress("Splitting ways at intersections and computing travel times")
     density_mode = ("on" if urban_density else "off") if rules.uses_density(profile) else "not used"
     _msg("Car speed profile: %s, urban density speeds: %s" % (profile, density_mode))
+    lines = edits.drawn_lines() if edits else []
+    if lines:
+        _progress("Putting the streets that you drew into the OSM data")
+        ways[:], ids, lons, lats, edits.drawn = drawn.add(ways, ids, lons, lats, [line[1:] for line in lines])
+        edits.lines = lines
     edge_list = list(E.build_edges(ways, ids, lons, lats, profile=profile, barriers=barriers,
                                    urban_density=urban_density))
     if edits:
@@ -690,6 +696,7 @@ def _find_edits(roads):
         line = arcpy.FromWKB(bytearray(change.shape), reference).projectAs(arcpy.SpatialReference(4326))
         return tuple((point.X, point.Y) for point in (line.firstPoint, line.lastPoint))
     edits.ends = ends
+    edits.degrees = lambda shape: arcpy.FromWKB(bytearray(shape), reference).projectAs(arcpy.SpatialReference(4326)).WKB
     return edits
 
 
@@ -899,6 +906,10 @@ def _finish_edits(roads, edits):
 
 def _warn_states(edits, where):
     count = edits.counts()
+    moved = sum(edit.change.kind == C.SHAPE for edit in edits.edits)
+    if moved:
+        arcpy.AddWarning("%d streets whose line you moved have the line of OpenStreetMap again. %s Your lines are kept there. To "
+                         "keep a street in its new place, delete it and draw it again." % (moved, where))
     if count[D.OPEN] or count[D.CHECK] or count[D.OVERRULED]:
         arcpy.AddWarning("%s Of your edits, %d are not in the network, %d are on streets that OSM changed too, and %d were "
                          "changed again by the tool." % (where, count[D.OPEN], count[D.CHECK], count[D.OVERRULED]))
@@ -998,7 +1009,7 @@ def _write_extras(b_fc, t_fc, barriers, turns, spatial_ref):
 def _read_all(osm_file, profile=rules.DEFAULT_PROFILE):
     """Ways, nodes, barriers (and traffic control), turn restrictions and exit numbers of an OSM file."""
     _progress("Reading OSM ways and nodes")
-    ways, ids, lons, lats = E.read_osm(osm_file, log=_msg)
+    ways, ids, lons, lats = E.read_osm(osm_file, log=_msg, extra_tags=M.WAY_TAGS)
     if not ways or not len(ids):
         raise arcpy.ExecuteError("No routable roads found in " + osm_file)
     _progress("Reading barriers, traffic signals, crossings and turn restrictions")

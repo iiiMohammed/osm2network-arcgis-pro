@@ -9,8 +9,8 @@ All notable changes are listed here. The format follows
 ### Added
 - **Create**, **Import** and **Update** keep the edits that you made by hand in the roads. Changed values, deleted streets
   and fields that you added go into the new roads, also when OpenStreetMap has cut, joined or turned the street. The layer
-  `Roads_Edits` lists every edit and what became of it, and marks the ones where OpenStreetMap changed the same value. New
-  streets and moved lines are saved there and not put back yet. See
+  `Roads_Edits` lists every edit and what became of it, and marks the ones where OpenStreetMap changed the same value. Streets
+  that you drew are connected again with the method of Merge Streets With OSM. Moved lines are only listed. See
   [Your own edits](docs/user-guide.md#your-own-edits). File geodatabases only.
 - **Save Test Routes** and **Compare Test Routes** solve the same trips before and after an update. They show
   which trips broke, became slower or faster, take another way or end at another street, and the places that

@@ -26,7 +26,8 @@ class Line(bytes):
     def projectAs(self, _):
         (*_, count), size = struct.unpack("<BII", self[:9]), 16
         ends = (struct.unpack_from("<dd", self, 9 + size * k) for k in (0, count - 1))
-        return SimpleNamespace(**{name: SimpleNamespace(X=x, Y=y) for name, (x, y) in zip(("firstPoint", "lastPoint"), ends)})
+        return SimpleNamespace(WKB=bytes(self), **{
+            name: SimpleNamespace(X=x, Y=y) for name, (x, y) in zip(("firstPoint", "lastPoint"), ends)})
 
 
 class Table(object):
