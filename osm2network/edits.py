@@ -121,7 +121,11 @@ class _Finder(object):
         for part in range(len(self.places.get(way, ()))):
             for start, _, e in self.edges[way, part]:
                 if start == pos and e.ends == (first, last):
-                    return [e], False, False
+                    refs = self.places[way][part]
+                    # after OSM turned a ring, its other side can have the key of the edited one
+                    other = (self._on((way, part), first, last, length) if length and not _as_long([e], length)
+                             and max(refs.count(first), refs.count(last)) > 1 else None)
+                    return other or ([e], False, False)
         both = self.by_node[first] & self.by_node[last]
         own = [place for place in both if place[0] == way]
         if own:

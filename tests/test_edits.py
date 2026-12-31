@@ -533,3 +533,17 @@ def test_a_conflict_stays_flagged_when_osm_cuts_the_street():
     edits.apply(*network(CUT))
     edits.verify()
     assert [e.state for e in edits.edits] == [D.CHECK, D.CHECK]
+
+
+def test_an_edit_on_a_side_of_a_ring_stays_there_when_osm_turns_the_ring():
+    # sides 1-2-3 and 3-7-6-5-1
+    old = [(10, None, [1, 2, 3, 7, 6, 5, 1]), (21, {"highway": "service"}, [1, 8]), (24, {"highway": "service"}, [3, 4])]
+    new = [(10, None, [1, 5, 6, 7, 3, 2, 1]), *old[1:]]
+    edges, _ = network(old)
+    was = rows(edges)
+    side = min((e for e in edges if e.values[0] == 10), key=lambda e: e.values[AT["length_m"]])
+    now = [(k, s, tuple("Mine" if edges[i] is side and n == "name" else v for n, v in zip(E.FIELD_NAMES, row)))
+           for i, (k, s, row) in enumerate(was)]
+    out = run(old, new, C.find(was, now, E.FIELD_NAMES))[0]
+    mine, = (e for e in out if e.values[AT["name"]] == "Mine")
+    assert set(mine.coords) == set(side.coords)
