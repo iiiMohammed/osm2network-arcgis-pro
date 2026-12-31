@@ -88,7 +88,7 @@ and try to break it, from the repository root. The small extracts in `tests/data
    - the same with `check ... --gate`, after it: a trip that moved must be one you meant to move
 3. Try to break it: a truncated `.pbf`, an extract with no roads, a one-way loop, a turn restriction with a missing member, a street with no name. Stopping with a clear error is fine, a silently wrong network is not.
 4. **Package**: `python tools/build_zip.py <temp>` and check that your file is in the ZIP.
-5. **Tools and `arcgis_ops.py`** need ArcGIS Pro with Network Analyst: run `tests/arcgis/smoke_test.py`, then the changed tool from its dialog. Without ArcGIS Pro, say plainly in the pull request that this was not done. (This step as written: NOT RUN yet, it needs a free machine with ArcGIS Pro and Network Analyst.)
+5. **Tools and `arcgis_ops.py`** need ArcGIS Pro with Network Analyst: run `tests/arcgis/smoke_test.py`, then the changed tool from its dialog. Without ArcGIS Pro, say plainly in the pull request that this was not done. (Last run: 2026-12-27 in ArcGIS Pro 3.8, the test scripts only. NOT RUN: the tools from their dialogs, which need someone at the screen.)
 6. Say what you ran and what it showed, including what you did not run. If it did not start, give the error. Passing tests alone are not a check.
 
 If a step here is wrong or missing, fix this section in the same change.
