@@ -550,7 +550,7 @@ Only roads that a trip uses are watched. How the comparison works and how well i
 
 **Refresh existing network** removes the network while it writes the new roads. If the run is stopped in that time (ArcGIS
 Pro is closed or the computer restarts), the network is missing and the roads can be incomplete. In a file geodatabase
-the network definition is then in `<geodatabase>_<network>_recovery.xml` beside the geodatabase. Run
+the network definition is then in `<geodatabase>.gdb_<network>_recovery.xml` beside the geodatabase. Run
 [Create Network Dataset From Template](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/create-network-dataset-from-template.htm)
 with that file and the feature dataset, then run the update again. The file is deleted when an update or a new network
 succeeds.

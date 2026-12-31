@@ -221,15 +221,15 @@ def test_a_stopped_update_leaves_a_way_back(ops, tmp_path):
     ops.arcpy.Exists.side_effect = lambda path: path != nd
     text = ops.missing_network(nd)
     assert text.index("copy the layers") < text.index("Overwrite")      # a failed Overwrite can make them unreadable
-    (tmp_path / "x_OSM_ND_recovery.xml").write_text("a file of the user")
+    (tmp_path / "x.gdb_OSM_ND_recovery.xml").write_text("a file of the user")
     ops._drop_recovery(nd)
-    assert "recovery.xml" not in ops.missing_network(nd) and (tmp_path / "x_OSM_ND_recovery.xml").exists()
-    (tmp_path / "x_OSM_ND_recovery.xml").write_text("<EvaluatedNetworkAttributes/>")
-    assert "x_OSM_ND_recovery.xml" in ops.missing_network(nd)
-    with pytest.raises(RuntimeError, match="x_OSM_ND_recovery.xml"):
+    assert "recovery.xml" not in ops.missing_network(nd) and (tmp_path / "x.gdb_OSM_ND_recovery.xml").exists()
+    (tmp_path / "x.gdb_OSM_ND_recovery.xml").write_text("<EvaluatedNetworkAttributes/>")
+    assert "x.gdb_OSM_ND_recovery.xml" in ops.missing_network(nd)
+    with pytest.raises(RuntimeError, match="x.gdb_OSM_ND_recovery.xml"):
         ops.update_network(nd, "new.osm")
     ops._drop_recovery(nd)
-    assert not (tmp_path / "x_OSM_ND_recovery.xml").exists()
+    assert not (tmp_path / "x.gdb_OSM_ND_recovery.xml").exists()
     ops.arcpy.Exists.side_effect = lambda path: False
     assert ops.missing_network(nd) is None and ops.missing_network("Network layer") is None
 

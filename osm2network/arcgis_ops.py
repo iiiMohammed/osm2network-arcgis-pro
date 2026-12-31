@@ -1389,6 +1389,7 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
         recovery = None
         if not copy:
             recovery = _backup_network(folder, nd, sources, template, modes, zone, profiles, owned)
+            _drop_recovery(nd)      # from an earlier refresh; the backup replaces it
             _check_rebuild_locks(sources + _existing_signposts(roads), gdb, owns_traffic)
         try:
             if copy:
@@ -1413,9 +1414,7 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
             if profiles:
                 _fill_traffic_join(nd, roads)
             arcpy.na.CreateNetworkDatasetFromTemplate(new_xml, fds)
-            result = _build_replacement(nd, t_fc, enterprise, expected)
-            _drop_recovery(nd)          # it describes the network before the upgrade
-            return result
+            return _build_replacement(nd, t_fc, enterprise, expected)
         except Exception:
             if recovery:
                 arcpy.AddError("Check the current network and versioning before restarting services. "
@@ -1428,7 +1427,7 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
 def _recovery_file(nd):
     """Where an update keeps the template of a network in a file geodatabase while the network does not exist."""
     gdb = os.path.dirname(os.path.dirname(nd))
-    return os.path.join(os.path.dirname(gdb), "%s_%s_recovery.xml" % (os.path.splitext(os.path.basename(gdb))[0], _plain(nd)))
+    return os.path.join(os.path.dirname(gdb), "%s_%s_recovery.xml" % (os.path.basename(gdb), _plain(nd)))
 
 
 def _is_recovery(path):
