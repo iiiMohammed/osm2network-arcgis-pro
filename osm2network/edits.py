@@ -71,12 +71,13 @@ def _fits(change):
 
 class Edit(object):
     """One edit and what became of it."""
-    __slots__ = ("change", "state", "osm_now", "put", "oid", "fresh", "coords")
+    __slots__ = ("change", "state", "osm_now", "put", "oid", "fresh", "coords", "source")
 
     def __init__(self, change, oid=None, fresh=True):
         self.change, self.oid, self.fresh = change, oid, fresh
         self.state, self.osm_now, self.put = OPEN, None, []
-        self.coords = None      # the line of the edge in WGS 84, where the key is not the one of the edited street
+        self.coords = None      # the line of the edge in WGS 84, where the saved line does not fit it
+        self.source = change    # the edit that this one is a part of
 
     def on(self, e, original, mine):
         """The part of this edit on one edge. It has the key of the edge, so that the next run knows it again."""
@@ -85,8 +86,9 @@ class Edit(object):
         new = c._replace(key=key, original=original, mine=mine, length=e.values[_AT["length_m"]] if c.length else None)
         same = _identity(new) == _identity(c) and (original, mine) == (c.original, c.mine) and _close(new.length, c.length)
         part = Edit(new, self.oid if same else None, self.fresh)
-        if tuple(map(C.text, key)) != tuple(map(C.text, c.key)):
-            part.coords = e.coords
+        part.source = self.source
+        if tuple(map(C.text, key)) != tuple(map(C.text, c.key)) or key[1] == key[2]:
+            part.coords = e.coords      # only the line tells the direction of a street that ends where it begins
         return part
 
 
@@ -223,19 +225,13 @@ def _same_place(key, place, length, ends):
     return place if far <= 1 else None
 
 
-def _winding(points):
-    """Twice the area inside a closed line: positive when it runs anticlockwise."""
-    x0, y0 = points[0]
-    return sum((a[0] - x0) * (b[1] - y0) - (b[0] - x0) * (a[1] - y0) for a, b in zip(points, points[1:]))
-
-
 def _around(place, shape):
     """The place of a street that ends where it begins. Its nodes do not tell whether OpenStreetMap turned it, its line does."""
     edges, turned, longer = place
     old, new = [p for part in C.parts(shape) for p in part], [p for e in edges for p in e.coords]
     if longer or not old or any(a.coords[-1] != b.coords[0] for a, b in zip(edges, edges[1:])):
         return place
-    return edges, _winding(old) * _winding(new) < 0, longer
+    return edges, C.winding(old) * C.winding(new) < 0, longer
 
 
 def from_marked(key, length, fields, values, shape=None, saved=None):
@@ -279,9 +275,6 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=N
                 and min(_key(c)[:3]) < 0} if ends else {}
     found = {key: _same_place(key, place, lengths.get(key), numbered.get(key) and ends(numbered[key]))
              for key, place in found.items()}
-    loops = {_key(c): c.shape for c in by_age if c.kind in (C.VALUE, C.DELETED) and c.shape and _key(c)
-             and _key(c)[1] == _key(c)[2]}
-    found.update({key: _around(found[key], shape) for key, shape in loops.items() if found[key]})
     covered = _covered(changes, near)
     by_field = defaultdict(list)        # (edge, field or None for a deleted street) -> edits
     edge_of, places = {}, defaultdict(list)
@@ -290,6 +283,8 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=N
         place = None
         if c.kind == C.DELETED and id(c) not in covered or c.kind == C.VALUE and _fits(c):
             place = found.get(_key(c))
+            if place and c.shape and _key(c)[1] == _key(c)[2]:
+                place = _around(place, c.shape)
         for e in place[0] if place else ():
             by_field[id(e), c.field].append((edit, place))
             places[id(edit)].append((id(e), c.field))
@@ -564,7 +559,7 @@ class Edits(object):
     def verify(self):
         verify(self.edits, self.original)
         for edit in self.edits:
-            me = _identity(edit.change)
+            me = _identity(edit.source)
             # still not looked at: the user deletes the row after a look
             if edit.state == KEPT and me in self._flagged and me[1] not in self._keep:
                 edit.state = CHECK

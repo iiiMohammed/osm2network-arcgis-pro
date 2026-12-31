@@ -511,3 +511,25 @@ def test_a_loop_that_osm_turned_keeps_the_direction_of_the_user_on_the_ground(cu
     for refs, oneway in (([1, 2, 3, 7, 1], "FT"), ([1, 7, 3, 2, 1], "TF")):
         edges = run(STREET, [(10, None, refs), side, *cut], changes)[0]
         assert set(value(edges, "oneway")) == {oneway}
+
+
+def test_an_older_edit_of_a_turned_loop_is_judged_by_its_own_line():
+    side = (21, {"highway": "service"}, [1, 5])
+    old = network([(10, None, [1, 2, 3, 7, 1]), side])[0]
+    line, back = (meters(*(NODES[n] for n in refs)) for refs in ([1, 2, 3, 7, 1], [1, 7, 3, 2, 1]))
+    delay, way = edited(old, oneway="FT", ft_delay=9.0)[::-1]
+    assert (delay.field, way.field) == ("ft_delay", "oneway")
+    edges, ways = network([(10, None, [1, 7, 3, 2, 1]), side])
+    out = D.apply(edges, ways, [way._replace(shape=back, mine="TF"), delay._replace(shape=line)], oids=[None, 1])
+    assert value(out[0], "oneway") == ["TF"] and value(out[0], "ft_delay") == [0.0]
+    assert {e.change.field: e.state for e in out[1]} == {"oneway": D.KEPT, "ft_delay": D.OPEN}
+    # the next run without the roads has only the new line
+    part, = (e for e in D.apply(*network([(10, None, [1, 7, 3, 2, 1]), side]), [way._replace(shape=line)])[1])
+    assert part.change.mine == "TF" and part.coords == network([(10, None, [1, 7, 3, 2, 1]), side])[0][0].coords
+
+
+def test_a_conflict_stays_flagged_when_osm_cuts_the_street():
+    edits = D.Edits([], [(1, change(10), D.CHECK)], everything=True)
+    edits.apply(*network(CUT))
+    edits.verify()
+    assert [e.state for e in edits.edits] == [D.CHECK, D.CHECK]

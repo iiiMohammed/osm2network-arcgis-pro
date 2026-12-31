@@ -652,7 +652,8 @@ def _find_edits(roads):
     elif exists and all(name in fields for name in (*D.KEYS, "length_m", D.KEEP_FIELD)):
         names, way_ends = list(fields), []
         listed = {}
-        for _, c, _ in rows:
+        stopped = any(state == D.PENDING for _, _, state in rows)
+        for _, c, _ in rows if stopped else ():
             if c.kind == C.VALUE and c.field:
                 listed.setdefault(tuple(map(C.text, c.key)), {})[c.field.lower()] = c
         shown = [name if name in E.FIELD_NAMES or name == D.KEEP_FIELD else fields[name].name for name in names]
@@ -665,7 +666,7 @@ def _find_edits(roads):
                 key = tuple(values[names.index(k)] for k in D.KEYS)
                 found += D.from_marked(key, values[names.index("length_m")], shown, values, bytes(shape or b""),
                                        listed.get(tuple(map(C.text, key))))
-        if not way_ends:        # emptied by a run that stopped: nothing is known about the old ways
+        if not way_ends or stopped:     # a run that stopped can have written a part of the roads: the old ways are unknown
             nodes = None
     lost = {f.name.lower() for f in unsaved}
     found = [c for c in found if (c.field or "").lower() not in lost]
@@ -845,7 +846,10 @@ def _write_own_fields(roads, edits, edge_list, oids):
     lost = [name for name in names if name.lower() not in have]
     if lost:        # the old roads were gone, for example after a run that was stopped
         domains = {domain.name for domain in arcpy.da.ListDomains(os.path.dirname(os.path.dirname(roads)))}
+        taken = {f.name.lower() for f in arcpy.ListFields(roads)}
         for name in lost:
+            if name.lower() in taken or arcpy.ValidateFieldName(name, roads) != name:
+                continue        # typed by hand in the layer of edits: the edit stays open
             field = json.loads(edits.definitions.get(name.lower()) or "null") or [name, "TEXT", name, 32000, "", ""]
             arcpy.management.AddFields(roads, [[*field[:5], field[5] if field[5] in domains else ""]])
         have = _value_fields(arcpy.Describe(roads))
@@ -861,6 +865,7 @@ def _write_own_fields(roads, edits, edge_list, oids):
     for edit in edits.edits:
         if (edit.change.field, edit.change.mine) in unfit:
             edit.state = D.OPEN
+    names = [name for name in names if name.lower() in have]
     with arcpy.da.UpdateCursor(roads, ["OID@"] + names) as cursor:
         for oid, *row in cursor:
             if oid in rows:

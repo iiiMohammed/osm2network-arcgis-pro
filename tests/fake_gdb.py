@@ -137,6 +137,7 @@ def connect(api):
     tools.TruncateTable = lambda path: tables[path].rows.clear()
     tools.GetCount = lambda path: [str(len(tables[path].rows))]
     api.ListFields, api.Exists = fields, tables.__contains__
+    api.ValidateFieldName = lambda name, _: name.replace(" ", "_")
     api.FromWKB = lambda data, _: Line(data)
     api.AsShape = lambda data, _: SimpleNamespace(projectAs=lambda __: Line(wkb(data["paths"][0])))
     api.Describe = lambda path: SimpleNamespace(

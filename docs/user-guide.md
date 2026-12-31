@@ -639,7 +639,8 @@ same field, set `keep_edit` to 1 on the street in `Roads`.
 A network from an earlier version has no such record, so nobody can tell its edits from OpenStreetMap values. The first time, the
 tool saves its old layers whole, with `_Before_` and the time in their names. To keep streets that you edited in such a network,
 add a short integer field `keep_edit` to its `Roads` first and set it to 1 on them: they keep all their values, also an empty
-name, number (`ref`) or posted speed (`maxspeed_kph`). This needs a network
+name, number (`ref`) or posted speed (`maxspeed_kph`). When you turned the line of such a street (Flip Line), change `oneway` as
+well: without a record the tool cannot see it. This needs a network
 that has the fields `from_node`, `to_node` and `way_pos`. In one without them the tool never keeps edits and saves the old
 layers each time: [upgrade it](#choose-an-update-action) first. **Create upgraded copy** puts the edits of the roads into the copy and leaves the
 original network as it is. In an enterprise geodatabase edits are not kept, and the tools warn about it: copy the

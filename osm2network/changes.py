@@ -160,9 +160,17 @@ _ALONG = {"FT": "TF", "TF": "FT"}
 _ENDS = {"ft_delay": "tf_delay", "tf_delay": "ft_delay", "f_elev": "t_elev", "t_elev": "f_elev"}
 
 
+def winding(points):
+    """Twice the area inside a closed line: positive when it runs anticlockwise."""
+    x0, y0 = points[0]
+    return sum((a[0] - x0) * (b[1] - y0) - (b[0] - x0) * (a[1] - y0) for a, b in zip(points, points[1:]))
+
+
 def _is_turned(old, new):
-    """Whether the ends of a changed line lie nearer to the other ends of the old one."""
+    """Whether the ends of a changed line lie nearer to the other ends of the old one. A closed line has only one end."""
     a, b = ([p for part in parts(line) for p in part] for line in (old, new))
+    if a and b and a[0] == a[-1] and b[0] == b[-1]:
+        return winding(a) * winding(b) < 0
     return bool(a and b) and (math.dist(a[0], b[-1]) + math.dist(a[-1], b[0])
                               < math.dist(a[0], b[0]) + math.dist(a[-1], b[-1]))
 

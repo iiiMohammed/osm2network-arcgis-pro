@@ -156,3 +156,9 @@ def test_many_edited_rows_without_a_key_are_compared_quickly():
     start = time.perf_counter()
     assert C.differ(old, new) and not C.differ(old, old[::-1])
     assert time.perf_counter() - start < 5
+
+
+def test_a_closed_line_that_was_turned_and_moved_has_another_direction():
+    ring = [(0, 0), (10, 0), (10, 10), (0, 0)]
+    old, new = wkb(ring), wkb([(0, 0), (10, 13), (10, 0), (0, 0)])
+    assert C._is_turned(old, new) and not C._is_turned(old, wkb([(0, 0), (10, 0), (10, 13), (0, 0)]))

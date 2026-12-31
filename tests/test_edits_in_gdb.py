@@ -573,3 +573,26 @@ def test_barriers_with_a_picture_are_saved(gdb):
     assert ops._layers_to_save(ROADS, ops._find_edits(ROADS)) == []
     gdb[points].rows[0]["photo"] = b"x"
     assert ops._layers_to_save(ROADS, ops._find_edits(ROADS)) == [(points, True)]
+
+
+def test_a_deletion_does_not_move_after_a_run_that_wrote_a_part_of_the_roads(gdb):
+    twice = [(10, None, [1, 4]), *SIDES, (11, {"highway": "residential"}, [1, 2, 3, 4])]
+    gdb["make"](twice)
+    gdb[ROADS].rows.remove(street(gdb)[0])
+    gdb["make"](twice)
+    gdb["ops"]._empty_originals(ROADS)
+    gdb[ROADS].rows.remove(street(gdb, 11)[0])
+    for row in gdb[SAVED].rows:
+        row["state"] = "the run did not finish"
+    gdb["make"](twice[1:])
+    assert len(street(gdb, 11)) == 1 and saved(gdb, "state") == [("not in the network",)]
+
+
+@pytest.mark.parametrize("field", ("car kph", "OBJECTID"))
+def test_a_wrong_field_typed_by_hand_does_not_stop_the_run(gdb, field):
+    gdb["make"](STREET)
+    street(gdb)[0]["name"] = "Mine"
+    gdb["make"](STREET)
+    gdb[SAVED].rows[0].update(field=field, state=None)
+    gdb["make"](STREET)
+    assert (field, "not in the network") in saved(gdb, "field", "state") and street(gdb)[0]["name"] == "Mine"
