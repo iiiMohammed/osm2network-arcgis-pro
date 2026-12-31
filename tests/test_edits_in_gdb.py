@@ -596,3 +596,20 @@ def test_a_wrong_field_typed_by_hand_does_not_stop_the_run(gdb, field):
     gdb[SAVED].rows[0].update(field=field, state=None)
     gdb["make"](STREET)
     assert (field, "not in the network") in saved(gdb, "field", "state") and street(gdb)[0]["name"] == "Mine"
+
+
+def test_a_processing_extent_elsewhere_does_not_hide_the_edits(gdb):
+    gdb["make"](STREET)
+    street(gdb)[0]["name"] = "Mine"
+    gdb["ops"].arcpy.management.GetCount = lambda _: ["0"]
+    gdb["make"](STREET)
+    assert street(gdb)[0]["name"] == "Mine" and saved(gdb, "mine", "state") == [("Mine", "in the network")]
+
+
+def test_field_names_in_capitals_are_the_fields_of_the_toolbox(gdb):
+    gdb["make"](STREET)
+    fields = gdb[ROADS].fields
+    fields.update({name: (name.upper(), *rest) for name, (_, *rest) in fields.items() if name in AT})
+    street(gdb)[0]["car_ok"] = 0
+    gdb["make"](STREET)
+    assert saved(gdb, "field", "mine") == [("car_ok", "0")] and street(gdb)[0]["car_min"] is None

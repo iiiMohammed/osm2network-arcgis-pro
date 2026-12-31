@@ -552,8 +552,8 @@ def _is_edited(layer, about, saved):
 
 def _changes(layer, about, saved):
     """(edits, keys of streets that were deleted before) in a layer since the toolbox recorded it. about: its description."""
-    # the user can have added keep_edit in capitals
-    names = [name if name == D.KEEP_FIELD else f.name for name, f in _value_fields(about).items()]
+    # the names can be in capitals, for example after a copy from an enterprise geodatabase
+    names = [name if name == D.KEEP_FIELD or name in E.FIELD_NAMES else f.name for name, f in _value_fields(about).items()]
     lower = [name.lower() for name in names]
     keys = [lower.index(name) for name in D.KEYS if name in lower]
     old, new = Q.differences(saved, lower, _rows(layer, names))
@@ -643,7 +643,7 @@ def _find_edits(roads):
 
             def nodes():
                 return _nodes_by_way(row for data in blocks for row in Q.Block(data).columns(D.KEYS[:3]))
-        if recorded and not int(arcpy.management.GetCount(roads)[0]):
+        if recorded and next(_rows(roads, []), None) is None:       # Get Count sees only the processing extent
             # nobody deletes every street one by one: the roads were emptied to load them again
             _msg("%s is empty, so all streets come from OpenStreetMap again, with the edits in %s" % (roads, path))
             exists, recorded = False, None
