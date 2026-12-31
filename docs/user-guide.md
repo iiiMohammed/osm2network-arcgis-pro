@@ -599,22 +599,18 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
   the time and `mine` change with it.
 - When you open a street for another direction or mode, the tool computes its time. It does not add the delay of a signal or
   sign that OpenStreetMap gives for that direction only: type it in `ft_delay` or `tf_delay`.
-- Streets that you draw in `Roads` go into each new network with the method of [Merge Streets With OSM](merge-your-streets.md). Give
-  them at least a class (`highway`), for example `residential`: one without a class is only listed. The tool connects them to the streets
-  that they meet, also between two junctions, so one street can become several. It leaves out what runs along a street
-  that OpenStreetMap has, up to about 15 m beside it. Your access, direction, speed, names and own fields come along; the times are
-  computed. The street returns until you delete its `added` row in `Roads_Edits` or the street itself in `Roads`. For many
-  streets, keep them in a layer of your own and run Merge Streets With OSM. The tool cannot put drawn streets into a file that
-  this tool has made: they are only listed then.
-- Moved lines are not put back. The street has the line of OpenStreetMap again, and `Roads_Edits` keeps yours. To keep a street in a new
-  place, delete it and draw it again.
+- Streets that you draw in `Roads` are not put back. The tool saves them with their values in a layer of their own, with `_Drawn_` and the
+  time in its name. Run [Merge Streets With OSM](merge-your-streets.md) on it and update the network with the new OSM file: that tool
+  connects them to the streets that they meet. Do the same with each newer OSM file. Better, keep such streets in a layer of
+  your own from the start.
+- Moved lines are not put back. The street has the line of OpenStreetMap again, and `Roads_Edits` keeps yours.
 - Values on a piece of a street that you cut are saved but not put back. A value that all
   pieces have counts for the whole street. When OpenStreetMap has cut a street, a delay or ferry time that you gave to the
   whole street is not put back, because nobody knows which piece it belongs to. An edited
   barrier or turn layer is saved whole, with `_Edited_` and the time in its name.
 - A street that you deleted stays in the network while lines that you drew or changed lead from one of its ends to the other,
   up to 10 m beside them (less for a street shorter than 40 m). For example, you merged two streets, or drew the street again. Without it, the network would have a
-  gap, because lines so close to it are not put in.
+  gap, because your lines are not in it.
 - When you delete all streets at once, the next run loads them again from OpenStreetMap, with the edits of earlier runs.
 - Values in a Blob, Raster or Timestamp Offset field that you added are not put back. The tool saves the old roads whole and says so.
 - In a field of yours that has a default value, a street without a value gets the default in the new roads.

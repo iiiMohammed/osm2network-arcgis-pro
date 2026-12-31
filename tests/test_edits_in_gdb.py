@@ -329,7 +329,7 @@ def test_a_barrier_goes_with_its_deleted_street(gdb):
     barriers = [SimpleNamespace(node=n, values=[None] * len(ops.E.BARRIER_FIELDS)) for n in (1, 2, 5)]
     edges, ways = network(STREET)
     removed = [e for e in edges if e.values[0] == 21]
-    edits = SimpleNamespace(removed=removed, apply=lambda *_: [e for e in edges if e not in removed], edits=[], drawn_lines=list)
+    edits = SimpleNamespace(removed=removed, apply=lambda *_: [e for e in edges if e not in removed], edits=[])
     ids = np.array(sorted(NODES), dtype=np.int64)
     ops.E.build_edges, build = MagicMock(return_value=edges), ops.E.build_edges
     ops.E.close_unreached_points, close = MagicMock(return_value={}), ops.E.close_unreached_points
@@ -615,70 +615,14 @@ def test_field_names_in_capitals_are_the_fields_of_the_toolbox(gdb):
     assert saved(gdb, "field", "mine") == [("car_ok", "0")] and street(gdb)[0]["car_min"] is None
 
 
-def draw(gdb, line, **values):
-    row = {**dict.fromkeys(gdb[ROADS].fields), "shape": fake_gdb.wkb(line), **values}
-    gdb[ROADS].insert(list(row)[1:], list(row.values())[1:])
-
-
-def drawn(gdb):
-    return [row for row in gdb[ROADS].rows if row["osm_id"] is None or row["osm_id"] < 0]
-
-
-def test_a_drawn_street_comes_back_in_every_run_until_the_user_deletes_it(gdb):
+def test_drawn_streets_are_saved_once_with_their_values(gdb):
     gdb["make"](STREET)
-    gdb[ROADS].add("checked", "SHORT")
-    middle = (50.0025, 26.0)
-    draw(gdb, [middle, (50.0025, 26.0005)], highway="service", name="Mine", oneway="B", foot_ok=0, car_kph=20.0, checked=3)
-    for _ in range(3):
-        gdb["make"](STREET)
-        row, = drawn(gdb)
-        assert [row[k] for k in ("highway", "name", "car_ok", "foot_ok", "car_kph", "checked")] == [
-            "service", "Mine", 1, 0, 20.0, 3]
-        assert row["car_min"] and ("added", "in the network") in saved(gdb, "change", "state")
-        assert len(street(gdb)) == 2 and row["from_node"] in {s["to_node"] for s in street(gdb)}
-    drawn(gdb)[0]["name"] = "Newer"
-    street(gdb)[0]["name"] = "Beside"
+    values = {**dict.fromkeys(gdb[ROADS].fields), "shape": fake_gdb.wkb([NODES[2], NODES[6]]), "highway": "service"}
+    del values["objectid"]
+    values["name"] = "Mine"
+    gdb[ROADS].insert(list(values), list(values.values()))
     for _ in range(2):
         gdb["make"](STREET)
-        assert drawn(gdb)[0]["name"] == "Newer" and sorted(s["name"] for s in street(gdb)) == ["Beside", "Old"]
-    gdb[ROADS].rows.remove(drawn(gdb)[0])
-    for _ in range(2):
-        gdb["make"](STREET)
-        assert drawn(gdb) == []
-    gdb[SAVED].rows = [row for row in gdb[SAVED].rows if row["change"] != "deleted"]
-    gdb["make"](STREET)
-    assert len(drawn(gdb)) == 1
-    gdb[SAVED].rows = [row for row in gdb[SAVED].rows if row["change"] != "added"]
-    gdb["make"](STREET)
-    assert drawn(gdb) == []
-
-
-def test_a_drawn_street_survives_a_run_without_a_record(gdb):
-    gdb["make"](STREET)
-    draw(gdb, [NODES[2], NODES[6]], highway="residential")
-    gdb["make"](STREET)
-    gdb["ops"]._empty_originals(ROADS)
-    gdb["make"](STREET)
-    assert len(drawn(gdb)) == 1
-    del gdb[ROADS]
-    gdb["make"](STREET)
-    assert len(drawn(gdb)) == 1
-
-
-def test_a_drawn_street_without_a_class_or_that_osm_has_now_is_listed(gdb):
-    gdb["make"](STREET)
-    draw(gdb, [NODES[2], NODES[6]], highway="service")
-    draw(gdb, [NODES[3], NODES[7]])
-    for _ in range(2):
-        gdb["make"](CUT)
-        assert drawn(gdb) == [] and saved(gdb, "state") == [("not in the network",)] * 2
-
-
-def test_a_street_drawn_close_beside_a_deleted_one_leaves_no_gap(gdb):
-    gdb["make"](STREET)
-    gdb[ROADS].rows.remove(street(gdb)[0])
-    draw(gdb, [NODES[1], (50.002, 26.00007), NODES[4]], highway="residential")
-    for _ in range(2):
-        gdb["make"](STREET)
-        assert len(street(gdb)) == 1 and drawn(gdb) == []
-        assert saved(gdb, "change", "state") == [("added", "not in the network"), ("deleted", "not in the network")]
+        path, = [name for name in gdb if "Roads_Drawn_" in str(name)]
+        assert [(row["highway"], row["name"]) for row in gdb[path].rows] == [("service", "Mine")]
+        assert saved(gdb, "change", "state") == [("added", "not in the network")]

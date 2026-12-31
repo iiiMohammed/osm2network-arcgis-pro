@@ -23,7 +23,6 @@ import arcpy
 import numpy as np
 
 from . import changes as C
-from . import drawn
 from . import edits as D
 from . import edges as E
 from . import fieldmap as F
@@ -348,11 +347,6 @@ def _make_edges(ways, ids, lons, lats, keep_connected, barriers=None, profile=ru
     _progress("Splitting ways at intersections and computing travel times")
     density_mode = ("on" if urban_density else "off") if rules.uses_density(profile) else "not used"
     _msg("Car speed profile: %s, urban density speeds: %s" % (profile, density_mode))
-    lines = edits.drawn_lines() if edits else []
-    if lines:
-        _progress("Putting the streets that you drew into the OSM data")
-        ways[:], ids, lons, lats, edits.drawn = drawn.add(ways, ids, lons, lats, [line[1:] for line in lines])
-        edits.lines = lines
     edge_list = list(E.build_edges(ways, ids, lons, lats, profile=profile, barriers=barriers,
                                    urban_density=urban_density))
     if edits:
@@ -465,6 +459,15 @@ def _copy_layer(source, target):
         raise arcpy.ExecuteError("The copy %s has %d of %d features." % (target, counts[1], counts[0]))
 
 
+def _select(source, target, oids):
+    """Copy some features with all their fields."""
+    where = "%s IN (%s)" % (arcpy.AddFieldDelimiters(source, arcpy.Describe(source).OIDFieldName), ",".join(map(str, oids)))
+    with arcpy.EnvManager(overwriteOutput=False, extent=None, outputCoordinateSystem=None):
+        arcpy.analysis.Select(source, target, where)
+    if int(arcpy.management.GetCount(target)[0]) != len(oids):
+        raise arcpy.ExecuteError("The copy %s does not have all %d streets that you drew." % (target, len(oids)))
+
+
 def _save_originals(roads, edits, edge_list, oids):
     """Record the layers that were just written, to find what the user edits in them later.
 
@@ -557,15 +560,19 @@ def _is_edited(layer, about, saved):
 
 
 def _changes(layer, about, saved):
-    """(edits, keys of streets that were deleted before) in a layer since the toolbox recorded it. about: its description."""
+    """(edits, keys of streets that were deleted before, ObjectIDs of drawn streets) in a layer since
+    the toolbox recorded it. about: its description.
+    """
     # the names can be in capitals, for example after a copy from an enterprise geodatabase
     names = [name if name == D.KEEP_FIELD or name in E.FIELD_NAMES else f.name for name, f in _value_fields(about).items()]
     lower = [name.lower() for name in names]
     keys = [lower.index(name) for name in D.KEYS if name in lower]
     old, new = Q.differences(saved, lower, _rows(layer, names))
     applied = {tuple(values[k] for k in keys) for oid, _, values in old if oid == _DELETED}
+    oid_of = {line: oid for oid, line, _ in new}
     old, new = ([(tuple(values[k] for k in keys), line, values) for _, line, values in rows] for rows in (old, new))
-    return C.find(old, new, names, _near(about.spatialReference)), applied
+    found = C.find(old, new, names, _near(about.spatialReference))
+    return found, applied, sorted({oid_of[c.shape] for c in found if c.kind == C.ADDED})
 
 
 def _value_fields(about):
@@ -634,7 +641,7 @@ def _find_edits(roads):
     if not like:
         return None
     rows = list(_saved_edits(path, like)) if saved else []
-    records, recorded, found, applied, own, nodes, unsaved = _records(roads), None, [], (), [], None, []
+    records, recorded, found, applied, own, nodes, unsaved, drawn = _records(roads), None, [], (), [], None, [], []
     if exists:
         _progress("Looking for your own edits in the roads")
         about = arcpy.Describe(roads)
@@ -654,7 +661,7 @@ def _find_edits(roads):
             _msg("%s is empty, so all streets come from OpenStreetMap again, with the edits in %s" % (roads, path))
             exists, recorded = False, None
     if recorded:
-        found, applied = _changes(roads, about, recorded)
+        found, applied, drawn = _changes(roads, about, recorded)
     elif exists and all(name in fields for name in (*D.KEYS, "length_m", D.KEEP_FIELD)):
         names, way_ends = list(fields), []
         listed = {}
@@ -680,7 +687,7 @@ def _find_edits(roads):
                     applied=applied if saved else ())
     if edits.back:
         _msg("Streets that you deleted before and whose rows you removed from %s come back: %d" % (path, len(edits.back)))
-    edits.exists, edits.own, edits.records = exists, own, records
+    edits.exists, edits.own, edits.records, edits.drawn = exists, own, records, drawn
     if saved and has_fields(path, ["definition"]):
         with arcpy.da.SearchCursor(path, ["field", "definition"]) as cursor:
             edits.definitions = {field.lower(): text for field, text in cursor if field and text}
@@ -696,7 +703,6 @@ def _find_edits(roads):
         line = arcpy.FromWKB(bytearray(change.shape), reference).projectAs(arcpy.SpatialReference(4326))
         return tuple((point.X, point.Y) for point in (line.firstPoint, line.lastPoint))
     edits.ends = ends
-    edits.degrees = lambda shape: arcpy.FromWKB(bytearray(shape), reference).projectAs(arcpy.SpatialReference(4326)).WKB
     return edits
 
 
@@ -810,6 +816,12 @@ def _save_edits(roads, edits):
         _copy_layer(layer, copy)
         saved.append(copy)
     _write_edits(roads, edits)
+    if edits.drawn:
+        path = _new_table_name(gdb, os.path.basename(roads) + "_Drawn")
+        _select(roads, path, edits.drawn)
+        arcpy.AddWarning("%d streets that you drew are not in the new network. They are saved with their values in %s. To "
+                         "put them in, run Merge Streets With OSM on this layer and update the network with the new OSM file."
+                         % (len(edits.drawn), path))
     if edits.unsaved:
         arcpy.AddWarning("The tool cannot put back the values of these fields: %s. The old layers are saved in: %s"
                          % (", ".join(edits.unsaved), ", ".join(saved)))
@@ -908,8 +920,8 @@ def _warn_states(edits, where):
     count = edits.counts()
     moved = sum(edit.change.kind == C.SHAPE for edit in edits.edits)
     if moved:
-        arcpy.AddWarning("%d streets whose line you moved have the line of OpenStreetMap again. %s Your lines are kept there. To "
-                         "keep a street in its new place, delete it and draw it again." % (moved, where))
+        arcpy.AddWarning("%d streets whose line you moved have the line of OpenStreetMap again. %s Your lines are kept there."
+                         % (moved, where))
     if count[D.OPEN] or count[D.CHECK] or count[D.OVERRULED]:
         arcpy.AddWarning("%s Of your edits, %d are not in the network, %d are on streets that OSM changed too, and %d were "
                          "changed again by the tool." % (where, count[D.OPEN], count[D.CHECK], count[D.OVERRULED]))
@@ -1009,7 +1021,7 @@ def _write_extras(b_fc, t_fc, barriers, turns, spatial_ref):
 def _read_all(osm_file, profile=rules.DEFAULT_PROFILE):
     """Ways, nodes, barriers (and traffic control), turn restrictions and exit numbers of an OSM file."""
     _progress("Reading OSM ways and nodes")
-    ways, ids, lons, lats = E.read_osm(osm_file, log=_msg, extra_tags=M.WAY_TAGS)
+    ways, ids, lons, lats = E.read_osm(osm_file, log=_msg)
     if not ways or not len(ids):
         raise arcpy.ExecuteError("No routable roads found in " + osm_file)
     _progress("Reading barriers, traffic signals, crossings and turn restrictions")

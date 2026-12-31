@@ -92,12 +92,7 @@ def edit(roads, used):
     with arcpy.da.InsertCursor(roads, ["SHAPE@", "name"]) as cursor:
         start = halves[0][0].firstPoint
         cursor.insertRow([arcpy.Polyline(arcpy.Array([start, arcpy.Point(start.X + 60, start.Y + 60)]), line), "New street"])
-    # the first has no class of road, so the tool cannot put it back
     expected.append((None, "added", None, OUT))
-    with arcpy.da.InsertCursor(roads, ["SHAPE@", "name", "highway", "checked", "foot_ok"]) as cursor:
-        cursor.insertRow([arcpy.Polyline(arcpy.Array([start, arcpy.Point(start.X - 15, start.Y - 15)]), line), "Drawn by hand",
-                          "service", 3, 0])
-    expected.append((None, "added", None, PUT))
     editor.stopOperation()
     editor.stopEditing(True)
     return expected
@@ -163,12 +158,6 @@ def main(osm, work):
                  field == "name" and found[way][0] != "Edited by hand" or field == "checked" and found[way][1] != 3 or
                  field == "car_kph" and abs(found[way][3] - found[way][4] / 1000 / 7 * 60) > 1e-3]
         check("the roads have the edits, " + label, not wrong, wrong)
-        with arcpy.da.SearchCursor(layer, ["checked", "foot_ok", "car_ok", "car_min", "SHAPE@LENGTH"],
-                                   "name = 'Drawn by hand'") as cursor:
-            drawn = list(cursor)
-        count = sum(change == "added" and state == PUT for _, change, _, state in expected)
-        check("the drawn streets are there, " + label, len(drawn) == count and all(
-            row[:3] == (3, 0, 1) and row[3] and 5 < row[4] < 25 for row in drawn), drawn)
         check("no other street has them, " + label, sum(v[0] == "Edited by hand" for v in found.values()) ==
               sum(field == "name" for _, _, field, _ in expected))
 
@@ -176,6 +165,10 @@ def main(osm, work):
         expected += edit(roads, used)
         action()
         look(label, roads, saved)
+        with arcpy.EnvManager(workspace=gdb):
+            drawn = arcpy.ListFeatureClasses("Roads_Drawn_*")
+        names = [[row[0] for row in arcpy.da.SearchCursor(os.path.join(gdb, name), ["name"])] for name in drawn]
+        check("drawn streets are saved, " + label, names == [["New street"]] * sum(e[1] == "added" for e in expected), names)
         routes(label)
         if label == "refresh":
             arcpy.management.EnableEditorTracking(roads, "made_by", "made_on", "edited_by", "edited_on", "ADD_FIELDS", "UTC")

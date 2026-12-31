@@ -26,8 +26,7 @@ class Line(bytes):
     def projectAs(self, _):
         (*_, count), size = struct.unpack("<BII", self[:9]), 16
         ends = (struct.unpack_from("<dd", self, 9 + size * k) for k in (0, count - 1))
-        return SimpleNamespace(WKB=bytes(self), **{
-            name: SimpleNamespace(X=x, Y=y) for name, (x, y) in zip(("firstPoint", "lastPoint"), ends)})
+        return SimpleNamespace(**{name: SimpleNamespace(X=x, Y=y) for name, (x, y) in zip(("firstPoint", "lastPoint"), ends)})
 
 
 class Table(object):
@@ -137,6 +136,11 @@ def connect(api):
     tools.CreateFeatureDataset = lambda gdb, name, _: tables.update({os.path.join(gdb, name): None})
     tools.TruncateTable = lambda path: tables[path].rows.clear()
     tools.GetCount = lambda path: [str(len(tables[path].rows))]
+    def select(source, target, where):
+        copy(source, target)
+        oids = {int(n) for n in where[where.index("(") + 1:-1].split(",")}
+        tables[target].rows = [new for old, new in zip(tables[source].rows, tables[target].rows) if old["objectid"] in oids]
+    api.analysis.Select = select
     api.ListFields, api.Exists = fields, tables.__contains__
     api.ValidateFieldName = lambda name, _: name.replace(" ", "_")
     api.FromWKB = lambda data, _: Line(data)
