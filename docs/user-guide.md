@@ -603,7 +603,8 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
   the geodatabase. Run [Merge Streets With OSM](merge-your-streets.md) on this layer and the original OSM file, and update the network
   with the new file: that tool connects them to the streets that they meet. Do the same with each newer OSM file. Fields such as
   `car_ok` and `foot_ok` do not come along: set them in `Roads` after the update. When a drawn street replaces one that you
-  deleted, delete its `added` row in `Roads_Edits` after the merge. Until then the deleted street stays. When a run fails and
+  deleted, delete its `added` row in `Roads_Edits` after the merge. Until then, or until you delete it once
+  more, the deleted street stays. When a run fails and
   you change the line of a drawn street before the next run, `Roads_Drawn` has both lines: delete the old one.
 - **Create upgraded copy** does not collect drawn streets. They stay in the network that you copied, and the tool says how many.
 - Moved lines are not put back. The street has the line of OpenStreetMap again, and `Roads_Edits` keeps yours.

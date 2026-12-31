@@ -279,7 +279,9 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=N
                 and min(_key(c)[:3]) < 0} if ends else {}
     found = {key: _same_place(key, place, lengths.get(key), numbered.get(key) and ends(numbered[key]))
              for key, place in found.items()}
-    covered = _covered(changes, near)
+    # lines of earlier runs are not in the roads, where the user deleted a street now
+    now = [edit.change for edit in edits if edit.fresh]
+    covered = _covered(now, near) | _covered(changes, near) - set(map(id, now))
     by_field = defaultdict(list)        # (edge, field or None for a deleted street) -> edits
     edge_of, places = {}, defaultdict(list)
     for edit in edits:

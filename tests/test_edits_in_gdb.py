@@ -634,3 +634,18 @@ def test_drawn_streets_are_collected_with_their_values(gdb):
         assert [row.get("lanes") for row in gdb[path].rows] == [None, 3][:len(names)]
         assert [row["name"] for row in gdb[path].rows] == names and {row["highway"] for row in gdb[path].rows} == {"service"}
         assert saved(gdb, "change", "state") == [("added", "not in the network")] * len(names)
+
+
+def test_a_street_that_is_deleted_again_does_not_come_back_for_an_old_line(gdb):
+    gdb["make"](STREET)
+    row, = street(gdb)
+    line = C.parts(row["shape"])[0]
+    gdb[ROADS].rows.remove(row)
+    gdb[ROADS].insert(["shape", "highway"], [fake_gdb.Line(fake_gdb.wkb(line)), "service"])
+    for _ in range(2):
+        gdb["make"](STREET)
+        assert len(street(gdb)) == 1        # the drawn street is not in the network: no gap
+    gdb[ROADS].rows.remove(street(gdb)[0])
+    for _ in range(2):
+        gdb["make"](STREET)
+        assert street(gdb) == [] and ("deleted", "in the network") in saved(gdb, "change", "state")
