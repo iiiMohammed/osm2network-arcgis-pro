@@ -1454,8 +1454,8 @@ def missing_network(nd):
                  % _recovery_file(nd))
     else:
         text += "Restore it from the backup folder of the upgrade, or "
-    return text + ("run Create OSM Network Dataset with Overwrite Existing Feature Dataset. If ArcGIS Pro cannot replace the "
-                   "damaged feature dataset, use a new geodatabase.")
+    return text + ("copy the layers you want to keep to a new geodatabase, then run Create OSM Network Dataset with Overwrite "
+                   "Existing Feature Dataset. If that fails, create the network in the new geodatabase.")
 
 
 def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAULT_PROFILE,

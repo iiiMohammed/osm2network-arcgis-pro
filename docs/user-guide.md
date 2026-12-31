@@ -552,12 +552,18 @@ Only roads that a trip uses are watched. How the comparison works and how well i
 Pro is closed or the computer restarts), the network is missing and the roads can be incomplete. In a file geodatabase
 the network definition is then in `<geodatabase>_<network>_recovery.xml` beside the geodatabase. Run
 [Create Network Dataset From Template](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/create-network-dataset-from-template.htm)
-with that file and the feature dataset, then run the update again. Or make the network again with **Create OSM
-Network Dataset** and **Overwrite Existing Feature Dataset**. The file is deleted when one of them succeeds.
+with that file and the feature dataset, then run the update again. The file is deleted when an update or a new network
+succeeds.
 
-If ArcGIS Pro cannot replace the damaged feature dataset (ERROR 000317 or 000582, or a message that
-`<network>_Junctions` already exists), copy your own layers to a new geodatabase and create the
-network there.
+If that does not work, or there is no such file, make the network again:
+
+1. Copy the layers that you want to keep to a new geodatabase first, also **Roads** when you edited it. A failed
+   **Overwrite** can make a damaged feature dataset unreadable.
+2. Run **Create OSM Network Dataset** with **Overwrite Existing Feature Dataset**.
+3. If the tool fails or refuses for any reason, create the network in the new geodatabase and leave the damaged one.
+
+The damaged network can still be listed after a stopped run. Then the tools show other errors, such as 000229, 030060 or "No
+line source found", and the same steps help.
 
 **Upgrade current network** creates a unique subfolder under **Backup Folder** with the
 original network definition (`network.xml`) and a built, verified file geodatabase

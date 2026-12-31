@@ -219,7 +219,8 @@ def test_an_area_without_a_motorway_has_no_build_error(ops, monkeypatch, tmp_pat
 def test_a_stopped_update_leaves_a_way_back(ops, tmp_path):
     nd = str(tmp_path / "x.gdb" / "OSM" / "OSM_ND")
     ops.arcpy.Exists.side_effect = lambda path: path != nd
-    assert "Overwrite" in ops.missing_network(nd)
+    text = ops.missing_network(nd)
+    assert text.index("copy the layers") < text.index("Overwrite")      # a failed Overwrite can make them unreadable
     (tmp_path / "x_OSM_ND_recovery.xml").write_text("a file of the user")
     ops._drop_recovery(nd)
     assert "recovery.xml" not in ops.missing_network(nd) and (tmp_path / "x_OSM_ND_recovery.xml").exists()
