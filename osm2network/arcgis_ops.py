@@ -459,13 +459,27 @@ def _copy_layer(source, target):
         raise arcpy.ExecuteError("The copy %s has %d of %d features." % (target, counts[1], counts[0]))
 
 
-def _select(source, target, oids):
-    """Copy some features with all their fields."""
-    where = "%s IN (%s)" % (arcpy.AddFieldDelimiters(source, arcpy.Describe(source).OIDFieldName), ",".join(map(str, oids)))
-    with arcpy.EnvManager(overwriteOutput=False, extent=None, outputCoordinateSystem=None):
-        arcpy.analysis.Select(source, target, where)
-    if int(arcpy.management.GetCount(target)[0]) != len(oids):
-        raise arcpy.ExecuteError("The copy %s does not have all %d streets that you drew." % (target, len(oids)))
+def _drawn_layer(roads):
+    return os.path.join(os.path.dirname(os.path.dirname(roads)), os.path.basename(roads) + "_Drawn")
+
+
+def _save_drawn(roads, oids):
+    """Add streets that the user drew in the roads to the layer that collects them."""
+    path, about = _drawn_layer(roads), arcpy.Describe(roads)
+    if not arcpy.Exists(path):
+        arcpy.management.CreateFeatureclass(*os.path.split(path), "POLYLINE", template=roads,
+                                            spatial_reference=about.spatialReference)
+    have = _value_fields(arcpy.Describe(path))
+    names = [f.name for name, f in _value_fields(about).items() if name in have]
+    with arcpy.da.SearchCursor(path, ["SHAPE@WKB"], spatial_reference=about.spatialReference) as cursor:
+        known = {bytes(line) for line, in cursor if line}       # from a run that was stopped
+    wanted = set(oids)
+    with _editing(os.path.dirname(path)), arcpy.da.InsertCursor(path, ["SHAPE@"] + names) as add, arcpy.da.SearchCursor(
+            roads, ["OID@", "SHAPE@WKB", "SHAPE@"] + names) as cursor:
+        for oid, wkb, line, *values in cursor:
+            if oid in wanted and wkb and bytes(wkb) not in known:
+                add.insertRow([line, *values])
+    return path
 
 
 def _save_originals(roads, edits, edge_list, oids):
@@ -609,7 +623,7 @@ def _check_edit_names(roads):
     if _is_enterprise(roads):
         return
     gdb = os.path.dirname(os.path.dirname(roads))
-    wanted = {_edits_layer(roads): _is_edits_layer}
+    wanted = {_edits_layer(roads): _is_edits_layer, _drawn_layer(roads): lambda found: has_fields(found, ["osm_id", "highway"])}
     wanted[original_name(roads)] = lambda found: has_fields(found, [f[0] for f in ORIGINAL_FIELDS])
     for path, ours in wanted.items():
         # names are unique across a whole geodatabase
@@ -817,11 +831,10 @@ def _save_edits(roads, edits):
         saved.append(copy)
     _write_edits(roads, edits)
     if edits.drawn:
-        path = _new_table_name(gdb, os.path.basename(roads) + "_Drawn")
-        _select(roads, path, edits.drawn)
-        arcpy.AddWarning("%d streets that you drew are not in the new network. They are saved with their values in %s. To "
-                         "put them in, run Merge Streets With OSM on this layer and update the network with the new OSM file."
-                         % (len(edits.drawn), path))
+        path = _save_drawn(roads, edits.drawn)
+        arcpy.AddWarning("%d streets that you drew are not in the new network. All streets that you drew are saved in %s. "
+                         "To put them in, run Merge Streets With OSM on this layer and the original OSM file, and update the "
+                         "network with the new file. Fields such as car_ok do not come along." % (len(edits.drawn), path))
     if edits.unsaved:
         arcpy.AddWarning("The tool cannot put back the values of these fields: %s. The old layers are saved in: %s"
                          % (", ".join(edits.unsaved), ", ".join(saved)))

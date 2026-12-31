@@ -84,7 +84,7 @@ def test_rebuild_checks_sources_before_schema_changes(ops, monkeypatch, busy, en
     traffic = os.path.join(gdb, ops.T.TRAFFIC_JOIN_TABLE)
     target = traffic if busy == "traffic" else busy
     api.TestSchemaLock.side_effect = lambda path: path != target
-    api.Exists.side_effect = lambda path: "_Edits" not in path and "_Original" not in path
+    api.Exists.side_effect = lambda path: not path.endswith(("_Edits", "_Original", "_Drawn"))
     monkeypatch.setattr(ops, "_line_source", lambda _: sources[0])
     monkeypatch.setattr(ops, "extra_names", lambda _: sources[1:])
     monkeypatch.setattr(ops, "_is_enterprise", lambda _: enterprise)

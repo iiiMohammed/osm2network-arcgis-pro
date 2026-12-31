@@ -615,14 +615,17 @@ def test_field_names_in_capitals_are_the_fields_of_the_toolbox(gdb):
     assert saved(gdb, "field", "mine") == [("car_ok", "0")] and street(gdb)[0]["car_min"] is None
 
 
-def test_drawn_streets_are_saved_once_with_their_values(gdb):
+def test_drawn_streets_are_collected_with_their_values(gdb):
+    def draw(name, *line):
+        row = {**dict.fromkeys(gdb[ROADS].fields), "shape": fake_gdb.Line(fake_gdb.wkb(line)), "highway": "service", "name": name}
+        gdb[ROADS].insert(list(row)[1:], list(row.values())[1:])
+    path = os.path.join("x.gdb", "Roads_Drawn")
     gdb["make"](STREET)
-    values = {**dict.fromkeys(gdb[ROADS].fields), "shape": fake_gdb.wkb([NODES[2], NODES[6]]), "highway": "service"}
-    del values["objectid"]
-    values["name"] = "Mine"
-    gdb[ROADS].insert(list(values), list(values.values()))
-    for _ in range(2):
+    draw("Mine", NODES[2], NODES[6])
+    for names in (["Mine"], ["Mine"], ["Mine", "Other"]):
+        if len(names) > 1:
+            draw("Other", NODES[3], NODES[7])
+            gdb["ops"]._save_drawn(ROADS, [row["objectid"] for row in gdb[ROADS].rows if row["name"] == "Other"])    # stopped
         gdb["make"](STREET)
-        path, = [name for name in gdb if "Roads_Drawn_" in str(name)]
-        assert [(row["highway"], row["name"]) for row in gdb[path].rows] == [("service", "Mine")]
-        assert saved(gdb, "change", "state") == [("added", "not in the network")]
+        assert [row["name"] for row in gdb[path].rows] == names and {row["highway"] for row in gdb[path].rows} == {"service"}
+        assert saved(gdb, "change", "state") == [("added", "not in the network")] * len(names)

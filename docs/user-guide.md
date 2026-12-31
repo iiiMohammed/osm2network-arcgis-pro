@@ -599,10 +599,11 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
   the time and `mine` change with it.
 - When you open a street for another direction or mode, the tool computes its time. It does not add the delay of a signal or
   sign that OpenStreetMap gives for that direction only: type it in `ft_delay` or `tf_delay`.
-- Streets that you draw in `Roads` are not put back. The tool saves them with their values in a layer of their own, with `_Drawn_` and the
-  time in its name. Run [Merge Streets With OSM](merge-your-streets.md) on it and update the network with the new OSM file: that tool
-  connects them to the streets that they meet. Do the same with each newer OSM file. Better, keep such streets in a layer of
-  your own from the start.
+- Streets that you draw in `Roads` are not put back. The tool collects them with their values in the layer `Roads_Drawn` at the root of
+  the geodatabase. Run [Merge Streets With OSM](merge-your-streets.md) on this layer and the original OSM file, and update the network
+  with the new file: that tool connects them to the streets that they meet. Do the same with each newer OSM file. Fields such as
+  `car_ok` and `foot_ok` do not come along: set them in `Roads` after the update. When a drawn street replaces one that you
+  deleted, delete its `added` row in `Roads_Edits` after the merge. Until then the deleted street stays.
 - Moved lines are not put back. The street has the line of OpenStreetMap again, and `Roads_Edits` keeps yours.
 - Values on a piece of a street that you cut are saved but not put back. A value that all
   pieces have counts for the whole street. When OpenStreetMap has cut a street, a delay or ferry time that you gave to the

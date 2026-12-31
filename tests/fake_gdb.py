@@ -117,9 +117,10 @@ def connect(api):
         return [SimpleNamespace(name=name, type=kind, length=length, aliasName=name, defaultValue=None, domain="")
                 for name, kind, length in tables[path].fields.values()]
 
-    def create(folder, name, *_, **__):
+    def create(folder, name, *_, template=None, **__):
         assert os.path.join(folder, name) not in tables, name
-        tables[os.path.join(folder, name)] = Table()
+        tables[os.path.join(folder, name)] = table = Table()
+        table.fields.update(tables[template].fields if template else {})
 
     def cursor(path, names, *args, **kwargs):
         found = Cursor(tables[path], names)
@@ -136,11 +137,6 @@ def connect(api):
     tools.CreateFeatureDataset = lambda gdb, name, _: tables.update({os.path.join(gdb, name): None})
     tools.TruncateTable = lambda path: tables[path].rows.clear()
     tools.GetCount = lambda path: [str(len(tables[path].rows))]
-    def select(source, target, where):
-        copy(source, target)
-        oids = {int(n) for n in where[where.index("(") + 1:-1].split(",")}
-        tables[target].rows = [new for old, new in zip(tables[source].rows, tables[target].rows) if old["objectid"] in oids]
-    api.analysis.Select = select
     api.ListFields, api.Exists = fields, tables.__contains__
     api.ValidateFieldName = lambda name, _: name.replace(" ", "_")
     api.FromWKB = lambda data, _: Line(data)

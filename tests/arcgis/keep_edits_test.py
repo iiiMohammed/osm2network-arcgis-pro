@@ -165,10 +165,10 @@ def main(osm, work):
         expected += edit(roads, used)
         action()
         look(label, roads, saved)
-        with arcpy.EnvManager(workspace=gdb):
-            drawn = arcpy.ListFeatureClasses("Roads_Drawn_*")
-        names = [[row[0] for row in arcpy.da.SearchCursor(os.path.join(gdb, name), ["name"])] for name in drawn]
-        check("drawn streets are saved, " + label, names == [["New street"]] * sum(e[1] == "added" for e in expected), names)
+        with arcpy.da.SearchCursor(os.path.join(gdb, "Roads_Drawn"), ["name", "SHAPE@LENGTH"]) as cursor:
+            drawn = list(cursor)
+        check("drawn streets are saved, " + label, [name for name, length in drawn if length > 1] ==
+              ["New street"] * sum(e[1] == "added" for e in expected), drawn)
         routes(label)
         if label == "refresh":
             arcpy.management.EnableEditorTracking(roads, "made_by", "made_on", "edited_by", "edited_on", "ADD_FIELDS", "UTC")

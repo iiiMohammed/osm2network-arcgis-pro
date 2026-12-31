@@ -10,6 +10,7 @@
 ├── Roads_Signposts_Streets  road edges of each exit sign (file geodatabase)
 ├── Roads_Original           compressed record of the roads, barriers and turns as the toolbox wrote them (file geodatabase)
 ├── Roads_Edits              your edits and what became of them (file geodatabase, when there are any)
+├── Roads_Drawn              the streets that you drew in Roads (file geodatabase, when there are any)
 └── OSM                      feature dataset (projected coordinate system)
     ├── Roads                line feature class, one feature per edge
     ├── Roads_Barriers       point feature class, barrier nodes on the roads (junction source)
