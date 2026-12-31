@@ -53,7 +53,7 @@ class Table(object):
         for name, value in zip(map(str.lower, names), values):
             if name == "shape@json":
                 row["shape"] = wkb(json.loads(value)["paths"][0])
-            elif name == "shape@":
+            elif name in ("shape@", "shape@wkb"):
                 row["shape"] = value
             elif name != "oid@":
                 _, kind, length = self.fields[name]

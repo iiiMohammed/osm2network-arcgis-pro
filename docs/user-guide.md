@@ -603,7 +603,9 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
   the geodatabase. Run [Merge Streets With OSM](merge-your-streets.md) on this layer and the original OSM file, and update the network
   with the new file: that tool connects them to the streets that they meet. Do the same with each newer OSM file. Fields such as
   `car_ok` and `foot_ok` do not come along: set them in `Roads` after the update. When a drawn street replaces one that you
-  deleted, delete its `added` row in `Roads_Edits` after the merge. Until then the deleted street stays.
+  deleted, delete its `added` row in `Roads_Edits` after the merge. Until then the deleted street stays. When a run fails and
+  you change the line of a drawn street before the next run, `Roads_Drawn` has both lines: delete the old one.
+- **Create upgraded copy** does not collect drawn streets. They stay in the network that you copied, and the tool says how many.
 - Moved lines are not put back. The street has the line of OpenStreetMap again, and `Roads_Edits` keeps yours.
 - Values on a piece of a street that you cut are saved but not put back. A value that all
   pieces have counts for the whole street. When OpenStreetMap has cut a street, a delay or ferry time that you gave to the
@@ -617,8 +619,10 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
 - In a field of yours that has a default value, a street without a value gets the default in the new roads.
 - When you turn the line of a one-way street around (Flip Line), its direction is the edit. The line itself stays as in
   OpenStreetMap, and so does a turned street without a one-way direction.
-- [Merge Streets With OSM](merge-your-streets.md) numbers the streets of your layer again each time. An edit on such a street
-  comes back only when the street has the same number and place in the new file. Otherwise it is `not in the network`.
+- [Merge Streets With OSM](merge-your-streets.md) numbers the streets of your layer, and their junctions with
+  OpenStreetMap streets, again each time. An edit on such a street, or on the part of an OpenStreetMap street that begins or
+  ends at such a junction, comes back only when the numbers and the place are the same in the new file. Otherwise it is
+  `not in the network`: make it again.
 - The tool does not take an empty value in a field that the network needs, for example `highway` or `oneway`,
   or the time of a mode that is open.
 - A street that ArcGIS Pro only cut in two, where you [snapped a new street to

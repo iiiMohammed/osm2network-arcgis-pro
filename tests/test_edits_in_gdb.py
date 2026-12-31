@@ -622,10 +622,15 @@ def test_drawn_streets_are_collected_with_their_values(gdb):
     path = os.path.join("x.gdb", "Roads_Drawn")
     gdb["make"](STREET)
     draw("Mine", NODES[2], NODES[6])
+    gdb["ops"]._warn_copy(ROADS, gdb["ops"]._find_edits(ROADS))
+    assert "the 1 streets that you drew" in gdb["ops"].arcpy.AddWarning.call_args.args[0]
     for names in (["Mine"], ["Mine"], ["Mine", "Other"]):
         if len(names) > 1:
-            draw("Other", NODES[3], NODES[7])
-            gdb["ops"]._save_drawn(ROADS, [row["objectid"] for row in gdb[ROADS].rows if row["name"] == "Other"])    # stopped
+            gdb[ROADS].add("Lanes", "LONG")
+            draw("Before", NODES[3], NODES[7])
+            gdb["ops"]._save_drawn(ROADS, [row["objectid"] for row in gdb[ROADS].rows if row["name"] == "Before"])   # stopped
+            gdb[ROADS].rows[-1].update(name="Other", lanes=3)
         gdb["make"](STREET)
+        assert [row.get("lanes") for row in gdb[path].rows] == [None, 3][:len(names)]
         assert [row["name"] for row in gdb[path].rows] == names and {row["highway"] for row in gdb[path].rows} == {"service"}
         assert saved(gdb, "change", "state") == [("added", "not in the network")] * len(names)

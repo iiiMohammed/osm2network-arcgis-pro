@@ -1454,7 +1454,7 @@ def test_the_record_stays_when_the_old_roads_cannot_be_deleted(ops, monkeypatch)
     ops.arcpy.management.TruncateTable.assert_not_called()
 
 
-@pytest.mark.parametrize("name", ["Roads_Edits", "roads_original"])
+@pytest.mark.parametrize("name", ["Roads_Edits", "roads_original", "Roads_Drawn"])
 def test_a_network_cannot_have_a_name_that_the_edits_need(ops, monkeypatch, name):
     _dataset(ops, monkeypatch)
     with pytest.raises(RuntimeError, match="The roads use the name"):
@@ -1472,7 +1472,7 @@ def test_a_value_of_the_users_field_must_fit(ops, kind, good, bad):
         ops._typed(bad, field)
 
 
-@pytest.mark.parametrize("name", ["Roads_Edits", "Roads_Original"])
+@pytest.mark.parametrize("name", ["Roads_Edits", "Roads_Original", "Roads_Drawn"])
 def test_other_data_with_a_name_for_the_edits_stops_the_tool(ops, monkeypatch, name):
     _dataset(ops, monkeypatch, root=[name])
     with pytest.raises(RuntimeError, match=name):

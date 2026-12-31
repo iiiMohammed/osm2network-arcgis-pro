@@ -463,22 +463,29 @@ def _drawn_layer(roads):
     return os.path.join(os.path.dirname(os.path.dirname(roads)), os.path.basename(roads) + "_Drawn")
 
 
-def _save_drawn(roads, oids):
-    """Add streets that the user drew in the roads to the layer that collects them."""
+def _save_drawn(roads, oids, own=()):
+    """Add streets that the user drew in the roads to the layer that collects them. own: see _new_roads_fc."""
     path, about = _drawn_layer(roads), arcpy.Describe(roads)
     if not arcpy.Exists(path):
         arcpy.management.CreateFeatureclass(*os.path.split(path), "POLYLINE", template=roads,
                                             spatial_reference=about.spatialReference)
+    new = [list(field) for field in own if field[0].lower() not in _value_fields(arcpy.Describe(path))]
+    if new:     # the user added them to the roads after this layer was made
+        arcpy.management.AddFields(path, new)
     have = _value_fields(arcpy.Describe(path))
-    names = [f.name for name, f in _value_fields(about).items() if name in have]
-    with arcpy.da.SearchCursor(path, ["SHAPE@WKB"], spatial_reference=about.spatialReference) as cursor:
-        known = {bytes(line) for line, in cursor if line}       # from a run that was stopped
-    wanted = set(oids)
-    with _editing(os.path.dirname(path)), arcpy.da.InsertCursor(path, ["SHAPE@"] + names) as add, arcpy.da.SearchCursor(
-            roads, ["OID@", "SHAPE@WKB", "SHAPE@"] + names) as cursor:
-        for oid, wkb, line, *values in cursor:
-            if oid in wanted and wkb and bytes(wkb) not in known:
-                add.insertRow([line, *values])
+    names, wanted = [f.name for name, f in _value_fields(about).items() if name in have], set(oids)
+    with arcpy.da.SearchCursor(roads, ["OID@", "SHAPE@WKB", "SHAPE@"] + names) as cursor:
+        streets = {bytes(wkb): row for oid, wkb, *row in cursor if oid in wanted and wkb}
+    with _editing(os.path.dirname(path)):
+        # a run that failed has added streets already, maybe with other values
+        with arcpy.da.UpdateCursor(path, ["SHAPE@WKB"] + names, spatial_reference=about.spatialReference) as cursor:
+            for wkb, *_ in cursor:
+                row = streets.pop(bytes(wkb or b""), None)
+                if row:
+                    cursor.updateRow([wkb, *row[1:]])
+        with arcpy.da.InsertCursor(path, ["SHAPE@"] + names) as cursor:
+            for row in streets.values():
+                cursor.insertRow(row)
     return path
 
 
@@ -805,6 +812,10 @@ def _warn_copy(roads, edits):
         if _is_enterprise(roads):
             _warn_enterprise(roads)
         return
+    if edits.drawn:
+        arcpy.AddWarning("The copy does not have the %d streets that you drew in %s. To put them in, select them there, run "
+                         "Merge Streets With OSM on them and the original OSM file, and update the copy with the new file."
+                         % (len(edits.drawn), roads))
     layers = _layers_to_save(roads, edits)
     if edits.exists and not edits.recorded:
         arcpy.AddWarning("This network has no record of the original roads, so the tool cannot tell which values you edited. "
@@ -831,7 +842,7 @@ def _save_edits(roads, edits):
         saved.append(copy)
     _write_edits(roads, edits)
     if edits.drawn:
-        path = _save_drawn(roads, edits.drawn)
+        path = _save_drawn(roads, edits.drawn, edits.own)
         arcpy.AddWarning("%d streets that you drew are not in the new network. All streets that you drew are saved in %s. "
                          "To put them in, run Merge Streets With OSM on this layer and the original OSM file, and update the "
                          "network with the new file. Fields such as car_ok do not come along." % (len(edits.drawn), path))
@@ -1221,7 +1232,7 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
     layers = roads, *extra_names(roads)
     names = [os.path.basename(p) for p in (*layers, *signpost_names(roads))]
     _check_edit_names(roads)
-    reserved = names + [os.path.basename(path) for path in (original_name(roads), _edits_layer(roads))]
+    reserved = names + [os.path.basename(path) for path in (original_name(roads), _edits_layer(roads), _drawn_layer(roads))]
     if network_name and network_name.lower() in [n.lower() for n in reserved]:
         raise arcpy.ExecuteError("The roads use the name %s. Choose another network name." % network_name)
     if network_name:
