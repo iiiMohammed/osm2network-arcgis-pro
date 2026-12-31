@@ -253,7 +253,7 @@ def from_marked(key, length, fields, values, shape=None, saved=None):
 
 
 def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=None, near=C.TOLERANCE,
-          ends=None):
+          ends=None, gone_before=()):
     """Change the edges as the user did. Returns (edges, edits, original, removed, extra).
 
     oids: for each change its row in the layer of edits, or None when it was found in the roads now. That one wins.
@@ -261,6 +261,7 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=N
         cannot go to a way with another id
     ends: gives the first and last (lon, lat) of a change, or None
     near: C.TOLERANCE in the units of the lines
+    gone_before: the rows of deleted streets that an earlier run left out of the network
     edits: one for each edge and field, and one for each change that is not or not completely in the network
     original: {id of edge: {field: OSM value}} of the edited fields, for the copy that shows the edits next time
     removed: edges of deleted streets
@@ -281,7 +282,8 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=N
              for key, place in found.items()}
     # lines of earlier runs are not in the roads, where the user deleted a street now
     now = [edit.change for edit in edits if edit.fresh]
-    covered = _covered(now, near) | _covered(changes, near) - set(map(id, now))
+    firm = {id(edit.change) for edit in edits if edit.fresh or edit.oid in gone_before}
+    covered = _covered(now, near) | _covered(changes, near) - firm
     by_field = defaultdict(list)        # (edge, field or None for a deleted street) -> edits
     edge_of, places = {}, defaultdict(list)
     for edit in edits:
@@ -544,6 +546,7 @@ class Edits(object):
                 again.append((oid, change))
             else:
                 self.old_rows.append(oid)
+        self._gone = {oid for oid, change, state in rows if change.kind == C.DELETED and state in (KEPT, PENDING, CHECK)}
         self.changes = list(found) + [change for _, change in again]
         self._oids = [None] * len(found) + [oid for oid, _ in again]
         self.edges, self.edits, self.original, self.removed, self.extra = [], [], {}, [], {}
@@ -558,7 +561,7 @@ class Edits(object):
 
     def apply(self, edges, ways, profile=rules.DEFAULT_PROFILE):
         edges, self.edits, self.original, self.removed, self.extra = apply(edges, ways, self.changes, profile, self._oids,
-                                                                                    self.before, self.near, self.ends)
+                                                                                    self.before, self.near, self.ends, self._gone)
         self.old_rows += sorted({oid for oid in self._oids if oid is not None} - {edit.oid for edit in self.edits})
         self.edges = edges
         return edges

@@ -636,7 +636,8 @@ def test_drawn_streets_are_collected_with_their_values(gdb):
         assert saved(gdb, "change", "state") == [("added", "not in the network")] * len(names)
 
 
-def test_a_street_that_is_deleted_again_does_not_come_back_for_an_old_line(gdb):
+@pytest.mark.parametrize("stop", [False, True])
+def test_a_street_that_is_deleted_again_does_not_come_back_for_an_old_line(gdb, monkeypatch, stop):
     gdb["make"](STREET)
     row, = street(gdb)
     line = C.parts(row["shape"])[0]
@@ -646,6 +647,11 @@ def test_a_street_that_is_deleted_again_does_not_come_back_for_an_old_line(gdb):
         gdb["make"](STREET)
         assert len(street(gdb)) == 1        # the drawn street is not in the network: no gap
     gdb[ROADS].rows.remove(street(gdb)[0])
+    if stop:
+        with monkeypatch.context() as stopped:
+            stopped.setattr(gdb["ops"], "_save_originals", MagicMock(side_effect=RuntimeError("stopped")))
+            with pytest.raises(RuntimeError, match="stopped"):
+                gdb["make"](STREET)
     for _ in range(2):
         gdb["make"](STREET)
         assert street(gdb) == [] and ("deleted", "in the network") in saved(gdb, "change", "state")

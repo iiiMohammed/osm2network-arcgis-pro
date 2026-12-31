@@ -686,7 +686,8 @@ def _find_edits(roads):
     elif exists and all(name in fields for name in (*D.KEYS, "length_m", D.KEEP_FIELD)):
         names, way_ends, there = list(fields), [], set()
         listed = {}
-        stopped = any(state == D.PENDING for _, _, state in rows)
+        # a finished run leaves a record of the roads
+        stopped = bool(_originals(roads)) or any(state == D.PENDING for _, _, state in rows)
         for _, c, _ in rows if stopped else ():
             if c.kind == C.VALUE and c.field:
                 listed.setdefault(tuple(map(C.text, c.key)), {})[c.field.lower()] = c
