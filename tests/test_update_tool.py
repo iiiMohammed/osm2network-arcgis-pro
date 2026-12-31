@@ -23,6 +23,9 @@ class Parameter(SimpleNamespace):
     def valueAsText(self):
         return None if self.value is None else str(self.value)
 
+    def isInputValueDerived(self):
+        return self.value == "from a model"
+
     def setErrorMessage(self, message):
         self.error = message
 
@@ -31,7 +34,7 @@ class Parameter(SimpleNamespace):
 def dialog(monkeypatch):
     ops = SimpleNamespace(UPDATE_REBUILD="Rebuild", UPDATE_IN_PLACE="In place", ACTION_REFRESH=REFRESH,
                           ACTION_UPGRADE=UPGRADE, ACTION_COPY=COPY, update_network=Mock(),
-                          missing_network=lambda nd: "restore it" if nd == "gone" else None)
+                          missing_network=lambda nd: "restore it" if nd in ("gone", "from a model") else None)
     with monkeypatch.context() as patch:
         patch.setitem(sys.modules, "arcpy", SimpleNamespace(Parameter=Parameter))
         patch.setattr(osm2network, "arcgis_ops", ops, raising=False)
@@ -45,6 +48,8 @@ def dialog(monkeypatch):
 
 def test_a_network_that_a_stopped_update_left_out_is_explained(dialog):
     tool, params, _ = dialog
+    tool.updateMessages(params)
+    params[0].value = "from a model"
     tool.updateMessages(params)
     assert params[0].error is None
     params[0].value = "gone"

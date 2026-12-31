@@ -1413,7 +1413,9 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
             if profiles:
                 _fill_traffic_join(nd, roads)
             arcpy.na.CreateNetworkDatasetFromTemplate(new_xml, fds)
-            return _build_replacement(nd, t_fc, enterprise, expected)
+            result = _build_replacement(nd, t_fc, enterprise, expected)
+            _drop_recovery(nd)          # it describes the network before the upgrade
+            return result
         except Exception:
             if recovery:
                 arcpy.AddError("Check the current network and versioning before restarting services. "
@@ -1578,8 +1580,6 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
                 arcpy.AddError("The network dataset was removed to reload its roads, which may be incomplete. "
                                "Restore it with Create Network Dataset From Template and the template %s, "
                                "then run the update again" % template)
-            else:
-                _drop_recovery(nd)
             raise
         if template:
             shutil.rmtree(work, ignore_errors=True)
