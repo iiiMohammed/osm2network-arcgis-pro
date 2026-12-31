@@ -662,7 +662,7 @@ def _find_edits(roads):
     if not like:
         return None
     rows = list(_saved_edits(path, like)) if saved else []
-    records, recorded, found, applied, own, nodes, unsaved, drawn = _records(roads), None, [], (), [], None, [], []
+    records, recorded, found, applied, own, nodes, unsaved, drawn, back = _records(roads), None, [], (), [], None, [], [], []
     if exists:
         _progress("Looking for your own edits in the roads")
         about = arcpy.Describe(roads)
@@ -684,7 +684,7 @@ def _find_edits(roads):
     if recorded:
         found, applied, drawn = _changes(roads, about, recorded)
     elif exists and all(name in fields for name in (*D.KEYS, "length_m", D.KEEP_FIELD)):
-        names, way_ends = list(fields), []
+        names, way_ends, there = list(fields), [], set()
         listed = {}
         stopped = any(state == D.PENDING for _, _, state in rows)
         for _, c, _ in rows if stopped else ():
@@ -695,17 +695,24 @@ def _find_edits(roads):
         def nodes():
             return _nodes_by_way(way_ends)
         for _, shape, *values in _rows(roads, [fields[name].name for name in names]):
-            way_ends.append([values[names.index(k)] for k in D.KEYS[:3]])
+            key = tuple(values[names.index(k)] for k in D.KEYS)
+            way_ends.append(key[:3])
+            if stopped:
+                there.add(tuple(map(C.text, key)))
             if values[names.index(D.KEEP_FIELD)] == 1:
-                key = tuple(values[names.index(k)] for k in D.KEYS)
                 found += D.from_marked(key, values[names.index("length_m")], shown, values, bytes(shape or b""),
                                        listed.get(tuple(map(C.text, key))))
+        # the run that stopped did not write the streets that the user had deleted, so the user has put these back
+        back = [oid for oid, c, state in rows
+                if state == D.PENDING and c.kind == C.DELETED and tuple(map(C.text, c.key)) in there]
+        rows = [row for row in rows if row[0] not in back]
         if not way_ends or stopped:     # a run that stopped can have written a part of the roads: the old ways are unknown
             nodes = None
     lost = {f.name.lower() for f in unsaved}
     found = [c for c in found if (c.field or "").lower() not in lost]
     edits = D.Edits(found, rows, everything=not recorded,
                     applied=applied if saved else ())
+    edits.old_rows += back
     if edits.back:
         _msg("Streets that you deleted before and whose rows you removed from %s come back: %d" % (path, len(edits.back)))
     edits.exists, edits.own, edits.records, edits.drawn = exists, own, records, drawn
