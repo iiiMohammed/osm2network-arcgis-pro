@@ -19,8 +19,8 @@ move. To make something faster, write the new, lower target here first, then wor
 |---|---|---|---|
 | Read Al Khobar and check its 300 test routes, no ArcGIS | 9 s (2026-12-25, 4-core Linux container) | at most 15 s | `python tools/od_benchmark.py check --osm khobar.osm.pbf --od benchmarks/od/khobar.csv --profile "Saudi Arabia" --gate` |
 | Merge a layer of 109,133 streets with the Riyadh file, no ArcGIS | 185 s (2026-12-26, 4-core Linux container; 374 s before) | at most 230 s | `python tools/merge_benchmark.py riyadh.osm.pbf` |
-| Create the Riyadh network | 100 s | at most 120 s | `tests/arcgis/perf_build.py` |
-| Update the Riyadh network | 120 s | at most 145 s | `tests/arcgis/perf_build.py` |
+| Create the Riyadh network | 100 s; 113 s with the record of the edits | at most 135 s (120 s before the record) | `tests/arcgis/perf_build.py` |
+| Update the Riyadh network | 120 s; 143 s with the edits | at most 170 s (145 s before the edits) | `tests/arcgis/perf_build.py` |
 | Route, 1 stop pair, Riyadh | 90 ms p90 | at most 110 ms p90 | `tests/arcgis/perf_solve.py` |
 | OD cost matrix 25 x 25 with hierarchy, whole country | 2.0 s p90 | at most 2.5 s p90 | `tests/arcgis/perf_solve.py` |
 
@@ -56,6 +56,34 @@ network dataset:
 | Delete every road row by row in an edit session (Update before) | 2,914 s |
 | Delete Rows tool on a network source | 2,939 s |
 | Truncate Table on a network source | not allowed (ERROR 001395) |
+
+To find the [edits of the user](user-guide.md#your-own-edits), the tools need a record of the roads as they were written.
+Ways to make and to use one with 330,416 Riyadh edges and 45 fields (2026-12-27, each the slower of two runs):
+
+| Method | Riyadh |
+|---|---|
+| Copy Features | 13.1 s, 88 MB |
+| Copy | 12.2 s, 88 MB |
+| Export Features | 18.5 s, 88 MB |
+| Copy Rows, without lines | 10.6 s, 67 MB |
+| Read all fields and lines with a search cursor | 3.6 s |
+| Read them with `TableToArrowTable` | 13.3 s |
+| Compare the roads with a full copy, row by row | 14.4 s |
+
+So the record is a table with compressed columns (`snapshot.py`), made from one read of the roads. It adds 21 MB.
+
+What finding and recording the edits costs, in 4 pairs of runs without and with it (330,416 Riyadh edges, 2026-12-27):
+
+| | Without | With | Median difference in a pair |
+|---|---|---|---|
+| Create | 161 to 184 s | 176 to 207 s | 13 s (0 to 41 s) |
+| Update | 148 to 162 s | 162 to 192 s | 23 s (0 to 37 s) |
+
+The steps themselves took 11 to 14 s in Create and 22 to 28 s in Update. Most of that is reading all roads: once in Create,
+twice in Update. Without this, Update would lose the edits, so the two targets moved up by the median difference. The same PC
+was slower on this day than when the baselines were measured, also without the record (Update 115 s in one round and 146 s in the
+next, with the same code). The cause is not known; the CPU load was the same in all runs. So runs on it can miss the targets without
+a change in the code: compare pairs.
 
 The insert cursor "projects automatically" when a geometry's spatial reference differs from the
 feature class

@@ -75,6 +75,9 @@ def test_urban_density_slows_only_untagged_edges():
     assert 32.0 in on.values() and round(40 * 0.8, 2) in on.values()
     tagged = [k for k in on if k[0] == 5000]
     assert all(on[k] == off[k] == 32.0 for k in tagged)
+    # a street that the user opens for cars needs the area later
+    assert {e.area for e in E.build_edges(ways, ids, lons, lats)} == {"rural", "urban"}
+    assert {e.area for e in E.build_edges(ways, ids, lons, lats, urban_density=False)} == {"rural"}
 
 
 def test_saudi_speed_does_not_depend_on_density(monkeypatch):

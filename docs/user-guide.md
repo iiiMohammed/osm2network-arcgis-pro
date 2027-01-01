@@ -446,7 +446,7 @@ Upgrading a current network retains its choice of connectivity. Refreshing an ol
 keeps its original costs and schema. Build on pre-0.7 roads also retains legacy behavior.
 
 Before replacing any roads, [export a segment snapshot](data-model.md#segment-history)
-if the network supports it. Save local edits separately. Compare public entrances, stop
+if the network supports it. Compare public entrances, stop
 locations and both reachable and prohibited movements after any change. Confirm
 the service still references the same source, stop affected readers for exclusive
 maintenance, keep the data store registered and use the recovery copy if validation fails.
@@ -459,7 +459,7 @@ A copied service needs its own data update.
 | **Create upgraded copy** | You want to compare results before switching over | Writes the upgraded network in a separate geodatabase and leaves the original in place |
 
 All three actions load roads, barriers and turn restrictions from the extract into the
-destination. Local edits to those rows will be lost there. Save any edits you need separately.
+destination. For local edits to those rows, see [Your own edits](#your-own-edits).
 For [historical traffic](traffic-profiles.md#updating-roads-and-profiles), keep the destination in
 a file geodatabase.
 
@@ -557,8 +557,10 @@ succeeds.
 
 If that does not work, or there is no such file, make the network again:
 
-1. Copy the layers that you want to keep to a new geodatabase first, also **Roads** when you edited it. A failed
-   **Overwrite** can make a damaged feature dataset unreadable.
+1. Copy the layers that you want to keep to a new geodatabase first, also **Roads** when you edited it, and
+   **Roads_Edits** and **Roads_Original**, which bring [your edits](#your-own-edits) back. Give the copy of **Roads** another
+   name, such as **Roads_saved**. If **Roads** cannot be copied, go on with the other layers. A failed **Overwrite** can make a
+   damaged feature dataset unreadable.
 2. Run **Create OSM Network Dataset** with **Overwrite Existing Feature Dataset**. If it names an empty layer that the
    stopped run left, such as **Roads_Barriers**, delete that layer and run it again.
 3. If the tool fails or refuses for any reason, create the network in the new geodatabase and leave the damaged one.
@@ -599,6 +601,84 @@ areas.
 
 **4. Build OSM Network Dataset** can also save the network template XML (*Save Template As*). You
 can review it, or reuse it with Esri's **Create Network Dataset From Template** tool.
+
+## Your own edits
+
+The toolbox writes `Roads`, `Roads_Barriers` and `Roads_Turns` again each time you create the network with **Overwrite
+Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geodatabase it keeps what you edited in the roads:
+
+- The table `Roads_Original` at the root of the geodatabase is a compressed record of what the toolbox wrote. Do not edit or
+  delete it: the tool compares the roads with it to find your edits.
+- Changed values, deleted streets and the values in fields that you added go into the new roads, before the tool looks for
+  the largest connected network and builds the turns. The other values of a street still follow OpenStreetMap.
+- The tool finds a street by its OSM way and the OSM nodes at its ends. So it also finds one that OpenStreetMap has cut,
+  joined to another street, drawn the other way around or given another way id, also when only a part of it got another id. An
+  edit on a street that OpenStreetMap joined to one with another way id is only listed.
+- A car speed that you change in `car_kph` also changes `car_min`, which the network reads, unless you edited `car_min`
+  yourself. A new `name` also changes `name_ar` and `name_en` where these only repeat the name.
+- A time that you typed (`car_min`, `walk_min`, `bike_min`) is kept as a speed. When OpenStreetMap changes the length of the street,
+  the time and `mine` change with it.
+- When you open a street for another direction or mode, the tool computes its time. It does not add the delay of a signal or
+  sign that OpenStreetMap gives for that direction only: type it in `ft_delay` or `tf_delay`.
+- Streets that you draw in `Roads` are not put back. The tool collects them with their values in the layer `Roads_Drawn` at the root of
+  the geodatabase. Run [Merge Streets With OSM](merge-your-streets.md) on this layer and the original OSM file, and update the network
+  with the new file: that tool connects them to the streets that they meet. Do the same with each newer OSM file. Fields such as
+  `car_ok` and `foot_ok` do not come along: set them in `Roads` after the update. When a drawn street replaces one that you
+  deleted, delete its `added` row in `Roads_Edits` after the merge. Until then, or until you delete it once
+  more, the deleted street stays. When a run fails and
+  you change the line of a drawn street before the next run, `Roads_Drawn` has both lines: delete the old one.
+- **Create upgraded copy** does not collect drawn streets. They stay in the network that you copied, and the tool says how many.
+- Edits in `Roads_Signposts` and its streets table are lost without a message: the tool always writes them from OpenStreetMap.
+- Moved lines are not put back. The street has the line of OpenStreetMap again, and `Roads_Edits` keeps yours.
+- Values on a piece of a street that you cut are saved but not put back. A value that all
+  pieces have counts for the whole street. When OpenStreetMap has cut a street, a delay or ferry time that you gave to the
+  whole street is not put back, because nobody knows which piece it belongs to. An edited
+  barrier or turn layer is saved whole, with `_Edited_` and the time in its name.
+- A street that you deleted stays in the network while lines that you drew or changed lead from one of its ends to the other,
+  up to 10 m beside them (less for a street shorter than 40 m). For example, you merged two streets, or drew the street again. Without it, the network would have a
+  gap, because your lines are not in it.
+- When you delete all streets at once, the next run loads them again from OpenStreetMap, with the edits of earlier runs.
+- Values in a Blob, Raster or Timestamp Offset field that you added are not put back. The tool saves the old roads whole and says so.
+- In a field of yours that has a default value, a street without a value gets the default in the new roads.
+- When you turn the line of a one-way street around (Flip Line), its direction is the edit. The line itself stays as in
+  OpenStreetMap, and so does a turned street without a one-way direction.
+- [Merge Streets With OSM](merge-your-streets.md) numbers the streets of your layer, and their junctions with
+  OpenStreetMap streets, again each time. An edit on such a street, or on the part of an OpenStreetMap street that begins or
+  ends at such a junction, comes back only when the numbers and the place are the same in the new file. Otherwise it is
+  `not in the network`: make it again.
+- The tool does not take an empty value in a field that the network needs, for example `highway` or `oneway`,
+  or the time of a mode that is open. It does not take negative times and delays either.
+  `oneway` and `bike_oneway` are `FT` (along the line), `TF` (against it) or `B` (both), in capitals.
+- A street that ArcGIS Pro only cut in two, where you [snapped a new street to
+  it](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/network-dataset-street-editing.html), is not an edit.
+
+Save your edits and close the map before you run a tool: an edit that you save while it runs can be missed.
+
+All edits are in the layer `Roads_Edits` at the root of the geodatabase. `field`, `original` and `mine` name the edited field
+and hold both values. New and deleted streets have all their values in one text. The field `state` says what became of the edit:
+
+| `state` | Meaning | What to do |
+|---|---|---|
+| `in the network` | Your value is in the new roads | Nothing |
+| `now in OSM too` | OpenStreetMap has your value now, and the street follows it from here on. A name or time that would follow another edit of yours (`name`, `car_kph`, `car_ok`) keeps your value while that edit and this row are there. Look at it after the next update, and type it once more if it changed | Nothing |
+| `in the network, but OSM changed it too` | Your value won. `osm_now` holds the other one | Compare them. Delete the row to keep yours, or type the value of `osm_now` in the roads |
+| `changed again by the tool` | A later step replaced your value. For example, a street that you opened for cars is not connected to the largest car network | Connect the street in OpenStreetMap, or turn off **Keep Only the Largest Connected Network** |
+| `the run did not finish` | The tool stopped before the new network was complete | Run it again before you edit more. If that fails, follow [Recover a previous network](#recover-a-previous-network) |
+| `not in the network` | The street is gone from the file, or the edit cannot be put back yet | The tool tries again in each run. Delete the row to give the edit up |
+
+To take an edit back, type the old value in `Roads` again. To take a deletion back, delete its row in `Roads_Edits`: the next
+run puts the street of OpenStreetMap back. To keep your values without a review when OpenStreetMap changes the
+same field, set `keep_edit` to 1 on the street in `Roads`.
+
+A network from an earlier version has no such record, so nobody can tell its edits from OpenStreetMap values. The first time, the
+tool saves its old layers whole, with `_Before_` and the time in their names. To keep streets that you edited in such a network,
+add a short integer field `keep_edit` to its `Roads` first and set it to 1 on them: they keep all their values, also an empty
+name, number (`ref`) or posted speed (`maxspeed_kph`). When you turned the line of such a street (Flip Line), change `oneway` as
+well: without a record the tool cannot see it. This needs a network
+that has the fields `from_node`, `to_node` and `way_pos`. In one without them the tool never keeps edits and saves the old
+layers each time: [upgrade it](#choose-an-update-action) first. **Create upgraded copy** puts the edits of the roads into the copy and leaves the
+original network as it is. In an enterprise geodatabase edits are not kept, and the tools warn about it: copy the
+layers yourself first. An upgraded copy that goes from a file geodatabase to an enterprise one gets the edits, but no `Roads_Edits`.
 
 ## Output names
 

@@ -84,11 +84,13 @@ def test_rebuild_checks_sources_before_schema_changes(ops, monkeypatch, busy, en
     traffic = os.path.join(gdb, ops.T.TRAFFIC_JOIN_TABLE)
     target = traffic if busy == "traffic" else busy
     api.TestSchemaLock.side_effect = lambda path: path != target
+    api.Exists.side_effect = lambda path: not path.endswith(("_Edits", "_Original", "_Drawn"))
     monkeypatch.setattr(ops, "_line_source", lambda _: sources[0])
     monkeypatch.setattr(ops, "extra_names", lambda _: sources[1:])
     monkeypatch.setattr(ops, "_is_enterprise", lambda _: enterprise)
     monkeypatch.setattr(ops, "_read_all", lambda *_: ([],) * 7)
     monkeypatch.setattr(ops, "_make_edges", lambda *_: [])
+    monkeypatch.setattr(ops, "_find_edits", lambda _: None)
     monkeypatch.setattr(ops.E, "build_turns", lambda *args, **kwargs: [])
     monkeypatch.setattr(ops, "_check_turn_capacity", lambda *_: None)
     with pytest.raises(RuntimeError, match="exclusive schema lock") as exc:
@@ -264,6 +266,12 @@ def _network(*edges, junctions=(), turns=(), zone="", signs=None, traffic=None):
         historicalTrafficData=SimpleNamespace(profilesTableName=traffic, joinTableName="Join"))
 
 
+class _Field(str):
+    """A text field, which is also its name."""
+    type, length, defaultValue, domain = "String", 9, None, ""
+    name = aliasName = property(str)
+
+
 def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(), enterprise=False, owner="", busy=None):
     """A geodatabase with a network of this toolbox in x.gdb/OSM. items: {name: a description or fields} on top of it."""
     network = _network("Roads", junctions=["Roads_Barriers"], turns=["Roads_Turns"], signs="Roads_Signposts")
@@ -290,15 +298,23 @@ def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(),
     if owner:       # listed by the qualified name, found by both
         about.update({path.replace("/OSM", "/%sOSM" % owner, 1): what for path, what in list(about.items())})
     monkeypatch.setattr(ops, "_check_versions", MagicMock())
-    ops.arcpy.Describe.side_effect = about.__getitem__
-    ops.arcpy.ListFields.side_effect = lambda path: [SimpleNamespace(name=n) for n in about[path].fields]
+
+    def describe(path):
+        what = about[path]
+        if hasattr(what, "fields"):
+            what.fields, what.DSID = [_Field(name) for name in what.fields], 1
+            what.spatialReference = SimpleNamespace(type="Projected", metersPerUnit=1.0)
+        return what
+    ops.arcpy.Describe.side_effect = describe
+    ops.arcpy.ListFields.side_effect = lambda path: [_Field(name) for name in about[path].fields]
     ops.arcpy.ListFeatureClasses.return_value = [n for n in found if about["x.gdb/OSM/" + n].dataType == "FeatureClass"]
     monkeypatch.setattr(ops, "_is_enterprise", lambda _: enterprise)
 
 
 def _import(ops, monkeypatch, **options):
     monkeypatch.setattr(ops, "_read_all", MagicMock(return_value=([], [], [5.0], [52.0], [], [], {})))
-    for name in ("_make_edges", "_ensure_gdb", "_insert_edges", "_load_extras", "_create_signposts", "_write_signposts"):
+    for name in ("_make_edges", "_ensure_gdb", "_insert_edges", "_load_extras", "_create_signposts", "_write_signposts",
+                 "_save_originals", "_finish_edits"):
         monkeypatch.setattr(ops, name, MagicMock(return_value=[]))
     monkeypatch.setattr(ops.E, "build_turns", MagicMock(return_value=[]))
     monkeypatch.setattr(ops.G, "build", MagicMock(return_value=[]))
@@ -1450,3 +1466,90 @@ def test_the_editor_link_opens_the_way_or_the_place(ops):
     assert ops._edit_url(12, line).endswith("edit?way=12")
     for no_way in (None, -4):
         assert ops._edit_url(no_way, line).endswith("edit#map=19/24.200000/46.200000")
+
+
+def test_edits_are_saved_before_anything_is_deleted(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    steps = MagicMock()
+    ops.arcpy.management.Delete = steps.delete
+    monkeypatch.setattr(ops, "_save_edits", steps.save)
+    _import(ops, monkeypatch)
+    assert [c[0] for c in steps.method_calls] == ["save", "delete", "delete"]
+    steps.save.side_effect = RuntimeError("disk full")
+    steps.delete.reset_mock()
+    with pytest.raises(RuntimeError, match="disk full"):
+        _import(ops, monkeypatch)
+    steps.delete.assert_not_called()
+
+
+def test_the_record_stays_when_the_old_roads_cannot_be_deleted(ops, monkeypatch):
+    monkeypatch.setattr(ops, "_originals", lambda _: ["x.gdb/Roads_Original"])
+    ops.arcpy.management.Delete.side_effect = RuntimeError("locked")
+    with pytest.raises(RuntimeError, match="locked"):
+        ops._replace_without_network("nd", "x.gdb", ["roads"], [], "roads", False)
+    _dataset(ops, monkeypatch)
+    monkeypatch.setattr(ops, "_save_edits", MagicMock())
+    monkeypatch.setattr(ops, "_find_edits", MagicMock())
+    with pytest.raises(RuntimeError, match="locked"):
+        _import(ops, monkeypatch)
+    ops.arcpy.management.TruncateTable.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["Roads_Edits", "roads_original", "Roads_Drawn"])
+def test_a_network_cannot_have_a_name_that_the_edits_need(ops, monkeypatch, name):
+    _dataset(ops, monkeypatch)
+    with pytest.raises(RuntimeError, match="The roads use the name"):
+        ops._check_import("x.gdb/OSM/Roads", True, network_name=name)
+
+
+@pytest.mark.parametrize("kind, good, bad", [
+    ("SmallInteger", "3", "70000"), ("SmallInteger", "-32768", "-32769"),
+    ("Integer", "70000", "3000000000"), ("Double", "1.5", "inf"), ("Single", "1.5", "1e39"),
+    ("Double", "2.5", "nan"), ("String", "abc", "abcd"), ("Date", "2026-12-27 10:00:00", "soon"), ("BigInteger", "5", "five"),
+    ("Guid", "{12345678-1234-1234-1234-1234567890AB}", "12")])
+def test_a_value_of_the_users_field_must_fit(ops, kind, good, bad):
+    field = SimpleNamespace(type=kind, length=3)
+    assert str(ops._typed(good, field)) == good and ops._typed(None, field) is None
+    with pytest.raises(ValueError):
+        ops._typed(bad, field)
+
+
+@pytest.mark.parametrize("name", ["Roads_Edits", "Roads_Original", "Roads_Drawn"])
+def test_other_data_with_a_name_for_the_edits_stops_the_tool(ops, monkeypatch, name):
+    _dataset(ops, monkeypatch, root=[name])
+    with pytest.raises(RuntimeError, match=name):
+        _import(ops, monkeypatch)
+    with pytest.raises(RuntimeError, match=name):
+        ops._check_edit_names("x.gdb/OSM/Roads")
+    ops.arcpy.management.Delete.assert_not_called()
+
+
+def test_a_network_without_copies_gets_its_old_layers_saved(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    ops.arcpy.management.GetCount.return_value = ["3"]
+    ops._save_edits("x.gdb/OSM/Roads", ops._find_edits("x.gdb/OSM/Roads"))
+    copies = [c.args for c in ops.arcpy.management.CopyFeatures.call_args_list]
+    assert [source for source, _ in copies] == ["x.gdb/OSM/Roads", "x.gdb/OSM/Roads_Barriers", "x.gdb/OSM/Roads_Turns"]
+    assert all(target.startswith("x.gdb/Roads") and "_Before_" in target for _, target in copies)
+    assert "cannot tell" in ops.arcpy.AddWarning.call_args.args[0]
+
+
+def test_an_incomplete_copy_stops_the_tool(ops):
+    ops.arcpy.management.GetCount.side_effect = [["3"], ["2"]]
+    with pytest.raises(RuntimeError, match="2 of 3"):
+        ops._copy_layer("a", "b")
+
+
+def test_a_file_geodatabase_is_known_without_asking_arcgis(ops):
+    assert not ops._is_enterprise(r"C:\GIS\City.GDB\OSM\Roads") and not ops._is_enterprise("/gis/city.gdb")
+    ops.arcpy.Exists.assert_not_called()
+    ops.arcpy.Describe.return_value = SimpleNamespace(dataType="Workspace", workspaceType="RemoteDatabase")
+    assert ops._is_enterprise("/old.gdb/city.sde/OSM/Roads")
+
+
+@pytest.mark.parametrize("name", ["Roads_Edits", "roads_original", "Roads_Drawn"])
+def test_a_feature_dataset_cannot_have_a_name_that_the_edits_need(ops, monkeypatch, name):
+    ops.arcpy.Exists.return_value = False
+    monkeypatch.setattr(ops, "_is_enterprise", lambda _: False)
+    with pytest.raises(RuntimeError, match="another name for the feature dataset"):
+        ops._check_import("x.gdb/%s/Roads" % name, False)
