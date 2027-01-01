@@ -558,9 +558,10 @@ succeeds.
 If that does not work, or there is no such file, make the network again:
 
 1. Copy the layers that you want to keep to a new geodatabase first, also **Roads** when you edited it, and
-   **Roads_Edits** and **Roads_Original**, which bring [your edits](#your-own-edits) back. Give the copy of **Roads** another
-   name, such as **Roads_saved**. If **Roads** cannot be copied, go on with the other layers. A failed **Overwrite** can make a
-   damaged feature dataset unreadable.
+   **Roads_Edits** and **Roads_Original**, which bring [your edits](#your-own-edits) back. Copy **Roads_Drawn** too when it is
+   there: it has the lines of the streets that you drew. Give the copy of **Roads** another name, such as **Roads_saved**.
+   If **Roads** cannot be copied, go on with the other layers. A failed **Overwrite** can make a damaged feature dataset
+   unreadable.
 2. Run **Create OSM Network Dataset** with **Overwrite Existing Feature Dataset**. If it names an empty layer that the
    stopped run left, such as **Roads_Barriers**, delete that layer and run it again.
 3. If the tool fails or refuses for any reason, create the network in the new geodatabase and leave the damaged one.
@@ -571,7 +572,8 @@ line source found", and the same steps help.
 **Upgrade current network** creates a unique subfolder under **Backup Folder** with the
 original network definition (`network.xml`) and a built, verified file geodatabase
 (`recovery.gdb`) before changing the source. XML alone contains no source rows.
-Keep the entire folder. For enterprise data, the database administrator also needs a
+Keep the entire folder. It does not contain **Roads_Drawn**: that layer stays in your geodatabase, so copy it
+from there before you delete the geodatabase. For enterprise data, the database administrator also needs a
 tested native database backup.
 
 There is no automatic rollback. If an upgrade fails after changes begin, keep affected
