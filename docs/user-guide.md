@@ -173,6 +173,9 @@ geodatabase, or create one: in **Catalog**, right-click **Databases** (or a fold
 Use one geodatabase per network. Feature class names are unique across a whole file geodatabase,
 so two imports cannot share one.
 
+Keep the geodatabase on a local disk. In a shared network folder each step of ArcGIS Pro can take many times longer, so
+make the network locally and copy the finished geodatabase to the folder.
+
 You can also write to an enterprise geodatabase (PostgreSQL, SQL Server or Oracle) through a
 database connection file (`.sde`). See [Enterprise geodatabases](enterprise-geodatabases.md).
 
@@ -572,6 +575,7 @@ line source found", and the same steps help.
 **Upgrade current network** creates a unique subfolder under **Backup Folder** with the
 original network definition (`network.xml`) and a built, verified file geodatabase
 (`recovery.gdb`) before changing the source. XML alone contains no source rows.
+Choose a folder without `.gdb` in its name, because ArcGIS Pro can refuse to copy into it.
 Keep the entire folder. It does not contain **Roads_Drawn**: that layer stays in your geodatabase, so copy it
 from there before you delete the geodatabase. For enterprise data, the database administrator also needs a
 tested native database backup.
