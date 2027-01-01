@@ -196,6 +196,47 @@ def test_recovery_and_final_build_reject_network_build_errors(ops):
     ops._check_build(result, "current")
 
 
+HINT = "At least one feature in the network dataset should have hierarchy value 1."
+
+
+@pytest.mark.parametrize("lines, fine", [
+    ([HINT], True), ([HINT, "Source table [Roads_Barriers], Object ID [3]: Standalone"], False),
+    (["Source table [Roads_Barriers], Object ID [1]: Standalone"], False), (["Another problem with 1 feature."], False),
+    ([], False), (None, False)])
+def test_an_area_without_a_motorway_has_no_build_error(ops, tmp_path, lines, fine):
+    log = tmp_path / "BuildErrors_1.txt"
+    if lines is not None:
+        log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    result = MagicMock(messageCount=1)
+    result.getSeverity.return_value = 1
+    result.getMessage.return_value = 'WARNING 030116: Built with some errors.  Error details are at "%s".' % log
+    if fine:
+        ops._check_build(result, "nd")
+    else:
+        with pytest.raises(RuntimeError, match="030116"):
+            ops._check_build(result, "nd")
+
+
+def test_a_stopped_update_leaves_a_way_back(ops, tmp_path):
+    nd = str(tmp_path / "x.gdb" / "OSM" / "OSM_ND")
+    ops.arcpy.Exists.side_effect = lambda path: path != nd
+    (tmp_path / "x.gdb_OSM_ND_recovery.xml").mkdir()        # it cannot be read
+    text = ops.missing_network(nd)
+    (tmp_path / "x.gdb_OSM_ND_recovery.xml").rmdir()
+    assert text.index("copy the layers") < text.index("Overwrite")      # a failed Overwrite can make them unreadable
+    (tmp_path / "x.gdb_OSM_ND_recovery.xml").write_text("<EvaluatedNetworkAttributes/> a template of the user")
+    ops._drop_recovery(nd)
+    assert "recovery.xml" not in ops.missing_network(nd) and (tmp_path / "x.gdb_OSM_ND_recovery.xml").exists()
+    (tmp_path / "x.gdb_OSM_ND_recovery.xml").write_bytes(b"<x/>" + ops.RECOVERY_MARK)
+    assert "x.gdb_OSM_ND_recovery.xml" in ops.missing_network(nd)
+    with pytest.raises(RuntimeError, match="x.gdb_OSM_ND_recovery.xml"):
+        ops.update_network(nd, "new.osm")
+    ops._drop_recovery(nd)
+    assert not (tmp_path / "x.gdb_OSM_ND_recovery.xml").exists()
+    ops.arcpy.Exists.side_effect = lambda path: False
+    assert ops.missing_network(nd) is None and ops.missing_network("Network layer") is None
+
+
 def test_enterprise_upgrade_requires_owner_and_default(ops, monkeypatch):
     props = SimpleNamespace(user="owner", version="sde.DEFAULT")
     ops.arcpy.Describe.return_value = SimpleNamespace(connectionProperties=props)
