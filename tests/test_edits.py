@@ -642,3 +642,22 @@ def test_the_bend_of_a_line_is_the_same_in_degrees_and_on_a_map():
     for lat in (0, 25, 52):
         degrees = [(10 + x / 111320 / np.cos(np.radians(lat)), lat + y / 111320) for x, y in arc]
         assert D._bend(degrees) == pytest.approx(D._bend([(x + 5e5, y + 3e6) for x, y in arc]), abs=0.002)
+
+
+@pytest.mark.parametrize("field", ["oneway", "bike_oneway"])
+@pytest.mark.parametrize("wrong", ["ft", "No", "X"])
+def test_a_direction_that_the_network_does_not_know_is_not_taken(field, wrong):
+    edges, (edit,), *_ = run(STREET, STREET, **{field: wrong})
+    assert edit.state == D.OPEN and value(edges, field) == ["B"]
+
+
+def test_a_street_beside_the_deleted_one_stays_when_osm_cuts_it_later(monkeypatch):
+    monkeypatch.setitem(NODES, 9, (50.0025, 25.9999))
+    monkeypatch.setitem(NODES, 10, (50.003, 25.998))
+    beside = (11, {"highway": "service"}, [1, 9, 4])
+    old, _ = network([*STREET, beside])
+    gone = C.find(rows(old), [r for r in rows(old) if r[0][0] != 10], E.FIELD_NAMES)
+    edges, ways = network([beside, *SIDES, (30, {"highway": "service"}, [9, 10])])
+    assert len(value(edges, "length_m", 11)) == 2
+    _, (edit,), _, removed, _ = D.apply(edges, ways, gone, before=lambda way: {1, 4} if way in (10, 11) else set())
+    assert removed == [] and edit.state == D.OPEN

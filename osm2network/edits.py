@@ -66,6 +66,8 @@ def _fits(change):
         return False
     if not change.field or value in (None, "") and change.field in _NEEDED:
         return False
+    if change.field in ("oneway", "bike_oneway") and value not in ("FT", "TF", "B"):
+        return False
     if change.field in ("ft_delay", "tf_delay", "crossing_min", "wait_min") and value is not None and not value >= 0:
         return False
     limit = LIMITS.get(_KIND.get(change.field))
@@ -189,7 +191,8 @@ class _Finder(object):
                     return None
                 if more > length + spare or any(e is used for used, _ in path):
                     continue
-                if int(e.values[0]) != way and set(e.ends) <= self.before(int(e.values[0])):
+                there = self.before(int(e.values[0])) if int(e.values[0]) != way else ()
+                if there and (set(e.ends) <= there or {first, last} <= there):
                     continue        # it was there beside the edited street
                 if other == last:
                     if more >= length - spare:
