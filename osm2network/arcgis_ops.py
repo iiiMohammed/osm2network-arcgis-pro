@@ -896,7 +896,7 @@ def _typed(value, field):
              "Double": D.LIMITS["DOUBLE"]}.get(field.type)
     if limit:
         number = float(value) if field.type in ("Double", "Single") or "." in value else int(value)
-        if not abs(number) <= limit:
+        if not -limit - 1 <= number <= limit:
             raise ValueError("too large")
         return number if field.type in ("Double", "Single") else int(number)
     moment = {"Date": datetime.datetime, "DateOnly": datetime.date, "TimeOnly": datetime.time}[field.type]

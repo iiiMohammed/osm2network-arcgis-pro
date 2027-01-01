@@ -24,11 +24,13 @@ def gdb(ops, monkeypatch):  # noqa: F811
     for name in ("_load_extras", "_create_signposts", "_write_signposts", "_ensure_gdb"):
         monkeypatch.setattr(ops, name, MagicMock())
     monkeypatch.setattr(ops.G, "build", MagicMock())
-    ids = np.array(sorted(NODES), dtype=np.int64)
-    lons, lats = (np.array([NODES[n][k] for n in sorted(NODES)]) for k in (0, 1))
 
-    def make(ways, keep_connected=False, **tags):
-        ways = network(ways, **tags)[1]
+    def make(ways, keep_connected=False, extra=None, **tags):
+        nodes = {**NODES, **(extra or {})}
+        ids = np.array(sorted(nodes), dtype=np.int64)
+        lons, lats = (np.array([nodes[n][k] for n in sorted(nodes)]) for k in (0, 1))
+        street = {"highway": "residential", "name": "Old", **tags}
+        ways = [(way, tag or street, refs) for way, tag, refs in ways]
         monkeypatch.setattr(ops, "_read_all", lambda *_: (ways, ids, lons, lats, [], [], {}))
         ops.import_osm("a.osm", "x.gdb", overwrite=True, spatial_ref=fake_gdb.SR, keep_connected=keep_connected)
     tables["make"], tables["ops"] = make, ops
@@ -766,3 +768,20 @@ def test_a_deleted_street_of_the_merge_tool_does_not_delete_one_with_another_num
     gdb[ROADS].rows.remove(street(gdb, -17)[0])
     gdb["make"]([(-18, None, [1, 2, 3, 4]), *SIDES])
     assert len(street(gdb, -18)) == 1 and saved(gdb, "state") == [("not in the network",)]
+
+
+@pytest.mark.parametrize("first", ["delete", "name"])
+def test_an_edit_on_a_street_that_got_an_old_number_does_not_bring_the_old_edit_to_it(gdb, first):
+    gdb["make"]([(-7, None, [-1, -2]), *STREET], extra={-1: (50.01, 26.01), -2: (50.013, 26.01)})
+    if first == "delete":
+        gdb[ROADS].rows.remove(street(gdb, -7)[0])
+    else:
+        street(gdb, -7)[0]["name"] = "First"
+    gdb["make"](STREET)
+    there = {-1: (50.02, 26.02), -2: (50.023, 26.02)}     # merged again: the number is now a street somewhere else
+    gdb["make"]([(-7, None, [-1, -2]), *STREET], extra=there)
+    assert street(gdb, -7)[0]["name"] == "Old"
+    street(gdb, -7)[0]["name"] = "Mine"
+    for _ in range(2):
+        gdb["make"]([(-7, None, [-1, -2]), *STREET], extra=there)
+        assert [row["name"] for row in street(gdb, -7)] == ["Mine"]

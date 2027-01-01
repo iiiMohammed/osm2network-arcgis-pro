@@ -74,7 +74,7 @@ def _fits(change):
         return False
     limit = LIMITS.get(_KIND.get(change.field))
     if limit:
-        return value is None or abs(value) <= limit     # also false for a value that is not a number
+        return value is None or -limit - 1 <= value <= limit     # also false for a value that is not a number
     return change.field not in _SIZE or len(value or "") <= _SIZE[change.field]
 
 
@@ -353,6 +353,8 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=N
         place = None
         if c.kind == C.DELETED and id(c) not in covered or c.kind == C.VALUE and _fits(c):
             place = found.get(_key(c))
+            if place and c.shape and numbered.get(_key(c), c) is not c:
+                place = _same_place(_key(c), place, c.length, ends(c))      # an older row can be of another street
             if place and c.shape and _key(c)[1] == _key(c)[2]:
                 place = _around(place, c.shape)
         for e in place[0] if place else ():

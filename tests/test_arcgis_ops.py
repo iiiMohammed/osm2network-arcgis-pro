@@ -1503,7 +1503,8 @@ def test_a_network_cannot_have_a_name_that_the_edits_need(ops, monkeypatch, name
 
 
 @pytest.mark.parametrize("kind, good, bad", [
-    ("SmallInteger", "3", "70000"), ("Integer", "70000", "3000000000"), ("Double", "1.5", "inf"), ("Single", "1.5", "1e39"),
+    ("SmallInteger", "3", "70000"), ("SmallInteger", "-32768", "-32769"),
+    ("Integer", "70000", "3000000000"), ("Double", "1.5", "inf"), ("Single", "1.5", "1e39"),
     ("Double", "2.5", "nan"), ("String", "abc", "abcd"), ("Date", "2026-12-27 10:00:00", "soon"), ("BigInteger", "5", "five"),
     ("Guid", "{12345678-1234-1234-1234-1234567890AB}", "12")])
 def test_a_value_of_the_users_field_must_fit(ops, kind, good, bad):
