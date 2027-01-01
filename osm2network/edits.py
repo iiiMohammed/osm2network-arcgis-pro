@@ -27,6 +27,9 @@ _AT = {name: i for i, name in enumerate(E.FIELD_NAMES)}
 _SIZE = {name: size for name, kind, size, _ in E.FIELDS if kind == "TEXT"}
 _CAST = {name: {"TEXT": str, "DOUBLE": float}.get(kind, lambda v: int(float(v))) for name, kind, _, _ in E.FIELDS}
 _TIMES = {"car_min": "car_ok", "walk_min": "foot_ok", "bike_min": "bike_ok"}
+# what the tool fills in again after an edit of another field
+_FOLLOWS = {"name_ar": ("name",), "name_en": ("name",), "car_min": ("car_kph", "car_ok"), "walk_min": ("foot_ok",),
+            "bike_min": ("bike_ok",)}
 _TURNED = {"FT": "TF", "TF": "FT"}
 # what a turned line changes, apart from the one-way fields
 _ENDS = ("ft_delay", "tf_delay", "f_elev", "t_elev")
@@ -534,12 +537,14 @@ class Edits(object):
         marks = [*found, *(c for _, c, _ in rows)] if everything else found
         self._keep = {_identity(c)[1] for c in marks if c.field == KEEP_FIELD and c.mine == "1"}
         self._flagged, self.old_rows, again, seen = set(), [], [], set()
+        active = {_identity(c)[1:3] for c in (*found, *(c for _, c, state in rows if state != SAME)) if c.kind == C.VALUE}
         for oid, change, state in rows:
             me = _identity(change)
             if state == CHECK:
                 self._flagged.add(me)
             # what is in the network is found there, unless the user took it back
-            wanted = (state in (None, OPEN, OVERRULED) or state == SAME and me[1] in self._keep
+            wanted = (state in (None, OPEN, OVERRULED) or state == SAME and (
+                          me[1] in self._keep or any((me[1], field) in active for field in _FOLLOWS.get(change.field, ())))
                       or everything and state != SAME)
             if wanted and me not in now and me not in seen:
                 seen.add(me)

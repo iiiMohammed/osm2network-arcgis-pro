@@ -607,6 +607,7 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
   more, the deleted street stays. When a run fails and
   you change the line of a drawn street before the next run, `Roads_Drawn` has both lines: delete the old one.
 - **Create upgraded copy** does not collect drawn streets. They stay in the network that you copied, and the tool says how many.
+- Edits in `Roads_Signposts` and its streets table are lost without a message: the tool always writes them from OpenStreetMap.
 - Moved lines are not put back. The street has the line of OpenStreetMap again, and `Roads_Edits` keeps yours.
 - Values on a piece of a street that you cut are saved but not put back. A value that all
   pieces have counts for the whole street. When OpenStreetMap has cut a street, a delay or ferry time that you gave to the
@@ -637,7 +638,7 @@ and hold both values. New and deleted streets have all their values in one text.
 | `state` | Meaning | What to do |
 |---|---|---|
 | `in the network` | Your value is in the new roads | Nothing |
-| `now in OSM too` | OpenStreetMap has your value now, and the street follows it from here on | Nothing |
+| `now in OSM too` | OpenStreetMap has your value now, and the street follows it from here on. A name or time that would follow another edit of yours (`name`, `car_kph`, `car_ok`) keeps your value | Nothing |
 | `in the network, but OSM changed it too` | Your value won. `osm_now` holds the other one | Compare them. Delete the row to keep yours, or type the value of `osm_now` in the roads |
 | `changed again by the tool` | A later step replaced your value. For example, a street that you opened for cars is not connected to the largest car network | Connect the street in OpenStreetMap, or turn off **Keep Only the Largest Connected Network** |
 | `the run did not finish` | The tool stopped before the new network was complete | Run it again before you edit more. If that fails, the old layers are damaged and ArcGIS Pro can refuse to delete them. Make a new file geodatabase, copy `Roads_Edits`, `Roads_Original` and your own layers into it, and create the network there. Your edits come back from the first two |

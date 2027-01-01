@@ -670,3 +670,21 @@ def test_a_deletion_that_is_taken_back_after_a_stopped_run_stays_taken_back(gdb,
     for _ in range(2):
         gdb["make"](STREET)
         assert len(street(gdb)) == 1 and saved(gdb, "change") == []
+
+
+@pytest.mark.parametrize("source, mine, field", [("name", "Mine", "name_ar"), ("car_kph", 6.0, "car_min")])
+def test_a_value_that_is_set_back_to_osm_does_not_follow_the_other_edit_again(gdb, source, mine, field):
+    gdb["make"](STREET, name="Theirs")
+    osm = street(gdb)[0][field]
+    street(gdb)[0][source] = mine
+    gdb["make"](STREET, name="Theirs")
+    assert street(gdb)[0][field] != osm     # it follows the edit
+    street(gdb)[0][field] = osm
+    for _ in range(3):
+        gdb["make"](STREET, name="Theirs")
+        assert (street(gdb)[0][source], street(gdb)[0][field]) == (mine, osm)
+        assert (field, "now in OSM too") in saved(gdb, "field", "state")
+    street(gdb)[0][field] = osm = "Third" if field == "name_ar" else 9.0
+    for _ in range(2):
+        gdb["make"](STREET, name="Theirs")
+        assert street(gdb)[0][field] == osm
