@@ -661,3 +661,23 @@ def test_a_street_beside_the_deleted_one_stays_when_osm_cuts_it_later(monkeypatc
     assert len(value(edges, "length_m", 11)) == 2
     _, (edit,), _, removed, _ = D.apply(edges, ways, gone, before=lambda way: {1, 4} if way in (10, 11) else set())
     assert removed == [] and edit.state == D.OPEN
+
+
+def test_an_edit_on_a_part_of_a_roundabout_that_osm_removed_does_not_go_to_the_rest(roundabout):
+    old = [(10, None, [1, 2, 3, 4, 1]), *roundabout]
+    edges = network(old)[0]
+    was = rows(edges)
+    part = [i for i, (key, *_) in enumerate(was) if key[0] == 10 and key[3] == 1]
+    named = [(k, s, tuple("Mine" if i in part and n == "name" else v for n, v in zip(E.FIELD_NAMES, row)))
+             for i, (k, s, row) in enumerate(was)]
+    for now in ([r for i, r in enumerate(was) if i not in part], named):
+        left, ways = network([(10, None, [3, 4, 1, 2]), *roundabout])
+        out, (edit,), _, removed, _ = D.apply(left, ways, C.find(was, now, E.FIELD_NAMES),
+                                              before=lambda way: {1, 2, 3, 4} if way == 10 else set())
+        assert removed == [] and value(out, "name") == ["Old"] * 3 and edit.state == D.OPEN
+
+
+def test_a_mode_is_open_or_closed():
+    assert run(STREET, STREET, car_ok=2)[1][0].state == D.OPEN
+    row = change(field="ONEWAY", mine="X")
+    assert D.Edits([], [(1, row, None)], everything=True).changes[0].field == "oneway"

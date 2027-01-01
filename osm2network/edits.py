@@ -68,6 +68,8 @@ def _fits(change):
         return False
     if change.field in ("oneway", "bike_oneway") and value not in ("FT", "TF", "B"):
         return False
+    if change.field in ("car_ok", "foot_ok", "bike_ok") and value not in (0, 1):
+        return False        # the network takes only 1 as open
     if change.field in ("ft_delay", "tf_delay", "crossing_min", "wait_min") and value is not None and not value >= 0:
         return False
     limit = LIMITS.get(_KIND.get(change.field))
@@ -152,8 +154,11 @@ class _Finder(object):
         elsewhere = self._elsewhere(way, first, last, both, length)
         if elsewhere and _off(shape, *elsewhere[:2]) < off - 0.05:
             return elsewhere
+        # The edited part can be gone, and this is the rest of the ring: it runs the other way or over nodes where other parts
+        # of the way met
         refs = self.places[own[0][0]][own[0][1]]
-        return None if _other_side(shape, *place[:2]) or refs[0] == refs[-1] else place
+        rest = place[1] or self.before and ({n for e in place[0] for n in e.ends} - {first, last}) & self.before(way)
+        return None if _other_side(shape, *place[:2]) or refs[0] == refs[-1] or rest else place
 
     def _elsewhere(self, way, first, last, places, length):
         if self.before is None or way < 0:      # the merge tool gives its numbers to other streets
@@ -572,7 +577,7 @@ class Edits(object):
     """
 
     def __init__(self, found, rows=(), everything=False, applied=()):
-        rows, names = list(rows), {}
+        rows, names = list(rows), {name: name for name in E.FIELD_NAMES}
         for c in (*found, *(c for _, c, _ in rows)):        # ArcGIS does not tell "Width" from "width"
             names.setdefault((c.field or "").lower(), c.field)
         found = [c._replace(field=names[(c.field or "").lower()]) for c in found]
