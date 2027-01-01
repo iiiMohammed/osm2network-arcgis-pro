@@ -581,3 +581,45 @@ def test_an_edit_on_a_street_of_the_merge_tool_does_not_go_to_another_number():
     edges, (edit,), *_ = run([(-17, None, [1, 2, 3, 4]), *SIDES], [(-18, None, [1, 2, 3, 4]), *SIDES],
                              edited(network([(-17, None, [1, 2, 3, 4]), *SIDES])[0], -17, name="Mine"))
     assert edit.state == D.OPEN and value(edges, "name", -18) == ["Old"]
+
+
+ROUND = {1: (50.0, 26.0), 2: (50.001, 26.0), 3: (50.001, 26.001), 4: (50.0, 26.0012)}
+
+
+@pytest.fixture
+def roundabout(monkeypatch):
+    """A ring 1-2-3-4-1 with a side street at each node, so four edges."""
+    monkeypatch.setattr("test_edits.NODES", {**ROUND, **{n + 4: (x + 0.0005, y + 0.003) for n, (x, y) in ROUND.items()}})
+    return [(20 + n, {"highway": "service"}, [n, n + 4]) for n in ROUND]
+
+
+@pytest.mark.parametrize("new", [
+    [(10, None, [3, 4, 1, 2]), (11, None, [2, 3])], [(10, None, [2, 1, 4, 3]), (11, None, [2, 3])],
+    [(10, None, [3, 2, 1, 4, 3])], [(10, None, [2, 1, 4, 3, 2])]])
+def test_an_edit_on_a_roundabout_that_osm_cut_or_began_elsewhere_stays_on_its_part(roundabout, new):
+    old = [(10, None, [1, 2, 3, 4, 1]), *roundabout]
+    edges = network(old)[0]
+    for part in [e for e in edges if e.values[0] == 10]:
+        gone = C.find(rows(edges), [r for e, r in zip(edges, rows(edges)) if e is not part], E.FIELD_NAMES)
+        before, ways = network([*new, *roundabout])
+        removed = D.apply(before, ways, gone, before=lambda way: {1, 2, 3, 4} if way == 10 else set())[3]
+        assert all(set(e.coords) == set(part.coords) for e in removed)
+        if set(part.coords) == {ROUND[2], ROUND[3]}:
+            assert len(removed) == 1
+
+
+def test_two_edited_parts_of_a_ring_that_osm_joined_keep_their_edit(roundabout):
+    old = [(10, None, [1, 2, 3, 4, 1]), *roundabout]
+    edges = network(old)[0]
+    was = rows(edges)
+    now = [(k, s, tuple("Mine" if k[0] == 10 and k[3] in (1, 2) and n == "name" else v for n, v in zip(E.FIELD_NAMES, row)))
+           for k, s, row in was]
+    out, edits, *_ = run(old, [old[0], *(w for w in roundabout if w[0] != 23)], C.find(was, now, E.FIELD_NAMES))
+    assert value(out, "name") == ["Old", "Mine", "Old"] and {e.state for e in edits} == {D.KEPT}
+
+
+def test_a_street_that_bends_a_little_to_the_other_side_now_keeps_its_edit(monkeypatch):
+    monkeypatch.setitem(NODES, 2, (50.002, 26.00005))
+    changes = edited(network(STREET)[0], name="Mine")
+    monkeypatch.setitem(NODES, 2, (50.002, 25.99995))
+    assert value(run(STREET, STREET, changes)[0], "name") == ["Mine"]

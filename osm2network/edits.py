@@ -126,29 +126,36 @@ class _Finder(object):
         shape: the line of the edited street as WKB, in any coordinate system
         """
         way, first, last, pos = key
+        same = None
         for part in range(len(self.places.get(way, ()))):
             for start, _, e in self.edges[way, part]:
                 if start == pos and e.ends == (first, last):
-                    refs = self.places[way][part]
-                    # after OSM turned a ring, its other side can have the key of the edited one
-                    ring = max(refs.count(first), refs.count(last)) > 1
-                    other = (self._on((way, part), first, last, length) if ring and length and not _as_long([e], length)
-                             else None)
-                    if ring and not other and first != last and _other_side(shape, [e], False):
-                        return None     # both sides can be as long
-                    return other or ([e], False, False)
+                    # after OSM turned or cut a ring, its other side can have the key of the edited one
+                    same = [e], False, False
+                    if first == last or (not length or _as_long([e], length)) and not _other_side(shape, *same[:2]):
+                        return same
         both = self.by_node[first] & self.by_node[last]
         own = [place for place in both if place[0] == way]
-        if own:
-            place = self._on(own[0], first, last, length) if len(own) == 1 else None
-            refs = self.places[own[0][0]][own[0][1]]
-            if place and refs[0] == refs[-1] and first != last and (
-                    place[2] or length and not _as_long(place[0], length) or _other_side(shape, *place[:2])):
-                return None         # the way is a ring that begins at another node now, and this can be its other side
+        if not own:
+            place = self._elsewhere(way, first, last, both, length)
+            return place if place and not _other_side(shape, *place[:2]) else None
+        place = (self._on(own[0], first, last, length) if len(own) == 1 else None) or same
+        if not place or place[2] or first == last:
             return place
+        # OSM can have cut a ring, or begun it at another node. Then this can be its other side
+        elsewhere = self._elsewhere(way, first, last, both, length)
+        if elsewhere and (_other_side(shape, *elsewhere[:2]) or elsewhere[0] == place[0]):
+            elsewhere = None
+        side = _other_side(shape, *place[:2])
+        if not side and (not length or _as_long(place[0], length)):
+            return None if elsewhere else place
+        refs = self.places[own[0][0]][own[0][1]]
+        return elsewhere or (None if side or refs[0] == refs[-1] else place)
+
+    def _elsewhere(self, way, first, last, places, length):
         if self.before is None or way < 0:      # the merge tool gives its numbers to other streets
             return None
-        return self._other(first, last, both, length) or self._chain(way, first, last, length)
+        return self._other(first, last, places, length) or self._chain(way, first, last, length)
 
     def _other(self, first, last, places, length):
         # a way that was there beside the edited one is another street
@@ -224,11 +231,12 @@ def _bend(points):
 
 def _other_side(shape, edges, turned):
     """Whether the edges bend to the other side of the line between their ends than the edited street did."""
-    if not shape:
+    if not shape or len(shape) < 9:     # no line
         return False
     was = _bend([p for part in C.parts(shape) for p in part])
     now = _bend([p for e in edges for p in e.coords]) * (-1 if turned else 1)
-    return was * now < 0 and min(abs(was), abs(now)) > 0.02
+    # a street that is nearly straight can bend to both sides when a mapper draws it again
+    return was * now < 0 and min(abs(was), abs(now)) > 0.02 and max(abs(was), abs(now)) > 0.1
 
 
 def _as_long(edges, length):

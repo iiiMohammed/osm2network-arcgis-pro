@@ -75,7 +75,7 @@ EDIT_FIELDS = [
     ("definition", "TEXT", 32000, "Definition of a field that you added"),
 ]
 # also tells this layer from a copy of the roads that the user made
-DRAWN_FIELDS = [("saved_on", "DATE", None, "Saved by the toolbox on")]
+DRAWN_FIELDS = [("drawn_saved_on", "DATE", None, "Saved by the toolbox on")]
 KEEP_FIELDS = [(D.KEEP_FIELD, "SHORT", None, "1 = keep my edits, also when OSM changes")]
 _FIELD_TYPES = {"String": "TEXT", "Integer": "LONG", "SmallInteger": "SHORT", "Double": "DOUBLE", "Single": "FLOAT",
                 "Date": "DATE", "Guid": "GUID", "BigInteger": "BIGINTEGER", "DateOnly": "DATEONLY", "TimeOnly": "TIMEONLY"}
@@ -478,8 +478,8 @@ def _save_drawn(roads, oids, own=()):
     if new:     # the user added them to the roads after this layer was made
         arcpy.management.AddFields(path, new)
     have = _value_fields(arcpy.Describe(path))
-    names, wanted = [f.name for name, f in _value_fields(about).items() if name in have and name != "saved_on"], set(oids)
-    fields, now = names + ["saved_on"], datetime.datetime.now().replace(microsecond=0)
+    names, wanted = [f.name for name, f in _value_fields(about).items() if name in have and name != "drawn_saved_on"], set(oids)
+    fields, now = names + ["drawn_saved_on"], datetime.datetime.now().replace(microsecond=0)
     with arcpy.da.SearchCursor(roads, ["OID@", "SHAPE@WKB", "SHAPE@"] + names) as cursor:
         streets = {}        # two streets can have one line
         for oid, wkb, *row in cursor:
@@ -645,7 +645,7 @@ def _check_edit_names(roads):
         return
     gdb = os.path.dirname(os.path.dirname(roads))
     wanted = {_edits_layer(roads): _is_edits_layer,
-              _drawn_layer(roads): lambda found: has_fields(found, [*D.KEYS, "highway", "saved_on"])}
+              _drawn_layer(roads): lambda found: has_fields(found, [*D.KEYS, "highway", "drawn_saved_on"])}
     wanted[original_name(roads)] = lambda found: has_fields(found, [f[0] for f in ORIGINAL_FIELDS])
     for path, ours in wanted.items():
         # names are unique across a whole geodatabase
