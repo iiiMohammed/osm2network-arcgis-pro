@@ -142,15 +142,16 @@ class _Finder(object):
         place = (self._on(own[0], first, last, length) if len(own) == 1 else None) or same
         if not place or place[2] or first == last:
             return place
-        # OSM can have cut a ring, or begun it at another node. Then this can be its other side
+        # OSM can have cut a ring, or begun it at another node. Then this can be its other side, which has another shape.
+        # The length does not tell: it changes when a mapper draws the street again
+        off = _off(shape, *place[:2])
+        if off <= 0.05:
+            return place
         elsewhere = self._elsewhere(way, first, last, both, length)
-        if elsewhere and (_other_side(shape, *elsewhere[:2]) or elsewhere[0] == place[0]):
-            elsewhere = None
-        side = _other_side(shape, *place[:2])
-        if not side and (not length or _as_long(place[0], length)):
-            return None if elsewhere else place
+        if elsewhere and _off(shape, *elsewhere[:2]) < off - 0.05:
+            return elsewhere
         refs = self.places[own[0][0]][own[0][1]]
-        return elsewhere or (None if side or refs[0] == refs[-1] else place)
+        return None if _other_side(shape, *place[:2]) or refs[0] == refs[-1] else place
 
     def _elsewhere(self, way, first, last, places, length):
         if self.before is None or way < 0:      # the merge tool gives its numbers to other streets
@@ -225,16 +226,28 @@ class _Finder(object):
 def _bend(points):
     """How far a line bends away from the straight line between its ends: 0 for none, 0.3 for half a circle. Left or right
     gives the sign."""
+    x, y = points[0]
+    if abs(x) <= 360 and abs(y) <= 90:      # degrees: in the shape that a map projection gives the line
+        points = [(a * math.cos(math.radians(y)), b) for a, b in points]
     size = sum(map(math.dist, points, points[1:]))
     return C.winding(points) / size ** 2 if size else 0.0
 
 
+def _bends(shape, edges, turned):
+    """The bends of the edited street and of the edges, or None."""
+    was = [p for part in C.parts(shape) for p in part] if shape and len(shape) >= 9 else []     # shorter is no line
+    return (_bend(was), _bend([p for e in edges for p in e.coords]) * (-1 if turned else 1)) if was else None
+
+
+def _off(shape, edges, turned):
+    """How much the edges bend in another way than the edited street did."""
+    bends = _bends(shape, edges, turned)
+    return abs(bends[0] - bends[1]) if bends else 0.0
+
+
 def _other_side(shape, edges, turned):
     """Whether the edges bend to the other side of the line between their ends than the edited street did."""
-    if not shape or len(shape) < 9:     # no line
-        return False
-    was = _bend([p for part in C.parts(shape) for p in part])
-    now = _bend([p for e in edges for p in e.coords]) * (-1 if turned else 1)
+    was, now = _bends(shape, edges, turned) or (0, 0)
     # a street that is nearly straight can bend to both sides when a mapper draws it again
     return was * now < 0 and min(abs(was), abs(now)) > 0.02 and max(abs(was), abs(now)) > 0.1
 

@@ -623,3 +623,22 @@ def test_a_street_that_bends_a_little_to_the_other_side_now_keeps_its_edit(monke
     changes = edited(network(STREET)[0], name="Mine")
     monkeypatch.setitem(NODES, 2, (50.002, 25.99995))
     assert value(run(STREET, STREET, changes)[0], "name") == ["Mine"]
+
+
+def test_an_edit_does_not_go_to_a_new_street_that_is_as_long_as_the_edited_one_was(monkeypatch):
+    changes = edited(network(STREET)[0], name="Mine")
+    length = changes[0].length
+    for n, place in {2: (50.002, 26.0003), 3: (50.003, 25.9997), 10: (50.0025, 25.99999)}.items():      # drawn again
+        monkeypatch.setitem(NODES, n, place)
+    edges, ways = network([*STREET, (40, {"highway": "service", "name": "New"}, [1, 10, 4])])
+    new, = value(edges, "length_m", 40)
+    assert abs(new - length) < 1 and abs(value(edges, "length_m")[0] - length) > 0.01 * length + 1
+    D.apply(edges, ways, changes, before=lambda way: {1, 4} if way == 10 else set())
+    assert value(edges, "name") == ["Mine"] and value(edges, "name", 40) == ["New"]
+
+
+def test_the_bend_of_a_line_is_the_same_in_degrees_and_on_a_map():
+    arc = [(x, 0.3 * (x / 100 - x * x / 10000) * 400) for x in range(0, 101, 10)]
+    for lat in (0, 25, 52):
+        degrees = [(10 + x / 111320 / np.cos(np.radians(lat)), lat + y / 111320) for x, y in arc]
+        assert D._bend(degrees) == pytest.approx(D._bend([(x + 5e5, y + 3e6) for x, y in arc]), abs=0.002)
