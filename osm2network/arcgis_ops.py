@@ -480,8 +480,9 @@ def _own_layers(roads):
 
 def _unfinished(path):
     """Whether an earlier run was stopped while it made this layer: no rows, and no field that this toolbox does not write."""
-    if int(arcpy.management.GetCount(path)[0]):
-        return False
+    with arcpy.EnvManager(extent=None):        # Get Count leaves out the rows outside a processing extent
+        if int(arcpy.management.GetCount(path)[0]):
+            return False
     ours = {f[0].lower() for f in (*E.FIELDS, *E.BARRIER_FIELDS, *E.TURN_FIELDS, *G.FIELDS, *G.STREET_FIELDS)} | {"edge_count"}
     names = [f.name.lower() for f in arcpy.ListFields(path) if not getattr(f, "required", False)]
     return all(name in ours or re.fullmatch(r"edge\d+(end|fcid|fid|pos)|edge1end", name) for name in names)
@@ -1196,8 +1197,8 @@ def _only_hierarchy_hint(nd, message):
     """Whether a build warned only that no road has hierarchy 1, as in an area without a motorway.
 
     Pro gives this hint and real errors in one message, 030116, and names a file with a line for each. An error names
-    its source and Object ID in brackets. The text can be in another language, so the roads decide what a line without
-    them means.
+    its source and Object ID in brackets. The text can be in another language, so a single line without them that has the
+    number 1 is the hint, when the roads fit it.
     """
     found = re.search(r'"([^"]+\.txt)"', message)
     try:
@@ -1205,7 +1206,7 @@ def _only_hierarchy_hint(nd, message):
             lines = [line for line in f if line.strip()]
     except (AttributeError, OSError):
         return False
-    if len(lines) != 1 or "[" in lines[0]:
+    if len(lines) != 1 or "[" in lines[0] or not re.search(r"\b1\b", lines[0]):
         return False
     top = "highway IN ('motorway', 'motorway_link', 'trunk', 'trunk_link')"         # level 1 in T.HIERARCHY_PRELOGIC
     with arcpy.da.SearchCursor(_line_source(nd), ["highway"], top) as rows:
@@ -1424,6 +1425,9 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
             raise
 
 
+RECOVERY_MARK = b"\n<!-- Recovery file of OSM2Network. It is deleted when the network is complete again. -->\n"
+
+
 def _recovery_file(nd):
     """Where an update keeps the template of a network in a file geodatabase while the network does not exist."""
     gdb = os.path.dirname(os.path.dirname(nd))
@@ -1431,11 +1435,11 @@ def _recovery_file(nd):
 
 
 def _is_recovery(path):
-    """Whether the file is a template of a network, so that a file of the user with the same name stays."""
+    """Whether an update wrote the file, to its end. A file of the user with the same name stays."""
     if not os.path.isfile(path):
         return False
-    with open(path, encoding="utf-8-sig", errors="replace") as f:
-        return "<EvaluatedNetworkAttributes" in f.read()
+    with open(path, "rb") as f:
+        return f.read().endswith(RECOVERY_MARK)
 
 
 def _drop_recovery(nd):
@@ -1449,7 +1453,8 @@ def missing_network(nd):
     fds = os.path.dirname(nd)
     if arcpy.Exists(nd) or not os.path.dirname(fds).lower().endswith((".gdb", ".sde")) or not arcpy.Exists(fds):
         return None
-    text = "The network dataset %s does not exist. An update that was stopped can leave it out. " % nd
+    text = ("The network dataset %s does not exist. Check its name first. An update that was stopped can leave it out. "
+            % nd)
     if _is_recovery(_recovery_file(nd)):
         text += ("Restore it with Create Network Dataset From Template and the template %s, then run the update again. Or "
                  % _recovery_file(nd))
@@ -1556,7 +1561,9 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
                 try:        # the temp folder can be emptied before the user reads the message
                     if os.path.exists(_recovery_file(nd)) and not _is_recovery(_recovery_file(nd)):
                         raise FileExistsError(_recovery_file(nd))
-                    template = shutil.copyfile(template, _recovery_file(nd))
+                    with open(template, "rb") as source, open(_recovery_file(nd), "wb") as target:
+                        target.write(source.read() + RECOVERY_MARK)
+                    template = _recovery_file(nd)
                 except OSError:
                     _msg("The template of the network stays in " + template)
         try:

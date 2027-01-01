@@ -196,7 +196,7 @@ def test_recovery_and_final_build_reject_network_build_errors(ops):
 
 @pytest.mark.parametrize("lines, top, fine", [
     (["At least one feature in the network dataset should have hierarchy value 1."], [], True),
-    (["Una entidad debe tener el valor 1."], [], True),
+    (["Una entidad debe tener el valor 1."], [], True), (["The network has another problem."], [], False),
     (["At least one feature in the network dataset should have hierarchy value 1."], [("trunk",)], False),
     (["At least one feature should have hierarchy value 1.", "Source table [Roads_Barriers], Object ID [3]"], [], False),
     (["Source table [Roads_Barriers], Object ID [3]: Standalone"], [], False), ([], [], False), (None, [], False)])
@@ -221,10 +221,10 @@ def test_a_stopped_update_leaves_a_way_back(ops, tmp_path):
     ops.arcpy.Exists.side_effect = lambda path: path != nd
     text = ops.missing_network(nd)
     assert text.index("copy the layers") < text.index("Overwrite")      # a failed Overwrite can make them unreadable
-    (tmp_path / "x.gdb_OSM_ND_recovery.xml").write_text("a file of the user")
+    (tmp_path / "x.gdb_OSM_ND_recovery.xml").write_text("<EvaluatedNetworkAttributes/> a template of the user")
     ops._drop_recovery(nd)
     assert "recovery.xml" not in ops.missing_network(nd) and (tmp_path / "x.gdb_OSM_ND_recovery.xml").exists()
-    (tmp_path / "x.gdb_OSM_ND_recovery.xml").write_text("<EvaluatedNetworkAttributes/>")
+    (tmp_path / "x.gdb_OSM_ND_recovery.xml").write_bytes(b"<x/>" + ops.RECOVERY_MARK)
     assert "x.gdb_OSM_ND_recovery.xml" in ops.missing_network(nd)
     with pytest.raises(RuntimeError, match="x.gdb_OSM_ND_recovery.xml"):
         ops.update_network(nd, "new.osm")
@@ -237,7 +237,9 @@ def test_a_stopped_update_leaves_a_way_back(ops, tmp_path):
 @pytest.mark.parametrize("rows, fields, replaced", [(0, (), True), (0, ("osm_id",), True), (1, (), False), (0, ("mine",), False)])
 def test_a_layer_of_a_stopped_import_is_replaced(ops, monkeypatch, rows, fields, replaced):
     _dataset(ops, monkeypatch, {"Roads_Barriers": fields}, hide=("OSM_ND", "OSM_ND_Junctions"))
-    ops.arcpy.management.GetCount.return_value = [rows]
+    inside = []         # Get Count honors a processing extent, so the count must be made without one
+    ops.arcpy.EnvManager.side_effect = lambda **env: inside.append(env) or MagicMock()
+    ops.arcpy.management.GetCount.side_effect = lambda _: [rows if inside and inside[-1] == {"extent": None} else 0]
     if replaced:
         assert ops._check_import("x.gdb/OSM/Roads", True)[0][0] == "x.gdb/OSM"
     else:
