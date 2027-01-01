@@ -554,7 +554,8 @@ class Edits(object):
         marks = [*found, *(c for _, c, _ in rows)] if everything else found
         self._keep = {_identity(c)[1] for c in marks if c.field == KEEP_FIELD and c.mine == "1"}
         self._flagged, self.old_rows, again, seen = set(), [], [], set()
-        active = {_identity(c)[1:3] for c in (*found, *(c for _, c, state in rows if state != SAME)) if c.kind == C.VALUE}
+        # edits that were there already when the user set a name or time back to OSM. A newer one changes these as always
+        active = {_identity(c)[1:3] for _, c, state in rows if state != SAME and c.kind == C.VALUE}
         for oid, change, state in rows:
             me = _identity(change)
             if state == CHECK:

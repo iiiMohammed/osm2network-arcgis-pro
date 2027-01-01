@@ -716,3 +716,29 @@ def test_a_layer_of_the_user_with_osm_fields_is_not_the_layer_of_drawn_streets(g
     gdb[os.path.join("x.gdb", "Roads_Drawn")] = fake_gdb.Table([("osm_id", "DOUBLE"), ("highway", "TEXT", 50)])
     with pytest.raises(RuntimeError, match="Roads_Drawn is not a layer of this toolbox"):
         gdb["ops"]._check_edit_names(ROADS)
+
+
+@pytest.mark.parametrize("source, first, later, field", [("name", "Mine", "Other", "name_ar"), ("car_kph", 6.0, 9.0, "car_min")])
+def test_a_new_edit_changes_what_follows_from_it_after_all_was_set_back(gdb, source, first, later, field):
+    gdb["make"](STREET)
+    osm = {name: street(gdb)[0][name] for name in (source, field)}
+    street(gdb)[0][source] = first
+    gdb["make"](STREET)
+    street(gdb)[0].update(osm)
+    gdb["make"](STREET)
+    street(gdb)[0][source] = later
+    for _ in range(2):
+        gdb["make"](STREET)
+        assert street(gdb)[0][source] == later and street(gdb)[0][field] != osm[field]
+
+
+def test_a_new_speed_changes_the_time_of_a_street_that_was_marked_before(gdb):
+    gdb["make"](STREET)
+    time = street(gdb)[0]["car_min"]
+    gdb["ops"]._empty_originals(ROADS)
+    street(gdb)[0]["keep_edit"] = 1
+    gdb["make"](STREET)
+    street(gdb)[0].update(keep_edit=0, car_kph=6.0)
+    for _ in range(2):
+        gdb["make"](STREET)
+        assert street(gdb)[0]["car_kph"] == 6.0 and street(gdb)[0]["car_min"] > 2 * time

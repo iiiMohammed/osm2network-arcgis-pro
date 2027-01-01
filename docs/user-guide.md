@@ -658,7 +658,7 @@ and hold both values. New and deleted streets have all their values in one text.
 | `state` | Meaning | What to do |
 |---|---|---|
 | `in the network` | Your value is in the new roads | Nothing |
-| `now in OSM too` | OpenStreetMap has your value now, and the street follows it from here on. A name or time that would follow another edit of yours (`name`, `car_kph`, `car_ok`) keeps your value | Nothing |
+| `now in OSM too` | OpenStreetMap has your value now, and the street follows it from here on. A name or time that would follow another edit of yours (`name`, `car_kph`, `car_ok`) keeps your value while that edit and this row are there. Look at it after the next update, and type it once more if it changed | Nothing |
 | `in the network, but OSM changed it too` | Your value won. `osm_now` holds the other one | Compare them. Delete the row to keep yours, or type the value of `osm_now` in the roads |
 | `changed again by the tool` | A later step replaced your value. For example, a street that you opened for cars is not connected to the largest car network | Connect the street in OpenStreetMap, or turn off **Keep Only the Largest Connected Network** |
 | `the run did not finish` | The tool stopped before the new network was complete | Run it again before you edit more. If that fails, follow [Recover a previous network](#recover-a-previous-network) |
