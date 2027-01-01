@@ -5,7 +5,7 @@
 1. Two made-up districts joined by one bridge. Without the bridge every trip across is broken, and the place is the
    bridge; with a slow bridge the trips are slower at the bridge; with the first map again they are faster.
 2. The extract, 200 random driving trips and 50 walking trips. The same network and an update with the same file must
-   give no change. Then three busy main streets are deleted, one at a time: the trips over them must change, and the
+   give no change. Then three busy main streets are deleted, one at a time: the trips along them must change, and the
    first place must be near the street.
 3. The saved routes as trips of a new run keep names, travel modes and ends, and a line drawn into them is solved.
 4. Trips in another datum keep their place. No output replaces anything, with and without overwriting, by any
@@ -319,21 +319,24 @@ def city(work, osm):
     counts, lines, places, secs = compare(nd, walks, gdb, "walks")
     check("city: update with the same file, walking", not lines and not places, (counts, len(lines), secs))
 
-    passed = Counter()          # how many saved routes go over each point
+    def leg(a, b):
+        return frozenset((round(p[0], 5), round(p[1], 5)) for p in (a, b))
+
+    passed = Counter()          # how many saved routes drive over each leg; a route over a corner only crosses the street
     for r in routes:
         path = json.loads(r["shape"].projectAs(WGS84).JSON)["paths"]
-        passed.update({(round(p[0], 5), round(p[1], 5)) for part in path for p in part})
+        passed.update({leg(a, b) for part in path for a, b in zip(part, part[1:])})
     busy = {}
     for wid, tags, refs in ways:
         if tags.get("highway") in ("primary", "secondary", "tertiary", "residential") and len(refs) > 2:
-            busy[wid] = max(passed[round(nodes[r][0], 5), round(nodes[r][1], 5)] for r in refs[1:-1])
+            busy[wid] = max(passed[leg(nodes[a], nodes[b])] for a, b in zip(refs, refs[1:]))
     cut = sorted(busy, key=lambda w: (-busy[w], w))[:30:10]
     for wid in cut:
         name = "cut_%d" % wid
         path = os.path.join(work, name + ".osm")
         write_osm(path, nodes, [w for w in ways if w[0] != wid])
         tb.UpdateOSMNetworkDataset(nd, path)
-        counts, lines, places, secs = compare(nd, saved, gdb, name, min_percent=5, min_minutes=0.25)
+        counts, lines, places, secs = compare(nd, saved, gdb, name, min_percent=0.01, min_minutes=0.001)     # also a short detour
         street = [polyline([nodes[r] for r in next(w[2] for w in ways if w[0] == wid)])]
         gaps = [round(off(p, street)) for p in places[:5]]
         check("city: way %d deleted" % wid, lines and gaps and gaps[0] <= max(100, places[0]["stretch_m"]),

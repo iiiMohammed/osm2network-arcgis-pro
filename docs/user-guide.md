@@ -537,7 +537,7 @@ An update can close a street or cut a bridge without any error. Fixed trips show
 | Broken | The trip has no route any more |
 | End moved | The trip now starts or ends more than 50 m away: the street there is gone or closed. If the time changed mostly on another part of the trip, it is Slower or Faster instead |
 | Slower, Faster | The time changed by at least **Smallest Change (%)** and **Smallest Change (minutes)** |
-| Other way | The time changed by less than these limits (10% and 1 minute unless you change them), over other roads |
+| Other way | The time changed by less than these limits (10% and 1 minute unless you change them), but at least 10% of the route (the same percentage) is on other roads |
 
 **Output Places** has one point for all the trips that changed on the same stretch. Start with the point
 that has the most trips. A trip that lost two roads is shown at the first one, so compare again after a repair.
@@ -545,6 +545,9 @@ that has the most trips. A trip that lost two roads is shown at the first one, s
 always a mistake, so look at the place before you repair anything. If the changes are right, run **Save
 Test Routes** again with the saved routes as **Your Trips** and a new output name. That is the new starting
 point. Each run needs [new output names](#output-names).
+
+A trip that is below these limits is not listed. To see every change, also a short detour around a closed
+street, set both limits close to zero.
 
 Only roads that a trip uses are watched. How the comparison works and how well it finds a cause is in
 [Data quality](quality-and-benchmark.md#test-routes-on-your-own-network).
