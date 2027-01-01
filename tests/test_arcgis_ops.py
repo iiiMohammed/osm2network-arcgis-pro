@@ -1544,3 +1544,11 @@ def test_a_file_geodatabase_is_known_without_asking_arcgis(ops):
     ops.arcpy.Exists.assert_not_called()
     ops.arcpy.Describe.return_value = SimpleNamespace(dataType="Workspace", workspaceType="RemoteDatabase")
     assert ops._is_enterprise("/old.gdb/city.sde/OSM/Roads")
+
+
+@pytest.mark.parametrize("name", ["Roads_Edits", "roads_original", "Roads_Drawn"])
+def test_a_feature_dataset_cannot_have_a_name_that_the_edits_need(ops, monkeypatch, name):
+    ops.arcpy.Exists.return_value = False
+    monkeypatch.setattr(ops, "_is_enterprise", lambda _: False)
+    with pytest.raises(RuntimeError, match="another name for the feature dataset"):
+        ops._check_import("x.gdb/%s/Roads" % name, False)

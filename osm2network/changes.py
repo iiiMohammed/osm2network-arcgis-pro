@@ -214,7 +214,7 @@ def text(value):
     return str(value)
 
 
-def _full(row, fields):
+def full(row, fields):
     """All values of a street in one text."""
     return json.dumps({f: v if isinstance(v, (int, float, str)) else str(v) for f, v in zip(fields, row[2]) if v is not None},
                       ensure_ascii=False)
@@ -276,7 +276,7 @@ def find(old, new, fields, near=TOLERANCE):
             else:
                 out += _values_changed(row, new_row, fields, PART)
         both = min(len(left), len(found))
-        out += [Change(DELETED, key, None, _full(row, fields), None, row[1], _length_m(row, fields)) for row in left[both:]]
+        out += [Change(DELETED, key, None, full(row, fields), None, row[1], _length_m(row, fields)) for row in left[both:]]
         now[key] = found[both:]
-    out += [Change(ADDED, key, None, None, _full(row, fields), row[1]) for key, rows in now.items() for row in rows]
+    out += [Change(ADDED, key, None, None, full(row, fields), row[1]) for key, rows in now.items() for row in rows]
     return out

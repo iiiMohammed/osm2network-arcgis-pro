@@ -142,6 +142,7 @@ def connect(api):
     api.FromWKB = lambda data, _: Line(data)
     api.AsShape = lambda data, _: SimpleNamespace(projectAs=lambda __: Line(wkb(data["paths"][0])))
     api.Describe = lambda path: SimpleNamespace(
+        name=os.path.basename(path),
         DSID=1 + sorted(n for n in tables if isinstance(n, str)).index(path),
         dataType="FeatureDataset" if tables.get(path) is None else "FeatureClass", spatialReference=SR, OIDFieldName="OBJECTID",
         shapeFieldName="Shape", fields=fields(path) if tables.get(path) else ())

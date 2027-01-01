@@ -74,6 +74,8 @@ EDIT_FIELDS = [
     ("length_m", "DOUBLE", None, "Length of the street (m)"),
     ("definition", "TEXT", 32000, "Definition of a field that you added"),
 ]
+# also tells this layer from a copy of the roads that the user made
+DRAWN_FIELDS = [("saved_on", "DATE", None, "Saved by the toolbox on")]
 KEEP_FIELDS = [(D.KEEP_FIELD, "SHORT", None, "1 = keep my edits, also when OSM changes")]
 _FIELD_TYPES = {"String": "TEXT", "Integer": "LONG", "SmallInteger": "SHORT", "Double": "DOUBLE", "Single": "FLOAT",
                 "Date": "DATE", "Guid": "GUID", "BigInteger": "BIGINTEGER", "DateOnly": "DATEONLY", "TimeOnly": "TIMEONLY"}
@@ -469,11 +471,13 @@ def _save_drawn(roads, oids, own=()):
     if not arcpy.Exists(path):
         arcpy.management.CreateFeatureclass(*os.path.split(path), "POLYLINE", template=roads,
                                             spatial_reference=about.spatialReference)
+        _add_fields(path, DRAWN_FIELDS)
     new = [list(field) for field in own if field[0].lower() not in _value_fields(arcpy.Describe(path))]
     if new:     # the user added them to the roads after this layer was made
         arcpy.management.AddFields(path, new)
     have = _value_fields(arcpy.Describe(path))
-    names, wanted = [f.name for name, f in _value_fields(about).items() if name in have], set(oids)
+    names, wanted = [f.name for name, f in _value_fields(about).items() if name in have and name != "saved_on"], set(oids)
+    fields, now = names + ["saved_on"], datetime.datetime.now().replace(microsecond=0)
     with arcpy.da.SearchCursor(roads, ["OID@", "SHAPE@WKB", "SHAPE@"] + names) as cursor:
         streets = {}        # two streets can have one line
         for oid, wkb, *row in cursor:
@@ -481,15 +485,15 @@ def _save_drawn(roads, oids, own=()):
                 streets.setdefault(bytes(wkb), []).append(row)
     with _editing(os.path.dirname(path)):
         # a run that failed has added streets already, maybe with other values
-        with arcpy.da.UpdateCursor(path, ["SHAPE@WKB"] + names, spatial_reference=about.spatialReference) as cursor:
+        with arcpy.da.UpdateCursor(path, ["SHAPE@WKB"] + fields, spatial_reference=about.spatialReference) as cursor:
             for wkb, *_ in cursor:
                 rows = streets.get(bytes(wkb or b""))
                 if rows:
-                    cursor.updateRow([wkb, *rows.pop(0)[1:]])
-        with arcpy.da.InsertCursor(path, ["SHAPE@"] + names) as cursor:
+                    cursor.updateRow([wkb, *rows.pop(0)[1:], now])
+        with arcpy.da.InsertCursor(path, ["SHAPE@"] + fields) as cursor:
             for rows in streets.values():
                 for row in rows:
-                    cursor.insertRow(row)
+                    cursor.insertRow([*row, now])
     return path
 
 
@@ -594,10 +598,12 @@ def _changes(layer, about, saved):
     keys = [lower.index(name) for name in D.KEYS if name in lower]
     old, new = Q.differences(saved, lower, _rows(layer, names))
     applied = {tuple(values[k] for k in keys) for oid, _, values in old if oid == _DELETED}
-    oid_of = {line: oid for oid, line, _ in new}
+    ids = [oid for oid, *_ in new]
     old, new = ([(tuple(values[k] for k in keys), line, values) for _, line, values in rows] for rows in (old, new))
     found = C.find(old, new, names, _near(about.spatialReference))
-    return found, applied, sorted({oid_of[c.shape] for c in found if c.kind == C.ADDED})
+    added = {(c.shape, c.mine) for c in found if c.kind == C.ADDED}
+    lines = {line for line, _ in added}
+    return found, applied, sorted(oid for oid, row in zip(ids, new) if row[1] in lines and (row[1], C.full(row, names)) in added)
 
 
 def _value_fields(about):
@@ -606,7 +612,7 @@ def _value_fields(about):
     skip = {str(getattr(about, kind + "FieldName", "")).lower()
             for kind in ("OID", "shape", "length", "area", "creator", "createdAt", "editor", "editedAt")}
     # Update By Geometry fills the edges of a turn after the copy was made
-    turns = any(f.name.lower() == "edge1fid" for f in about.fields)
+    turns = str(getattr(about, "name", "")).lower().endswith("_turns")
     return {f.name.lower(): f for f in about.fields
             if f.name.lower() not in skip and f.type not in ("OID", "Geometry", "Blob", "Raster", "GlobalID")
             and not (turns and re.fullmatch(r"edge\d*(end|fcid|fid|pos)", f.name.lower()))}
@@ -635,7 +641,8 @@ def _check_edit_names(roads):
     if _is_enterprise(roads):
         return
     gdb = os.path.dirname(os.path.dirname(roads))
-    wanted = {_edits_layer(roads): _is_edits_layer, _drawn_layer(roads): lambda found: has_fields(found, [*D.KEYS, "highway"])}
+    wanted = {_edits_layer(roads): _is_edits_layer,
+              _drawn_layer(roads): lambda found: has_fields(found, [*D.KEYS, "highway", "saved_on"])}
     wanted[original_name(roads)] = lambda found: has_fields(found, [f[0] for f in ORIGINAL_FIELDS])
     for path, ours in wanted.items():
         # names are unique across a whole geodatabase
@@ -814,7 +821,7 @@ def _layers_to_save(roads, edits):
     for layer in filter(arcpy.Exists, extra_names(roads)):
         about = arcpy.Describe(layer)
         recorded = edits.records.get(_record_key(layer, about))
-        if recorded and _is_edited(layer, about, recorded) or not recorded and edits.exists:
+        if recorded and _is_edited(layer, about, recorded) or not recorded and (edits.exists or _has_rows(layer)):
             out.append((layer, bool(recorded)))
     return out
 
@@ -1246,6 +1253,9 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
     names = [os.path.basename(p) for p in (*layers, *signpost_names(roads))]
     _check_edit_names(roads)
     reserved = names + [os.path.basename(path) for path in (original_name(roads), _edits_layer(roads), _drawn_layer(roads))]
+    if os.path.basename(fds).lower() in [n.lower() for n in reserved[len(names):]]:
+        raise arcpy.ExecuteError("The tool needs the name %s for your edits. Choose another name for the feature dataset."
+                                 % os.path.basename(fds))
     if network_name and network_name.lower() in [n.lower() for n in reserved]:
         raise arcpy.ExecuteError("The roads use the name %s. Choose another network name." % network_name)
     if network_name:
