@@ -559,7 +559,8 @@ If that does not work, or there is no such file, make the network again:
 
 1. Copy the layers that you want to keep to a new geodatabase first, also **Roads** when you edited it. A failed
    **Overwrite** can make a damaged feature dataset unreadable.
-2. Run **Create OSM Network Dataset** with **Overwrite Existing Feature Dataset**.
+2. Run **Create OSM Network Dataset** with **Overwrite Existing Feature Dataset**. If it names an empty layer that the
+   stopped run left, such as **Roads_Barriers**, delete that layer and run it again.
 3. If the tool fails or refuses for any reason, create the network in the new geodatabase and leave the damaged one.
 
 The damaged network can still be listed after a stopped run. Then the tools show other errors, such as 000229, 030060 or "No

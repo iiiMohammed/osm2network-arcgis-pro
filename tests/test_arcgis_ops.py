@@ -194,18 +194,17 @@ def test_recovery_and_final_build_reject_network_build_errors(ops):
     ops._check_build(result, "current")
 
 
-@pytest.mark.parametrize("lines, top, fine", [
-    (["At least one feature in the network dataset should have hierarchy value 1."], [], True),
-    (["Una entidad debe tener el valor 1."], [], True), (["The network has another problem."], [], False),
-    (["At least one feature in the network dataset should have hierarchy value 1."], [("trunk",)], False),
-    (["At least one feature should have hierarchy value 1.", "Source table [Roads_Barriers], Object ID [3]"], [], False),
-    (["Source table [Roads_Barriers], Object ID [3]: Standalone"], [], False), ([], [], False), (None, [], False)])
-def test_an_area_without_a_motorway_has_no_build_error(ops, monkeypatch, tmp_path, lines, top, fine):
+HINT = "At least one feature in the network dataset should have hierarchy value 1."
+
+
+@pytest.mark.parametrize("lines, fine", [
+    ([HINT], True), ([HINT, "Source table [Roads_Barriers], Object ID [3]: Standalone"], False),
+    (["Source table [Roads_Barriers], Object ID [1]: Standalone"], False), (["Another problem with 1 feature."], False),
+    ([], False), (None, False)])
+def test_an_area_without_a_motorway_has_no_build_error(ops, tmp_path, lines, fine):
     log = tmp_path / "BuildErrors_1.txt"
     if lines is not None:
         log.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    monkeypatch.setattr(ops, "_line_source", lambda _: "roads")
-    ops.arcpy.da.SearchCursor.return_value.__enter__.return_value = top
     result = MagicMock(messageCount=1)
     result.getSeverity.return_value = 1
     result.getMessage.return_value = 'WARNING 030116: Built with some errors.  Error details are at "%s".' % log
@@ -232,19 +231,6 @@ def test_a_stopped_update_leaves_a_way_back(ops, tmp_path):
     assert not (tmp_path / "x.gdb_OSM_ND_recovery.xml").exists()
     ops.arcpy.Exists.side_effect = lambda path: False
     assert ops.missing_network(nd) is None and ops.missing_network("Network layer") is None
-
-
-@pytest.mark.parametrize("rows, fields, replaced", [(0, (), True), (0, ("osm_id",), True), (1, (), False), (0, ("mine",), False)])
-def test_a_layer_of_a_stopped_import_is_replaced(ops, monkeypatch, rows, fields, replaced):
-    _dataset(ops, monkeypatch, {"Roads_Barriers": fields}, hide=("OSM_ND", "OSM_ND_Junctions"))
-    inside = []         # Get Count honors a processing extent, so the count must be made without one
-    ops.arcpy.EnvManager.side_effect = lambda **env: inside.append(env) or MagicMock()
-    ops.arcpy.management.GetCount.side_effect = lambda _: [rows if inside and inside[-1] == {"extent": None} else 0]
-    if replaced:
-        assert ops._check_import("x.gdb/OSM/Roads", True)[0][0] == "x.gdb/OSM"
-    else:
-        with pytest.raises(RuntimeError, match="(?i)nothing was changed.*roads_barriers"):
-            ops._check_import("x.gdb/OSM/Roads", True)
 
 
 def test_enterprise_upgrade_requires_owner_and_default(ops, monkeypatch):

@@ -478,16 +478,6 @@ def _own_layers(roads):
     return {_plain(path).lower(): fields for path, fields in marks.items()}
 
 
-def _unfinished(path):
-    """Whether an earlier run was stopped while it made this layer: no rows, and no field that this toolbox does not write."""
-    with arcpy.EnvManager(extent=None):        # Get Count leaves out the rows outside a processing extent
-        if int(arcpy.management.GetCount(path)[0]):
-            return False
-    ours = {f[0].lower() for f in (*E.FIELDS, *E.BARRIER_FIELDS, *E.TURN_FIELDS, *G.FIELDS, *G.STREET_FIELDS)} | {"edge_count"}
-    names = [f.name.lower() for f in arcpy.ListFields(path) if not getattr(f, "required", False)]
-    return all(name in ours or re.fullmatch(r"edge\d+(end|fcid|fid|pos)|edge1end", name) for name in names)
-
-
 def _children(fds):
     """(path, name, data type) of everything in a feature dataset.
 
@@ -557,8 +547,7 @@ def _sort_dataset(fds, roads):
     """
     items, made = _dataset_items(fds), _own_layers(roads)
     layers = [name for name, fields in made.items()
-              if name in items and items[name][1] == "FeatureClass"
-              and (has_fields(items[name][0], fields) or _unfinished(items[name][0]))]
+              if name in items and items[name][1] == "FeatureClass" and has_fields(items[name][0], fields)]
     networks, junctions, tied = [], [], [name for name in made if name in items and name not in layers]
     relations, topologies = {}, {}
     for name, (path, kind) in items.items():
@@ -607,7 +596,7 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
     fds = os.path.dirname(roads)
     gdb = os.path.dirname(fds)
     table = signpost_names(roads)[1]        # it is outside the feature dataset
-    remove = [table] if arcpy.Exists(table) and (has_fields(table, [f[0] for f in G.STREET_FIELDS]) or _unfinished(table)) else []
+    remove = [table] if arcpy.Exists(table) and has_fields(table, [f[0] for f in G.STREET_FIELDS]) else []
     if remove and not overwrite:
         raise arcpy.ExecuteError("%s already exists, from an earlier run. Turn on Overwrite or use another geodatabase."
                                  % table)
@@ -1193,12 +1182,10 @@ def _upgrade_tables(gdb, use_zone, traffic):
     return zone, profiles
 
 
-def _only_hierarchy_hint(nd, message):
+def _only_hierarchy_hint(message):
     """Whether a build warned only that no road has hierarchy 1, as in an area without a motorway.
 
-    Pro gives this hint and real errors in one message, 030116, and names a file with a line for each. An error names
-    its source and Object ID in brackets. The text can be in another language, so a single line without them that has the
-    number 1 is the hint, when the roads fit it.
+    Pro gives this hint and real errors in one message, 030116, and names a file with a line for each.
     """
     found = re.search(r'"([^"]+\.txt)"', message)
     try:
@@ -1206,18 +1193,14 @@ def _only_hierarchy_hint(nd, message):
             lines = [line for line in f if line.strip()]
     except (AttributeError, OSError):
         return False
-    if len(lines) != 1 or "[" in lines[0] or not re.search(r"\b1\b", lines[0]):
-        return False
-    top = "highway IN ('motorway', 'motorway_link', 'trunk', 'trunk_link')"         # level 1 in T.HIERARCHY_PRELOGIC
-    with arcpy.da.SearchCursor(_line_source(nd), ["highway"], top) as rows:
-        return next(iter(rows), None) is None
+    return len(lines) == 1 and "should have hierarchy value 1" in lines[0]
 
 
 def _check_build(result, nd):
     """The first build precedes turn linking. Check the final build, including recovery."""
     for i in range(result.messageCount):
         if result.getSeverity(i) == 1 and "030116" in result.getMessage(i):
-            if _only_hierarchy_hint(nd, result.getMessage(i)):
+            if _only_hierarchy_hint(result.getMessage(i)):
                 continue
             text = "Network build errors in %s. %s" % (nd, result.getMessage(i))
             arcpy.AddError(text)        # else a tool shows only 000582
@@ -1589,9 +1572,10 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
             raise
         if template:
             shutil.rmtree(work, ignore_errors=True)
-            _drop_recovery(nd)
 
         _build_replacement(nd, t_fc if has_extras else None, enterprise)
+        if template:
+            _drop_recovery(nd)
         _msg("Updated in %.1f s" % (time.time() - t0))
         return nd
     except arcpy.ExecuteError as exc:

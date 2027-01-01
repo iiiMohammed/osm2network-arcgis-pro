@@ -67,7 +67,7 @@ All notable changes are listed here. The format follows
 - **Build OSM Network Dataset** and **Update OSM Network Dataset** check more before they replace a network.
 - **Upgrade current network** works in an area without a motorway or trunk road.
 - When an update of a file geodatabase is stopped halfway, the definition of the network stays in a file beside the
-  geodatabase, and the next run says how to restore the network. **Overwrite** replaces empty layers of a stopped run.
+  geodatabase, and the next run says how to restore the network.
 - Points and lines can be written to a shapefile when they have empty values.
 - Crossings, kerbs and gates on footpaths are closed to cars, and points on roads a mode cannot
   use are closed to that mode. Before, a driving stop could be placed on such a point,
