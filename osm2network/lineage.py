@@ -75,24 +75,29 @@ def _new_file(path):
 def export(roads, snapshot, output):
     """Export the current generation. Read actual source identifiers, never OID@.
 
-    Streets without OSM identifiers, such as those that the user drew, are left out. Returns their number.
+    Streets without an OSM way, such as those that the user drew, are left out. Returns their number.
     """
     import arcpy
 
     fields = ["osm_id", "from_node", "to_node", "way_pos"]
-    left_out = 0
+    left_out = written = 0
 
     def known(rows):
-        nonlocal left_out
+        nonlocal left_out, written
         for row in rows:
-            if any(value is None or value == "" for value in row):
+            if row[0] is None:
                 left_out += 1
-            else:
-                yield row
+                continue
+            if any(value is None or value == "" for value in row):     # a gap would look like a change
+                raise ValueError("A street of OSM way %d has no from_node, to_node or way_pos" % row[0])
+            written += 1
+            yield row
 
     with arcpy.da.SearchCursor(roads, fields) as cursor, _new_file(output) as writer:
         writer.writerow(Segment._fields)
         writer.writerows(directions(snapshot, known(cursor)))
+        if not written:
+            raise ValueError("No street has an OSM way, so there is nothing to compare")
     return left_out
 
 
@@ -233,7 +238,7 @@ def main(argv=None):
     if args.command == "export":
         left_out = export(args.roads, args.snapshot, args.output)
         if left_out:
-            print("%d streets without OSM identifiers, such as streets that you drew, are not in the snapshot." % left_out,
+            print("%d streets without an OSM way, such as streets that you drew, are not in the snapshot." % left_out,
                   file=sys.stderr)
     else:
         with _new_file(args.output) as writer:

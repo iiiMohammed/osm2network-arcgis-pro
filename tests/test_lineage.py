@@ -78,16 +78,20 @@ def test_export_leaves_out_drawn_streets_and_no_partial_file(tmp_path, monkeypat
     from types import SimpleNamespace
     import sys
 
-    rows = [(1.0, "2", "3", 0), (None, None, None, None), (None, "", "", None), (4.0, "5", "6", 0)]
+    rows = [(1.0, "2", "3", 0), (None, None, None, None), (None, "", "5", None), (4.0, "5", "6", 0)]
     monkeypatch.setitem(sys.modules, "arcpy", SimpleNamespace(
         da=SimpleNamespace(SearchCursor=lambda fc, fields: nullcontext(iter(rows)))))
     path = tmp_path / "a.csv"
     L.main(["export", "roads", "first", str(path)])
     assert [s.way for s in L.read(path)] == [1, 1, 4, 4]
-    assert "2 streets without OSM identifiers" in capsys.readouterr().err
+    assert "2 streets without an OSM way" in capsys.readouterr().err
 
-    rows.append((-1.5, "2", "3", 0))
-    with pytest.raises(ValueError):
+    for bad in ([(1.5, "2", "3", 0)], [(1.0, "", "3", 0)], [(1.0, "2", "3", None)]):
+        rows[:] = [(1.0, "2", "3", 0), *bad]
+        with pytest.raises(ValueError):
+            L.main(["export", "roads", "second", str(tmp_path / "b.csv")])
+    rows[:] = [(None, None, None, None)]
+    with pytest.raises(ValueError, match="nothing to compare"):
         L.main(["export", "roads", "second", str(tmp_path / "b.csv")])
     with pytest.raises(ValueError):     # one snapshot, twice
         L.main(["compare", str(path), str(path), str(tmp_path / "c.csv")])
