@@ -611,7 +611,8 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
 - Changed values, deleted streets and the values in fields that you added go into the new roads, before the tool looks for
   the largest connected network and builds the turns. The other values of a street still follow OpenStreetMap.
 - The tool finds a street by its OSM way and the OSM nodes at its ends. So it also finds one that OpenStreetMap has cut,
-  joined to another street, drawn the other way around or given another way id, also when only a part of it got another id.
+  joined to another street, drawn the other way around or given another way id, also when only a part of it got another id. An
+  edit on a street that OpenStreetMap joined to one with another way id is only listed.
 - A car speed that you change in `car_kph` also changes `car_min`, which the network reads, unless you edited `car_min`
   yourself. A new `name` also changes `name_ar` and `name_en` where these only repeat the name.
 - A time that you typed (`car_min`, `walk_min`, `bike_min`) is kept as a speed. When OpenStreetMap changes the length of the street,

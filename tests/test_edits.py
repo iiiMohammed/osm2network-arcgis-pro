@@ -27,7 +27,7 @@ def network(ways, **tags):
 
 def rows(edges):
     keys = [AT[k] for k in D.KEYS]
-    return [(tuple(e.values[k] for k in keys), repr(e.coords).encode(), e.values) for e in edges]
+    return [(tuple(e.values[k] for k in keys), fake_gdb.wkb(e.coords), e.values) for e in edges]
 
 
 def edited(old, way=10, **values):
@@ -547,3 +547,16 @@ def test_an_edit_on_a_side_of_a_ring_stays_there_when_osm_turns_the_ring():
     out = run(old, new, C.find(was, now, E.FIELD_NAMES))[0]
     mine, = (e for e in out if e.values[AT["name"]] == "Mine")
     assert set(mine.coords) == set(side.coords)
+
+
+def test_an_edit_on_a_ring_with_equal_sides_never_moves_to_the_other_side():
+    # sides 1-2-6 and 6-5-1 have the same length
+    old = [(10, None, [1, 2, 6, 5, 1]), (21, {"highway": "service"}, [1, 8]), (24, {"highway": "service"}, [6, 4])]
+    was = rows(network(old)[0])
+    for side in (0, 1):
+        now = [(k, s, tuple("Mine" if i == side and n == "name" else v for n, v in zip(E.FIELD_NAMES, row)))
+               for i, (k, s, row) in enumerate(was)]
+        changes = C.find(was, now, E.FIELD_NAMES)
+        assert value(run(old, old, changes)[0], "name") == ["Mine" if i == side else "Old" for i in (0, 1)]
+        edges, (edit,), *_ = run(old, [(10, None, [1, 5, 6, 2, 1]), *old[1:]], changes)
+        assert value(edges, "name") == ["Old", "Old"] and edit.state == D.OPEN

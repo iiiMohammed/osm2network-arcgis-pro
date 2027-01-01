@@ -69,3 +69,9 @@ def test_a_large_whole_number_stays_exact():
 def test_a_field_that_became_text_is_compared():
     rows = [(1, b"", 5.0)]
     assert Q.differences([Q.pack(["n"], rows)], ["n"], [(1, b"", "five")])[1] == [(1, b"", ("five",))]
+
+
+def test_rows_that_are_not_in_the_order_of_their_ids_show_the_right_change():
+    old = [(2, b"b", "old"), (1, b"a", "old")]
+    rows = Q.differences(list(Q.blocks(["name"], old)), ["name"], [(2, b"b", "new"), old[1]])
+    assert all(2 in [row[0] for row in side] for side in rows)      # another equal row does no harm

@@ -119,9 +119,9 @@ class Block(object):
             else:
                 new = _codes(column, {v: k for k, v in enumerate(kind)})
             differs |= old[mine] != new[other]
-        if (len(ids) == len(self.ids) == len(mine) and (np.diff(self._ends) == _sizes(lines)).all()
+        if (np.array_equal(ids, self.ids) and (np.diff(self._ends) == _sizes(lines)).all()
                 and self._lines == b"".join(s or b"" for s in lines)):
-            return np.flatnonzero(differs).tolist(), np.flatnonzero(differs).tolist()
+            return sorted(mine[differs].tolist()), sorted(other[differs].tolist())
         same = [self._lines[self._ends[i]:self._ends[i + 1]] == (lines[k] or b"") for i, k in zip(mine, other)]
         differs |= ~np.array(same, bool)
         return (np.setdiff1d(np.arange(len(self.ids)), mine[~differs]).tolist(),

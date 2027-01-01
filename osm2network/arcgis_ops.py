@@ -475,17 +475,21 @@ def _save_drawn(roads, oids, own=()):
     have = _value_fields(arcpy.Describe(path))
     names, wanted = [f.name for name, f in _value_fields(about).items() if name in have], set(oids)
     with arcpy.da.SearchCursor(roads, ["OID@", "SHAPE@WKB", "SHAPE@"] + names) as cursor:
-        streets = {bytes(wkb): row for oid, wkb, *row in cursor if oid in wanted and wkb}
+        streets = {}        # two streets can have one line
+        for oid, wkb, *row in cursor:
+            if oid in wanted and wkb:
+                streets.setdefault(bytes(wkb), []).append(row)
     with _editing(os.path.dirname(path)):
         # a run that failed has added streets already, maybe with other values
         with arcpy.da.UpdateCursor(path, ["SHAPE@WKB"] + names, spatial_reference=about.spatialReference) as cursor:
             for wkb, *_ in cursor:
-                row = streets.pop(bytes(wkb or b""), None)
-                if row:
-                    cursor.updateRow([wkb, *row[1:]])
+                rows = streets.get(bytes(wkb or b""))
+                if rows:
+                    cursor.updateRow([wkb, *rows.pop(0)[1:]])
         with arcpy.da.InsertCursor(path, ["SHAPE@"] + names) as cursor:
-            for row in streets.values():
-                cursor.insertRow(row)
+            for rows in streets.values():
+                for row in rows:
+                    cursor.insertRow(row)
     return path
 
 
@@ -602,9 +606,10 @@ def _value_fields(about):
     skip = {str(getattr(about, kind + "FieldName", "")).lower()
             for kind in ("OID", "shape", "length", "area", "creator", "createdAt", "editor", "editedAt")}
     # Update By Geometry fills the edges of a turn after the copy was made
+    turns = any(f.name.lower() == "edge1fid" for f in about.fields)
     return {f.name.lower(): f for f in about.fields
             if f.name.lower() not in skip and f.type not in ("OID", "Geometry", "Blob", "Raster", "GlobalID")
-            and not re.fullmatch(r"edge\d*(end|fcid|fid|pos)", f.name.lower())}
+            and not (turns and re.fullmatch(r"edge\d*(end|fcid|fid|pos)", f.name.lower()))}
 
 
 def _new_table_name(gdb, name):
@@ -630,7 +635,7 @@ def _check_edit_names(roads):
     if _is_enterprise(roads):
         return
     gdb = os.path.dirname(os.path.dirname(roads))
-    wanted = {_edits_layer(roads): _is_edits_layer, _drawn_layer(roads): lambda found: has_fields(found, ["osm_id", "highway"])}
+    wanted = {_edits_layer(roads): _is_edits_layer, _drawn_layer(roads): lambda found: has_fields(found, [*D.KEYS, "highway"])}
     wanted[original_name(roads)] = lambda found: has_fields(found, [f[0] for f in ORIGINAL_FIELDS])
     for path, ours in wanted.items():
         # names are unique across a whole geodatabase

@@ -688,3 +688,31 @@ def test_a_value_that_is_set_back_to_osm_does_not_follow_the_other_edit_again(gd
     for _ in range(2):
         gdb["make"](STREET, name="Theirs")
         assert street(gdb)[0][field] == osm
+
+
+def test_two_drawn_streets_with_one_line_are_both_collected(gdb):
+    gdb["make"](STREET)
+    line = fake_gdb.Line(fake_gdb.wkb([NODES[2], NODES[6]]))
+    for name in ("One", "Two"):
+        gdb[ROADS].insert(["shape", "highway", "name"], [line, "service", name])
+    for _ in range(2):
+        gdb["ops"]._save_drawn(ROADS, [row["objectid"] for row in gdb[ROADS].rows if row["name"] in ("One", "Two")])
+        assert [row["name"] for row in gdb[os.path.join("x.gdb", "Roads_Drawn")].rows] == ["One", "Two"]
+
+
+def test_a_field_with_the_name_of_a_turn_field_comes_along(gdb):
+    gdb["make"](STREET)
+    gdb[ROADS].add("EdgeFID", "LONG")
+    street(gdb)[0]["edgefid"] = 123
+    gdb["make"](STREET)
+    assert street(gdb)[0]["edgefid"] == 123
+    about = gdb["ops"].arcpy.Describe(ROADS)
+    about.fields.append(SimpleNamespace(name="Edge1FID", type="Integer"))
+    assert "edgefid" not in gdb["ops"]._value_fields(about)
+
+
+def test_a_layer_of_the_user_with_osm_fields_is_not_the_layer_of_drawn_streets(gdb):
+    gdb["make"](STREET)
+    gdb[os.path.join("x.gdb", "Roads_Drawn")] = fake_gdb.Table([("osm_id", "DOUBLE"), ("highway", "TEXT", 50)])
+    with pytest.raises(RuntimeError, match="Roads_Drawn is not a layer of this toolbox"):
+        gdb["ops"]._check_edit_names(ROADS)

@@ -118,16 +118,25 @@ class _Finder(object):
                     self.edges[way, part].append((start, refs.index(e.ends[1], start + 1), e))
                     break
 
-    def find(self, key, length):
-        """(edges, whether the line is turned, whether one edge is longer than the stretch), or None."""
+    def find(self, key, length, shape=None):
+        """(edges, whether the line is turned, whether one edge is longer than the stretch), or None.
+
+        shape: the line of the edited street as WKB, in any coordinate system
+        """
         way, first, last, pos = key
         for part in range(len(self.places.get(way, ()))):
             for start, _, e in self.edges[way, part]:
                 if start == pos and e.ends == (first, last):
                     refs = self.places[way][part]
                     # after OSM turned a ring, its other side can have the key of the edited one
-                    other = (self._on((way, part), first, last, length) if length and not _as_long([e], length)
-                             and max(refs.count(first), refs.count(last)) > 1 else None)
+                    ring = max(refs.count(first), refs.count(last)) > 1
+                    other = (self._on((way, part), first, last, length) if ring and length and not _as_long([e], length)
+                             else None)
+                    if ring and not other and first != last and shape:
+                        # both sides can be as long. They bend to different sides of the line between their ends
+                        was, now = _bend([p for part in C.parts(shape) for p in part]), _bend(e.coords)
+                        if was * now < 0 and min(abs(was), abs(now)) > 0.02:
+                            return None
                     return other or ([e], False, False)
         both = self.by_node[first] & self.by_node[last]
         own = [place for place in both if place[0] == way]
@@ -200,6 +209,13 @@ class _Finder(object):
                 inside.append(e)
                 at = end
         return (inside, a > b, False) if at == high else None
+
+
+def _bend(points):
+    """How far a line bends away from the straight line between its ends: 0 for none, 0.3 for half a circle. Left or right
+    gives the sign."""
+    size = sum(map(math.dist, points, points[1:]))
+    return C.winding(points) / size ** 2 if size else 0.0
 
 
 def _as_long(edges, length):
@@ -277,7 +293,8 @@ def apply(edges, ways, changes, profile=rules.DEFAULT_PROFILE, oids=(), before=N
     finder = _Finder(edges, ways, keys, before)
     by_age = [edit.change for edit in sorted(edits, key=lambda edit: edit.fresh)]      # what the roads show now wins
     lengths = {_key(c): c.length for c in by_age if c.length}
-    found = {key: finder.find(key, lengths.get(key)) for key in keys}
+    shapes = {_key(c): c.shape for c in by_age if c.kind in (C.VALUE, C.DELETED)}
+    found = {key: finder.find(key, lengths.get(key), shapes.get(key)) for key in keys}
     # these have the line from before the edit. An older row of a moved line does not
     numbered = {_key(c): c for c in by_age if c.kind in (C.VALUE, C.DELETED) and c.shape and _key(c)
                 and min(_key(c)[:3]) < 0} if ends else {}
