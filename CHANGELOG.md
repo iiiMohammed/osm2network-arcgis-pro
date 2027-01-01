@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-01
+
 ### Added
 - **Create**, **Import** and **Update** keep the edits that you made by hand in the roads. Changed values, deleted streets
   and fields that you added go into the new roads, also when OpenStreetMap has cut, joined or turned the street. The layer
@@ -79,6 +81,8 @@ All notable changes are listed here. The format follows
   away from any driving road.
 
 ## [0.7.0] - 2026-12-24
+
+Not published on its own. Version 0.8.0 is the first release with these changes.
 
 ### Added
 - Directed segment exports and a read-only comparison of two road snapshots.
@@ -419,8 +423,9 @@ First release.
   template exported by ArcGIS Pro 3.7, ZIP build), an ArcGIS Pro smoke test covering create,
   check and update, and GitHub Actions CI.
 
-[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.7.0...HEAD
-[0.7.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.1...v0.7.0
+[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.1...v0.8.0
+[0.7.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.1...fe7d2d7
 [0.6.1]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.4.0...v0.5.0
