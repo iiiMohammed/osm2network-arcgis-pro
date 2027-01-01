@@ -1419,10 +1419,11 @@ def _recovery_file(nd):
 
 def _is_recovery(path):
     """Whether an update wrote the file, to its end. A file of the user with the same name stays."""
-    if not os.path.isfile(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read().endswith(RECOVERY_MARK)
+    except OSError:
         return False
-    with open(path, "rb") as f:
-        return f.read().endswith(RECOVERY_MARK)
 
 
 def _drop_recovery(nd):
