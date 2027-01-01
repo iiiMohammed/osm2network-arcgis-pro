@@ -3,7 +3,7 @@
 Each public function maps to one geoprocessing tool and can also be called
 from a Python window or a standalone script run with ArcGIS Pro's Python.
 """
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 import datetime
 import json
 import math
@@ -919,7 +919,9 @@ def _check_can_empty(fds, sources):
     for source in sources:
         about = arcpy.Describe(source)
         for link in getattr(about, "relationshipClassNames", None) or []:
-            paths = [path for path in (os.path.join(fds, link), os.path.join(os.path.dirname(fds), link)) if arcpy.Exists(path)]
+            gdb = os.path.dirname(fds)
+            paths = [path for path in (os.path.join(folder, link) for folder in (fds, gdb, *_own_datasets(gdb)))
+                     if arcpy.Exists(path)]
             if _plain(link).lower().endswith("__attachrel"):
                 found.append("the attachments of " + _plain(source))
             elif paths and arcpy.Describe(paths[0]).isComposite:
@@ -1036,6 +1038,7 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
             if turn_source and _has_rows(turns):
                 # a second, full build: only needed when there are turns to link
                 _relink_turns(nd, turns)
+        _drop_recovery(nd)          # it describes a network that this one replaces
         _msg("Built %s in %.1f s" % (nd, time.time() - t))
         modes = list(arcpy.nax.GetTravelModes(nd).keys())
         _msg("Travel modes: " + ", ".join(modes))
@@ -1179,11 +1182,29 @@ def _upgrade_tables(gdb, use_zone, traffic):
     return zone, profiles
 
 
+def _only_hierarchy_hint(message):
+    """Whether a build warned only that no road has hierarchy 1, as in an area without a motorway.
+
+    Pro gives this hint and real errors in one message, 030116, and names a file with a line for each.
+    """
+    found = re.search(r'"([^"]+\.txt)"', message)
+    try:
+        with open(found.group(1), encoding="utf-8-sig", errors="replace") as f:
+            lines = [line for line in f if line.strip()]
+    except (AttributeError, OSError):
+        return False
+    return len(lines) == 1 and "should have hierarchy value 1" in lines[0]
+
+
 def _check_build(result, nd):
     """The first build precedes turn linking. Check the final build, including recovery."""
     for i in range(result.messageCount):
         if result.getSeverity(i) == 1 and "030116" in result.getMessage(i):
-            raise arcpy.ExecuteError("Network build errors in %s. %s" % (nd, result.getMessage(i)))
+            if _only_hierarchy_hint(result.getMessage(i)):
+                continue
+            text = "Network build errors in %s. %s" % (nd, result.getMessage(i))
+            arcpy.AddError(text)        # else a tool shows only 000582
+            raise arcpy.ExecuteError(text)
 
 
 def _backup_network(folder, nd, sources, template, modes, zone, profiles, signposts=False):
@@ -1352,6 +1373,7 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
         recovery = None
         if not copy:
             recovery = _backup_network(folder, nd, sources, template, modes, zone, profiles, owned)
+            _drop_recovery(nd)      # from an earlier refresh; the backup replaces it
             _check_rebuild_locks(sources + _existing_signposts(roads), gdb, owns_traffic)
         try:
             if copy:
@@ -1386,6 +1408,46 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
             raise
 
 
+RECOVERY_MARK = b"\n<!-- Recovery file of OSM2Network. It is deleted when the network is complete again. -->\n"
+
+
+def _recovery_file(nd):
+    """Where an update keeps the template of a network in a file geodatabase while the network does not exist."""
+    gdb = os.path.dirname(os.path.dirname(nd))
+    return os.path.join(os.path.dirname(gdb), "%s_%s_recovery.xml" % (os.path.basename(gdb), _plain(nd)))
+
+
+def _is_recovery(path):
+    """Whether an update wrote the file, to its end. A file of the user with the same name stays."""
+    try:
+        with open(path, "rb") as f:
+            return f.read().endswith(RECOVERY_MARK)
+    except OSError:
+        return False
+
+
+def _drop_recovery(nd):
+    with suppress(OSError):
+        if _is_recovery(_recovery_file(nd)):
+            os.remove(_recovery_file(nd))
+
+
+def missing_network(nd):
+    """What to do when a network does not exist but its feature dataset does, as after an update that was stopped."""
+    fds = os.path.dirname(nd)
+    if arcpy.Exists(nd) or not os.path.dirname(fds).lower().endswith((".gdb", ".sde")) or not arcpy.Exists(fds):
+        return None
+    text = ("The network dataset %s does not exist. Check its name first. An update that was stopped can leave it out. "
+            % nd)
+    if _is_recovery(_recovery_file(nd)):
+        text += ("Restore it with Create Network Dataset From Template and the template %s, then run the update again. Or "
+                 % _recovery_file(nd))
+    else:
+        text += "Restore it from the backup folder of the upgrade, or "
+    return text + ("copy the layers you want to keep to a new geodatabase, then run Create OSM Network Dataset with Overwrite "
+                   "Existing Feature Dataset. If that fails, create the network in the new geodatabase.")
+
+
 def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAULT_PROFILE,
                    urban_density=rules.URBAN_DENSITY_DEFAULT, method=UPDATE_REBUILD, action=ACTION_REFRESH,
                    preview_upgrade=False, target_gdb=None, backup_folder=None):
@@ -1408,6 +1470,9 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         raise arcpy.ExecuteError("Choose an empty Target Geodatabase for the upgraded copy.")
     if not preview_upgrade and action == ACTION_UPGRADE and not backup_folder:
         raise arcpy.ExecuteError("Choose a Backup Folder to upgrade the current network.")
+    missing = missing_network(nd)
+    if missing:
+        raise arcpy.ExecuteError(missing)
     _check_na()
     try:
         t0 = time.time()
@@ -1462,7 +1527,8 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
             _check_rebuild_locks(sources + _existing_signposts(roads), gdb, traffic)
             _check_junctions(fds, nd)
             _check_can_empty(fds, sources)
-            template = os.path.join(tempfile.mkdtemp(prefix="osm2network_"), "network.xml")
+            work = tempfile.mkdtemp(prefix="osm2network_")
+            template = os.path.join(work, "network.xml")
             _progress("Saving the network's template")
             _export_template(nd, template)
             with open(template, encoding="utf-8-sig") as f:
@@ -1475,6 +1541,15 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
                 _check_traffic_source(template, gdb, roads, sources)
             if enterprise:
                 _unregister_versioned(fds)
+            else:
+                try:        # the temp folder can be emptied before the user reads the message
+                    if os.path.exists(_recovery_file(nd)) and not _is_recovery(_recovery_file(nd)):
+                        raise FileExistsError(_recovery_file(nd))
+                    with open(template, "rb") as source, open(_recovery_file(nd), "wb") as target:
+                        target.write(source.read() + RECOVERY_MARK)
+                    template = _recovery_file(nd)
+                except OSError:
+                    _msg("The template of the network stays in " + template)
         try:
             if template:
                 own = _existing_signposts(roads) if signed else []
@@ -1497,9 +1572,11 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
                                "then run the update again" % template)
             raise
         if template:
-            shutil.rmtree(os.path.dirname(template), ignore_errors=True)
+            shutil.rmtree(work, ignore_errors=True)
 
         _build_replacement(nd, t_fc if has_extras else None, enterprise)
+        if template:
+            _drop_recovery(nd)
         _msg("Updated in %.1f s" % (time.time() - t0))
         return nd
     except arcpy.ExecuteError as exc:

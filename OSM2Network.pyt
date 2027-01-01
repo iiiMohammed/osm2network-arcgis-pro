@@ -526,6 +526,11 @@ class UpdateOSMNetworkDataset(object):
     def updateMessages(self, parameters):
         action, preview, target, backup = parameters[7:]
         choice = action.valueAsText or arcgis_ops.ACTION_REFRESH
+        nd = parameters[0]
+        if nd.valueAsText and not nd.isInputValueDerived():        # in a model an earlier tool can still make it
+            missing = arcgis_ops.missing_network(nd.valueAsText)
+            if missing:
+                nd.setErrorMessage(missing)
         if preview.value:
             if choice == arcgis_ops.ACTION_REFRESH:
                 preview.setErrorMessage("Choose an upgrade action to preview, or clear Preview Upgrade to refresh the network.")
