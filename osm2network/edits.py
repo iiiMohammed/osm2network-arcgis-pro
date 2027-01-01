@@ -206,7 +206,8 @@ class _Finder(object):
                     open_paths.append((other, more, (*path, (e, turned))))
         if len(found) != 1 or len({turned for _, turned in found[0]}) != 1:
             return None
-        return [e for e, _ in found[0]], found[0][0][1], False
+        turned = found[0][0][1]
+        return [e for e, _ in found[0]][::-1 if turned else 1], turned, False      # in the order of the way, as in _between
 
     def _on(self, place, first, last, length):
         refs = self.places[place[0]][place[1]]

@@ -681,3 +681,33 @@ def test_a_mode_is_open_or_closed():
     assert run(STREET, STREET, car_ok=2)[1][0].state == D.OPEN
     row = change(field="ONEWAY", mine="X")
     assert D.Edits([], [(1, row, None)], everything=True).changes[0].field == "oneway"
+
+
+@pytest.mark.parametrize("change", ["moved", "removed", "gap", "turned"])
+@pytest.mark.parametrize("kind", ["name", "delete"])
+def test_an_edit_on_half_of_a_roundabout_never_goes_to_the_two_parts_of_the_other_half(monkeypatch, kind, change):
+    # eight nodes, side streets at 1, 5 and 7: the parts 5-7 and 7-1 together are as long as the edited 1-5
+    circle = {n: (50 + 0.0002 * np.cos(n * np.pi / 4), 26 + 0.00018 * np.sin(n * np.pi / 4)) for n in range(1, 9)}
+    arms = {n + 10: (50 + 4 * (circle[n][0] - 50), 26 + 4 * (circle[n][1] - 26)) for n in (1, 5, 7)}
+    monkeypatch.setattr("test_edits.NODES", {**circle, **arms})
+    sides = [(20 + n, {"highway": "service"}, [n, n + 10]) for n in (1, 5, 7)]
+    old = [(10, None, [*range(1, 9), 1]), *sides]
+    edges = network(old)[0]
+    was = rows(edges)
+    mine, = (i for i, e in enumerate(edges) if e.values[0] == 10 and e.ends == (1, 5))
+    if kind == "delete":
+        now = [row for i, row in enumerate(was) if i != mine]
+    else:
+        now = [(k, s, tuple("Mine" if i == mine and n == "name" else v for n, v in zip(E.FIELD_NAMES, row)))
+               for i, (k, s, row) in enumerate(was)]
+    changes = C.find(was, now, E.FIELD_NAMES)
+    if change == "moved":
+        x, y = circle[3]
+        monkeypatch.setitem(NODES, 3, (50 + 1.2 * (x - 50), 26 + 1.2 * (y - 26)))
+    refs = {"moved": old[0][2], "removed": [5, 6, 7, 8, 1], "gap": [3, 4, 5, 6, 7, 8, 1, 2],
+            "turned": [1, 8, 7, 6, 5]}[change]
+    out, edits, _, removed, _ = D.apply(*network([(10, None, refs), *sides]), changes,
+                                        before=lambda way: {1, 5, 7} if way == 10 else {way - 20, way - 10})
+    other = [e for e in out if e.values[0] == 10 and not {circle[2], circle[4]} & set(e.coords)]
+    assert len(other) == 2 and {e.values[AT["name"]] for e in other} == {"Old"} and not removed
+    assert {e.state for e in edits} == {D.OPEN}
