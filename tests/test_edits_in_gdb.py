@@ -690,12 +690,14 @@ def test_a_value_that_is_set_back_to_osm_does_not_follow_the_other_edit_again(gd
         assert street(gdb)[0][field] == osm
 
 
-def test_two_drawn_streets_with_one_line_are_both_collected(gdb):
+@pytest.mark.parametrize("stopped", [False, True])
+def test_two_drawn_streets_with_one_line_are_both_collected(gdb, stopped):
     gdb["make"](STREET)
     line = fake_gdb.Line(fake_gdb.wkb([NODES[2], NODES[6]]))
     for name in ("One", "Two"):
-        gdb[ROADS].insert(["shape", "highway", "name"], [line, "service", name])
-    gdb["ops"]._save_drawn(ROADS, [row["objectid"] for row in gdb[ROADS].rows if row["name"] in ("One", "Two")])    # stopped
+        gdb[ROADS].insert(["shape", "highway", "name", "ref"], [line, "service", name, ""])
+    if stopped:
+        gdb["ops"]._save_drawn(ROADS, [row["objectid"] for row in gdb[ROADS].rows if row["name"] in ("One", "Two")])
     for _ in range(2):
         gdb["make"](STREET)
         assert [row["name"] for row in gdb[os.path.join("x.gdb", "Roads_Drawn")].rows] == ["One", "Two"]
@@ -757,3 +759,10 @@ def test_barriers_without_a_record_are_saved_when_the_roads_are_gone(gdb):
     assert gdb["ops"]._layers_to_save(ROADS, gdb["ops"]._find_edits(ROADS)) == []
     gdb[points].insert(["delay"], [9.0])
     assert gdb["ops"]._layers_to_save(ROADS, gdb["ops"]._find_edits(ROADS)) == [(points, False)]
+
+
+def test_a_deleted_street_of_the_merge_tool_does_not_delete_one_with_another_number(gdb):
+    gdb["make"]([(-17, None, [1, 2, 3, 4]), *SIDES])
+    gdb[ROADS].rows.remove(street(gdb, -17)[0])
+    gdb["make"]([(-18, None, [1, 2, 3, 4]), *SIDES])
+    assert len(street(gdb, -18)) == 1 and saved(gdb, "state") == [("not in the network",)]

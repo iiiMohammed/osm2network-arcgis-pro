@@ -431,6 +431,8 @@ def original_name(roads):
 def _originals(roads):
     """The table with the records, when there is one."""
     path = original_name(roads)
+    if _is_enterprise(os.path.dirname(path)):
+        return []
     return [path] if arcpy.Exists(path) and has_fields(path, [f[0] for f in ORIGINAL_FIELDS]) else []
 
 
@@ -603,7 +605,8 @@ def _changes(layer, about, saved):
     found = C.find(old, new, names, _near(about.spatialReference))
     added = {(c.shape, c.mine) for c in found if c.kind == C.ADDED}
     lines = {line for line, _ in added}
-    return found, applied, sorted(oid for oid, row in zip(ids, new) if row[1] in lines and (row[1], C.full(row, names)) in added)
+    rows = ((oid, (key, line, C.plain_values(values))) for oid, (key, line, values) in zip(ids, new) if line in lines)
+    return found, applied, sorted(oid for oid, row in rows if (row[1], C.full(row, names)) in added)
 
 
 def _value_fields(about):

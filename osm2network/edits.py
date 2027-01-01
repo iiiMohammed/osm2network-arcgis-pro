@@ -66,6 +66,8 @@ def _fits(change):
         return False
     if not change.field or value in (None, "") and change.field in _NEEDED:
         return False
+    if change.field in ("ft_delay", "tf_delay", "crossing_min", "wait_min") and value is not None and not value >= 0:
+        return False
     limit = LIMITS.get(_KIND.get(change.field))
     if limit:
         return value is None or abs(value) <= limit     # also false for a value that is not a number
@@ -132,17 +134,19 @@ class _Finder(object):
                     ring = max(refs.count(first), refs.count(last)) > 1
                     other = (self._on((way, part), first, last, length) if ring and length and not _as_long([e], length)
                              else None)
-                    if ring and not other and first != last and shape:
-                        # both sides can be as long. They bend to different sides of the line between their ends
-                        was, now = _bend([p for part in C.parts(shape) for p in part]), _bend(e.coords)
-                        if was * now < 0 and min(abs(was), abs(now)) > 0.02:
-                            return None
+                    if ring and not other and first != last and _other_side(shape, [e], False):
+                        return None     # both sides can be as long
                     return other or ([e], False, False)
         both = self.by_node[first] & self.by_node[last]
         own = [place for place in both if place[0] == way]
         if own:
-            return self._on(own[0], first, last, length) if len(own) == 1 else None
-        if self.before is None:
+            place = self._on(own[0], first, last, length) if len(own) == 1 else None
+            refs = self.places[own[0][0]][own[0][1]]
+            if place and refs[0] == refs[-1] and first != last and (
+                    place[2] or length and not _as_long(place[0], length) or _other_side(shape, *place[:2])):
+                return None         # the way is a ring that begins at another node now, and this can be its other side
+            return place
+        if self.before is None or way < 0:      # the merge tool gives its numbers to other streets
             return None
         return self._other(first, last, both, length) or self._chain(way, first, last, length)
 
@@ -216,6 +220,15 @@ def _bend(points):
     gives the sign."""
     size = sum(map(math.dist, points, points[1:]))
     return C.winding(points) / size ** 2 if size else 0.0
+
+
+def _other_side(shape, edges, turned):
+    """Whether the edges bend to the other side of the line between their ends than the edited street did."""
+    if not shape:
+        return False
+    was = _bend([p for part in C.parts(shape) for p in part])
+    now = _bend([p for e in edges for p in e.coords]) * (-1 if turned else 1)
+    return was * now < 0 and min(abs(was), abs(now)) > 0.02
 
 
 def _as_long(edges, length):

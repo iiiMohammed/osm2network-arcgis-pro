@@ -646,7 +646,7 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
   ends at such a junction, comes back only when the numbers and the place are the same in the new file. Otherwise it is
   `not in the network`: make it again.
 - The tool does not take an empty value in a field that the network needs, for example `highway` or `oneway`,
-  or the time of a mode that is open.
+  or the time of a mode that is open. It does not take negative times and delays either.
 - A street that ArcGIS Pro only cut in two, where you [snapped a new street to
   it](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/network-dataset-street-editing.html), is not an edit.
 

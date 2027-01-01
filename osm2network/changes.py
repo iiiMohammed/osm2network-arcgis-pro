@@ -30,7 +30,7 @@ class Change(NamedTuple):
     length: Optional[float] = None      # length_m of the street before the edit
 
 
-def _values(values):
+def plain_values(values):
     """The values as the record holds them, see snapshot._plain."""
     return tuple(None if v is None or v == "" else v if isinstance(v, (int, float, str)) else str(v) for v in values)
 
@@ -42,7 +42,7 @@ def leftovers(old, new):
     """
     waiting = Counter(), Counter()
     for pair in zip_longest(old, new):
-        rows = [row and (row[0], row[1], _values(row[2])) for row in pair]
+        rows = [row and (row[0], row[1], plain_values(row[2])) for row in pair]
         if rows[0] == rows[1]:
             continue
         for side, row in enumerate(rows):

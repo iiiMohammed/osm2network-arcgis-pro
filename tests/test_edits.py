@@ -560,3 +560,24 @@ def test_an_edit_on_a_ring_with_equal_sides_never_moves_to_the_other_side():
         assert value(run(old, old, changes)[0], "name") == ["Mine" if i == side else "Old" for i in (0, 1)]
         edges, (edit,), *_ = run(old, [(10, None, [1, 5, 6, 2, 1]), *old[1:]], changes)
         assert value(edges, "name") == ["Old", "Old"] and edit.state == D.OPEN
+
+
+def test_a_deleted_side_of_a_ring_that_begins_at_another_node_now_never_takes_the_other_side():
+    old = network(RING)[0]
+    for side in [e for e in old if e.values[0] == 10]:
+        gone = C.find(rows(old), [r for e, r in zip(old, rows(old)) if e is not side], E.FIELD_NAMES)
+        for refs in ([2, 3, 7, 1, 2], [7, 1, 2, 3, 7], [3, 2, 1, 7, 3]):
+            removed = run(RING, [(10, None, refs), *RING[1:]], gone)[3]
+            assert all(set(e.coords) <= set(side.coords) for e in removed)
+
+
+@pytest.mark.parametrize("field", ["ft_delay", "tf_delay"])
+def test_a_negative_delay_is_not_taken(field):
+    edges, (edit,), *_ = run(STREET, STREET, **{field: -60.0})
+    assert edit.state == D.OPEN and value(edges, field) == value(network(STREET)[0], field)
+
+
+def test_an_edit_on_a_street_of_the_merge_tool_does_not_go_to_another_number():
+    edges, (edit,), *_ = run([(-17, None, [1, 2, 3, 4]), *SIDES], [(-18, None, [1, 2, 3, 4]), *SIDES],
+                             edited(network([(-17, None, [1, 2, 3, 4]), *SIDES])[0], -17, name="Mine"))
+    assert edit.state == D.OPEN and value(edges, "name", -18) == ["Old"]
