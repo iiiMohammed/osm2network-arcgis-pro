@@ -73,6 +73,27 @@ def test_export_compare_read_only(tmp_path, monkeypatch):
         L.main(["compare", a, b, result])
 
 
+def test_export_leaves_out_drawn_streets_and_no_partial_file(tmp_path, monkeypatch, capsys):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    import sys
+
+    rows = [(1.0, "2", "3", 0), (None, None, None, None), (None, "", "", None), (4.0, "5", "6", 0)]
+    monkeypatch.setitem(sys.modules, "arcpy", SimpleNamespace(
+        da=SimpleNamespace(SearchCursor=lambda fc, fields: nullcontext(iter(rows)))))
+    path = tmp_path / "a.csv"
+    L.main(["export", "roads", "first", str(path)])
+    assert [s.way for s in L.read(path)] == [1, 1, 4, 4]
+    assert "2 streets without OSM identifiers" in capsys.readouterr().err
+
+    rows.append((-1.5, "2", "3", 0))
+    with pytest.raises(ValueError):
+        L.main(["export", "roads", "second", str(tmp_path / "b.csv")])
+    with pytest.raises(ValueError):     # one snapshot, twice
+        L.main(["compare", str(path), str(path), str(tmp_path / "c.csv")])
+    assert [p.name for p in tmp_path.iterdir()] == ["a.csv"]
+
+
 def test_competing_chains_do_not_depend_on_cursor_order():
     old = [(1, 1, 4, 0), (1, 4, 2, 2), (1, 2, 5, 3)]
     new = [(1, 1, 2, 0), (1, 2, 3, 1), (1, 3, 4, 2), (1, 4, 5, 3)]

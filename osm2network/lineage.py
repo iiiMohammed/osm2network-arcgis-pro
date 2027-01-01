@@ -5,8 +5,11 @@ standard library. One snapshot must represent one road source and generation.
 """
 import argparse
 import csv
+import os
 import re
+import sys
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from typing import NamedTuple
 
 
@@ -57,15 +60,40 @@ def directions(snapshot, rows):
         yield Segment(snapshot, way, last, first, "TF", pos)
 
 
+@contextmanager
+def _new_file(path):
+    """A new CSV file, deleted again when the run fails: a part of it would look like a complete one."""
+    f = open(path, "x", newline="", encoding="utf-8")
+    try:
+        with f:
+            yield csv.writer(f)
+    except BaseException:
+        os.remove(path)
+        raise
+
+
 def export(roads, snapshot, output):
-    """Export the current generation. Read actual source identifiers, never OID@."""
+    """Export the current generation. Read actual source identifiers, never OID@.
+
+    Streets without OSM identifiers, such as those that the user drew, are left out. Returns their number.
+    """
     import arcpy
 
     fields = ["osm_id", "from_node", "to_node", "way_pos"]
-    with arcpy.da.SearchCursor(roads, fields) as cursor, open(output, "x", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
+    left_out = 0
+
+    def known(rows):
+        nonlocal left_out
+        for row in rows:
+            if any(value is None or value == "" for value in row):
+                left_out += 1
+            else:
+                yield row
+
+    with arcpy.da.SearchCursor(roads, fields) as cursor, _new_file(output) as writer:
         writer.writerow(Segment._fields)
-        writer.writerows(directions(snapshot, cursor))
+        writer.writerows(directions(snapshot, known(cursor)))
+    return left_out
 
 
 def read(path):
@@ -203,10 +231,12 @@ def main(argv=None):
     diff.add_argument("output")
     args = parser.parse_args(argv)
     if args.command == "export":
-        export(args.roads, args.snapshot, args.output)
+        left_out = export(args.roads, args.snapshot, args.output)
+        if left_out:
+            print("%d streets without OSM identifiers, such as streets that you drew, are not in the snapshot." % left_out,
+                  file=sys.stderr)
     else:
-        with open(args.output, "x", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
+        with _new_file(args.output) as writer:
             writer.writerow(("status", "previous", "current"))
             writer.writerows(compare(read(args.before), read(args.after)))
 

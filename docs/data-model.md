@@ -69,6 +69,7 @@ Each road stores `from_node` and `to_node` as text to preserve full node IDs and
 the zero-based start vertex in its OSM way. Export once before and once after a refresh.
 Use the ArcGIS Pro Python environment from the unzipped toolbox directory. Name each
 snapshot uniquely, for example with the input digest and import settings. Use new CSV paths.
+Streets that you drew have no OSM identifiers. They are left out, and the export prints how many.
 
 ```sh
 python -m osm2network.lineage export "C:\GIS\City.gdb\OSM\Roads" first first.csv

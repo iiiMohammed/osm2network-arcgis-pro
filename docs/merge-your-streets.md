@@ -71,7 +71,7 @@ messages tell you what happened. For this example:
 | Streets that both sources have | 197 km |
 | New streets that were added | 24 km |
 | Streets that OpenStreetMap closes to cars, not added | 7 km |
-| Places to review | about 2,100, of which 64 have priority 1 |
+| Places to review | about 2,100, of which about 70 have priority 1 |
 
 ## 6. Look at the review points
 
