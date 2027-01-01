@@ -611,6 +611,8 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
 
 - The table `Roads_Original` at the root of the geodatabase is a compressed record of what the toolbox wrote. Do not edit or
   delete it: the tool compares the roads with it to find your edits.
+- Do not rename `Roads`: the record goes with the name. After a rename the tool warns that it has no record, saves the old layers
+  whole and does not put your edits back.
 - Changed values, deleted streets and the values in fields that you added go into the new roads, before the tool looks for
   the largest connected network and builds the turns. The other values of a street still follow OpenStreetMap.
 - The tool finds a street by its OSM way and the OSM nodes at its ends. So it also finds one that OpenStreetMap has cut,
