@@ -571,7 +571,9 @@ If that does not work, or there is no such file, make the network again:
    unreadable.
 2. Run **Create OSM Network Dataset** with **Overwrite Existing Feature Dataset**. If it names an empty layer that the
    stopped run left, such as **Roads_Barriers**, delete that layer and run it again.
-3. If the tool fails or refuses for any reason, create the network in the new geodatabase and leave the damaged one.
+3. If the tool fails or refuses for any reason, create the network in the new geodatabase and leave the damaged one. This is
+   also the way when it says that ArcGIS Pro did not delete the old layers completely, or after ERROR 030168. Edits that you
+   made after the run failed are only in your copy of **Roads**: make them again.
 
 The damaged network can still be listed after a stopped run. Then the tools show other errors, such as 000229, 030060 or "No
 line source found", and the same steps help.
