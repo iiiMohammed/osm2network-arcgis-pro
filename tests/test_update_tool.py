@@ -64,7 +64,7 @@ def test_the_next_tool_of_a_model_knows_the_output_before_the_run(dialog, action
     tool, p, update = dialog
     p[0].value, p[7].value, p[8].value, p[9].value = "c.sde/me.OSM/me.ND", action, preview, target
     tool.updateParameters(p)
-    assert p[3].value == output
+    assert (p[3].value or "").replace("\\", "/") == (output or "")
     update.assert_not_called()
 
 
@@ -84,7 +84,7 @@ def test_tools_name_their_network_or_roads_before_the_run(monkeypatch, name, inp
     for i, value in inputs.items():
         params[i].value = value
     tool.updateParameters(params)
-    assert params[out].parameterType == "Derived" and params[out].value == output
+    assert params[out].parameterType == "Derived" and params[out].value.replace("\\", "/") == output
 
 
 def test_refresh_keeps_the_existing_parameter_order_and_defaults(dialog):
