@@ -2294,6 +2294,8 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
                 arcpy.AddError("The network dataset was removed to reload its roads, which may be incomplete. "
                                "Restore it with Create Network Dataset From Template and the template %s, "
                                "then run the update again. The update stopped with: %s" % (template, error))
+            elif template and enterprise and not arcpy.Describe(fds).isVersioned:
+                arcpy.AddError("%s is not registered as versioned now. Run the update again: it registers it at the end." % fds)
             raise
         if template:
             shutil.rmtree(work, ignore_errors=True)

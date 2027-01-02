@@ -1630,22 +1630,41 @@ def test_unregistering_stops_at_unsaved_edits(ops, monkeypatch):
     ops.arcpy.management.UnregisterAsVersioned.assert_not_called()
 
 
-def test_an_update_in_place_stops_at_unsaved_edits_before_it_registers(ops, monkeypatch):
+def _enterprise_update(ops, monkeypatch, method):
+    """Run an update until the user's edits stop it."""
     ops.arcpy.CheckExtension.return_value = "Available"
     monkeypatch.setattr(ops, "_line_source", lambda _: "roads")
     monkeypatch.setattr(ops, "_read_all", lambda *_: ([],) * 7)
-    for name in ("_has_routing_fields", "_check_turn_capacity", "_make_edges", "_owns_traffic"):
+    for name in ("_has_routing_fields", "_check_turn_capacity", "_make_edges", "_register_as_versioned", "_check_rebuild_locks",
+                 "_check_edit_names", "_check_junctions", "_check_can_empty", "_check_versions"):
         monkeypatch.setattr(ops, name, MagicMock())
+    for name in ("_find_edits", "_owns_traffic", "_owns_signposts"):
+        monkeypatch.setattr(ops, name, lambda *_: None)
     for name in ("build_turns", "build_edges"):
         monkeypatch.setattr(ops.E, name, MagicMock(return_value=[]))
-    monkeypatch.setattr(ops, "_find_edits", lambda *_: None)
+    monkeypatch.setattr(ops, "_export_template", lambda _, path: open(path, "w").close())
     monkeypatch.setattr(ops, "_is_enterprise", lambda _: True)
-    monkeypatch.setattr(ops, "_register_as_versioned", MagicMock())
     ops.arcpy.ListFields.side_effect = lambda _: [SimpleNamespace(name=name) for name in ops.E.FIELD_NAMES]
-    _edits_start(ops, 1)
     with pytest.raises(RuntimeError, match="Save or discard"):
-        ops.update_network(os.path.join("test.sde", "OSM", "Network"), "new.osm", method="In place")
+        ops.update_network(os.path.join("test.sde", "OSM", "Network"), "new.osm", method=method)
     ops._register_as_versioned.assert_not_called()
+    ops.arcpy.management.Delete.assert_not_called()
+
+
+def test_an_update_in_place_stops_at_unsaved_edits_before_it_registers(ops, monkeypatch):
+    _edits_start(ops, 1)
+    _enterprise_update(ops, monkeypatch, "In place")
+
+
+@pytest.mark.parametrize("number", [1, 2])
+def test_an_update_that_stops_after_unregistering_says_so(ops, monkeypatch, number):
+    _edits_start(ops, number)
+    about = ops.arcpy.Describe.return_value
+    about.isVersioned = True
+    ops.arcpy.management.UnregisterAsVersioned.side_effect = lambda *_: setattr(about, "isVersioned", False)
+    _enterprise_update(ops, monkeypatch, "Rebuild")
+    said = [c.args[0] for c in ops.arcpy.AddError.call_args_list]
+    assert [text for text in said if "is not registered as versioned now" in text] == said and len(said) == number - 1
 
 
 def _create(ops, monkeypatch, traffic="p.csv"):
