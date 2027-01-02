@@ -718,8 +718,8 @@ it is built on these roads alone. Build stops first when your own data uses the 
 makes the network again (**Rebuild** and **Upgrade current network**). It also stops when a layer of the network has attachments,
 attribute rules or a composite relationship class, or belongs to a topology. **Create upgraded copy** works then, but
 these additions stay in the source and are not in the copy.
-In an enterprise geodatabase, Build also stops when the feature dataset is registered as versioned: use Update instead. Remove the layers of the old network from your maps before you use **Overwrite**: while
-one is open, the tool stops with a message about a schema lock and changes nothing. No tool replaces the time zone, traffic or signpost tables while another network uses
+In an enterprise geodatabase, Build also stops when the feature dataset is registered as versioned: use Update instead. Save your edits and remove the layers of the old network from your maps before you
+use **Overwrite**: while one is in use, the tool can stop with a message about a schema lock. It then changes nothing. No tool replaces the time zone, traffic or signpost tables while another network uses
 them.
 
 ## Troubleshooting

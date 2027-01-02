@@ -344,7 +344,7 @@ def test_an_overwrite_stops_when_pro_leaves_the_old_roads_behind(ops, monkeypatc
 def test_an_overwrite_knows_its_layers_by_their_enterprise_names(ops, monkeypatch):
     _dataset(ops, monkeypatch, owner="db.gis.", enterprise=True)
     ops.arcpy.ListDatasets.return_value += ["db.hr.OSM"]        # the network of another owner has the same names
-    assert _import(ops, monkeypatch)[0][1] == "x.gdb/OSM"
+    assert _import(ops, monkeypatch)[0][0] == "x.gdb/OSM"
     ops._own_datasets = lambda _: ["x.gdb/db.gis.OSM"]
     with pytest.raises(RuntimeError, match="OSM_ND uses roads"):
         ops._check_shared("x.gdb", ["x.gdb/OSM/db.gis.Roads"], [])

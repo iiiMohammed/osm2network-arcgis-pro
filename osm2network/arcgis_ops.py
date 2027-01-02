@@ -1241,7 +1241,8 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
         else:
             # With a layer of the network on a map, Pro 3.8 can delete the feature dataset without an error and leave the
             # roads at the root of the geodatabase. It does not when the network is deleted first.
-            remove = [os.path.join(fds, name) for name in networks] + [fds] + remove
+            first = [] if _is_enterprise(gdb) else networks
+            remove = [os.path.join(fds, name) for name in first] + [fds] + remove
         replaced |= set(_dataset_items(fds)) - {_plain(name).lower() for name in others}
         if _is_enterprise(gdb):
             _check_versions(fds)
@@ -1318,8 +1319,9 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
         _msg("Deleted with the old roads, because they are built on them alone: " + ", ".join(sorted(networks)))
     for path in remove:
         arcpy.management.Delete(path)
-    names = [os.path.basename(path) for path in (roads, *extra_names(roads), *signpost_names(roads))] if remove else []
-    left = [name for name in names if arcpy.Exists(os.path.join(gdb, name))]
+    names = [os.path.basename(path) for path in (roads, *extra_names(roads), *signpost_names(roads))]
+    # in an enterprise geodatabase the plain name can also find the layer of another owner
+    left = [] if not remove or _is_enterprise(gdb) else [name for name in names if arcpy.Exists(os.path.join(gdb, name))]
     if left:
         raise arcpy.ExecuteError("ArcGIS Pro did not delete the old layers completely. Left in %s: %s. "
                                  "Do not delete anything. Make the network in a new geodatabase, as in Recover a previous "
