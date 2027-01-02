@@ -74,6 +74,8 @@ All notable changes are listed here. The format follows
 - **Build OSM Network Dataset** and **Update OSM Network Dataset** check more before they replace a network.
 - **Create**, **Import**, **Add OSM Attribute Indexes**, **Build** and **Update** stop before they start when ArcGIS Pro has
   unsaved edits in any layer.
+- **Create** and **Import** with Overwrite, **Build** and **Update** stop before they change anything when the old network, its
+  roads or a route layer on it is on an open map. Before, ArcGIS Pro could delete the old network only in part.
 - **Upgrade current network** works in an area without a motorway or trunk road.
 - When an update of a file geodatabase is stopped halfway, the definition of the network stays in a file beside the
   geodatabase, and the next run says how to restore the network.

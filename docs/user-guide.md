@@ -559,9 +559,7 @@ Only roads that a trip uses are watched. How the comparison works and how well i
 Pro is closed or the computer restarts), the network is missing and the roads can be incomplete. In a file geodatabase
 the network definition is then in `<geodatabase>.gdb_<network>_recovery.xml` beside the geodatabase. Run
 [Create Network Dataset From Template](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/create-network-dataset-from-template.htm)
-with that file and the feature dataset, then run the update again. If it says that the table already exists, first delete what
-is left of the missing network in the geodatabase: `<network>_Junctions` and the tables `ND_<number>_DirtyAreas` and
-`ND_<number>_DirtyObjects`. Another network in the same geodatabase has its own number: leave its tables alone. The file is deleted when an update or a new network
+with that file and the feature dataset, then run the update again. The file is deleted when an update or a new network
 succeeds.
 
 If that does not work, or there is no such file, make the network again:
@@ -569,12 +567,14 @@ If that does not work, or there is no such file, make the network again:
 1. Copy the layers that you want to keep to a new geodatabase first, also **Roads** when you edited it, and
    **Roads_Edits** and **Roads_Original**, which bring [your edits](#your-own-edits) back. Copy **Roads_Drawn** too when it is
    there: it has the lines of the streets that you drew. Keep these names, outside any feature dataset.
-   Give the copy of **Roads** another name, such as **Roads_saved**. If **Roads** cannot be copied, go on with the other layers. A failed **Overwrite** can make a damaged feature dataset
+   Give the copy of **Roads** another name, such as **Roads_saved**. ArcGIS Pro can add the copies to your map: remove them
+   there, or the next step stops. If **Roads** cannot be copied, go on with the other layers. A failed **Overwrite** can make a damaged feature dataset
    unreadable.
 2. Run **Create OSM Network Dataset** with **Overwrite Existing Feature Dataset**. If it names an empty layer that the
    stopped run left, such as **Roads_Barriers**, delete that layer and run it again.
 3. If the tool fails or refuses for any reason, create the network in the new geodatabase and leave the damaged one. This is
-   also the way when it says that ArcGIS Pro did not delete the old layers completely, or after ERROR 030168. Edits that you
+   also the way when it says that ArcGIS Pro did not delete the network or the old layers completely, that
+   `<network>_Junctions` already exists, or after ERROR 030168. Edits that you
    made after the run failed are only in your copy of **Roads**: make them again.
 
 The damaged network can still be listed after a stopped run. Then the tools show other errors, such as 000229, 030060 or "No
@@ -676,8 +676,9 @@ Before the next update, a street that you draw needs its access (`car_ok`, `foot
 open mode (`car_min`, `walk_min`, `bike_min`): without a time, it costs 0 minutes and draws routes to it. In the same way, a new
 `car_kph` changes `car_min` only in the next update, so type `car_min` too when you need it earlier.
 
-Save or discard your edits and close the map before you run a tool: an edit that you save while it runs can be missed. The
-tools that replace roads stop when there are unsaved edits, in any layer of the project.
+Save or discard your edits and close the map before you run a tool. The tools that replace roads stop at the start when there
+are unsaved edits, in any layer of the project. Do not edit in ArcGIS Pro while a tool runs: ArcGIS Pro can drop the edit without
+a message, also in another layer, and the tool can miss one that you save.
 
 All edits are in the layer `Roads_Edits` at the root of the geodatabase. `field`, `original` and `mine` name the edited field
 and hold both values. New and deleted streets have all their values in one text. The field `state` says what became of the edit:
@@ -721,9 +722,12 @@ it is built on these roads alone. Build stops first when your own data uses the 
 makes the network again (**Rebuild** and **Upgrade current network**). It also stops when a layer of the network has attachments,
 attribute rules or a composite relationship class, or belongs to a topology. **Create upgraded copy** works then, but
 these additions stay in the source and are not in the copy.
-In an enterprise geodatabase, Build also stops when the feature dataset is registered as versioned: use Update instead. Save your edits and remove the layers of the old network from your maps before you
-use **Overwrite**: while one is in use, the tool can stop with a message about a schema lock. It then changes nothing. No tool replaces the time zone, traffic or signpost tables while another network uses
-them.
+In an enterprise geodatabase, Build also stops when the feature dataset is registered as versioned: use Update instead.
+
+Save your edits and remove the old network, the layers that use it (such as a Route layer) and its roads from all maps of
+the project before you use **Overwrite**, build a network again, or run **Refresh existing network** or **Upgrade current
+network**. While one is on a map, the tool stops and names it, or it names a schema lock. It then changes nothing. No tool replaces the time zone, traffic or signpost tables while
+another network uses them.
 
 ## Troubleshooting
 

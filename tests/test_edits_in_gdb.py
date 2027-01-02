@@ -787,8 +787,7 @@ def test_an_edit_on_a_street_that_got_an_old_number_does_not_bring_the_old_edit_
         assert [row["name"] for row in street(gdb, -7)] == ["Mine"]
 
 
-@pytest.mark.parametrize("editing", [False, True])
-def test_a_failure_keeps_the_edits_of_earlier_runs(gdb, editing):
+def test_a_failure_keeps_the_edits_of_earlier_runs(gdb):
     ops = gdb["ops"]  # noqa: F811
     gdb["make"](STREET)
     street(gdb)[0]["name"] = "Mine"
@@ -797,7 +796,6 @@ def test_a_failure_keeps_the_edits_of_earlier_runs(gdb, editing):
     edits.old_rows, edits.edits = [row["objectid"] for row in gdb[SAVED].rows], [
         SimpleNamespace(oid=None, change=C.Change(C.VALUE, ("10", "1", "2", "0"), "name", "Old", "Mine", b"", None),
                         coords=None, fresh=True, state=None)]
-    ops._unsaved_edits = lambda: editing        # then there is no edit session that takes the deletes back
     insert = ops.arcpy.da.InsertCursor
     ops.arcpy.da.InsertCursor = MagicMock(side_effect=RuntimeError("disk full"))
     with pytest.raises(RuntimeError, match="disk full"):
