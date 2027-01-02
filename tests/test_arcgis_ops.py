@@ -290,7 +290,10 @@ def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(),
     for name in root:
         about["x.gdb/" + name] = SimpleNamespace(dataType="FeatureClass", fields=("mine",))
     short = {"x.gdb/" + name[len(owner):] for name in found if name != owner + "OSM_ND"}
-    ops.arcpy.Exists.side_effect = lambda path: path in about or path in short
+    gone = []
+    ops.arcpy.management.Delete.side_effect = gone.append
+    ops.arcpy.Exists.side_effect = lambda path: path in about or path in short and not any(
+        g == "x.gdb/OSM" or os.path.basename(g) == os.path.basename(path) for g in gone)
     ops.arcpy.TestSchemaLock.side_effect = lambda path: path != busy
     ops.arcpy.ValidateTableName.side_effect = lambda name, _: name.replace(" ", "_")
     ops.arcpy.ListDatasets.return_value = [owner + "OSM"]
@@ -325,14 +328,23 @@ def _import(ops, monkeypatch, **options):
 
 def test_an_overwrite_without_other_data_replaces_the_dataset(ops, monkeypatch):
     _dataset(ops, monkeypatch)
-    assert _import(ops, monkeypatch)[0] == ["x.gdb/OSM", "x.gdb/Roads_Signposts_Streets"]
+    assert _import(ops, monkeypatch)[0] == ["x.gdb/OSM/OSM_ND", "x.gdb/OSM", "x.gdb/Roads_Signposts_Streets"]
     assert ops.arcpy.management.CreateFeatureDataset.called
+
+
+def test_an_overwrite_stops_when_pro_leaves_the_old_roads_behind(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    monkeypatch.setattr(ops, "_empty_originals", MagicMock())
+    ops.arcpy.management.Delete.side_effect = None      # no error, and the roads are still there
+    with pytest.raises(RuntimeError, match="Roads, Roads_Barriers, Roads_Turns. Your edits are in Roads_Edits"):
+        _import(ops, monkeypatch)
+    assert not ops._empty_originals.called and not ops.arcpy.management.CreateFeatureDataset.called
 
 
 def test_an_overwrite_knows_its_layers_by_their_enterprise_names(ops, monkeypatch):
     _dataset(ops, monkeypatch, owner="db.gis.", enterprise=True)
     ops.arcpy.ListDatasets.return_value += ["db.hr.OSM"]        # the network of another owner has the same names
-    assert _import(ops, monkeypatch)[0][0] == "x.gdb/OSM"
+    assert _import(ops, monkeypatch)[0][1] == "x.gdb/OSM"
     ops._own_datasets = lambda _: ["x.gdb/db.gis.OSM"]
     with pytest.raises(RuntimeError, match="OSM_ND uses roads"):
         ops._check_shared("x.gdb", ["x.gdb/OSM/db.gis.Roads"], [])
@@ -1471,10 +1483,11 @@ def test_the_editor_link_opens_the_way_or_the_place(ops):
 def test_edits_are_saved_before_anything_is_deleted(ops, monkeypatch):
     _dataset(ops, monkeypatch)
     steps = MagicMock()
+    steps.delete.side_effect = ops.arcpy.management.Delete.side_effect
     ops.arcpy.management.Delete = steps.delete
     monkeypatch.setattr(ops, "_save_edits", steps.save)
     _import(ops, monkeypatch)
-    assert [c[0] for c in steps.method_calls] == ["save", "delete", "delete"]
+    assert [c[0] for c in steps.method_calls] == ["save", "delete", "delete", "delete"]
     steps.save.side_effect = RuntimeError("disk full")
     steps.delete.reset_mock()
     with pytest.raises(RuntimeError, match="disk full"):
@@ -1488,6 +1501,7 @@ def test_the_record_stays_when_the_old_roads_cannot_be_deleted(ops, monkeypatch)
     with pytest.raises(RuntimeError, match="locked"):
         ops._replace_without_network("nd", "x.gdb", ["roads"], [], "roads", False)
     _dataset(ops, monkeypatch)
+    ops.arcpy.management.Delete.side_effect = RuntimeError("locked")
     monkeypatch.setattr(ops, "_save_edits", MagicMock())
     monkeypatch.setattr(ops, "_find_edits", MagicMock())
     with pytest.raises(RuntimeError, match="locked"):

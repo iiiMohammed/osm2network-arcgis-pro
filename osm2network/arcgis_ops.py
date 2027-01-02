@@ -1239,7 +1239,9 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
                                          % (fds, ", ".join(sorted(others))))
             remove = [os.path.join(fds, name) for name in networks + layers[::-1]] + remove
         else:
-            remove = [fds] + remove
+            # With a layer of the network on a map, Pro 3.8 can delete the feature dataset without an error and leave the
+            # roads at the root of the geodatabase. It does not when the network is deleted first.
+            remove = [os.path.join(fds, name) for name in networks] + [fds] + remove
         replaced |= set(_dataset_items(fds)) - {_plain(name).lower() for name in others}
         if _is_enterprise(gdb):
             _check_versions(fds)
@@ -1316,6 +1318,11 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
         _msg("Deleted with the old roads, because they are built on them alone: " + ", ".join(sorted(networks)))
     for path in remove:
         arcpy.management.Delete(path)
+    left = [name for name in (roads_name, *extra_names(roads_name)) if arcpy.Exists(os.path.join(gdb, name))] if remove else []
+    if left:
+        raise arcpy.ExecuteError("ArcGIS Pro did not delete the old layers completely. Left in %s: %s. Your edits are in %s. "
+                                 "Remove the layers of this geodatabase from all maps, restart ArcGIS Pro, delete what is left "
+                                 "and run the tool again." % (gdb, ", ".join(left), os.path.basename(_edits_layer(roads))))
     _empty_originals(roads)     # not earlier: when a delete fails, the old roads still need their record
     if not others:
         arcpy.management.CreateFeatureDataset(gdb, fds_name, spatial_ref)
