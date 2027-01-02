@@ -64,6 +64,7 @@ def test_traffic_join_keeps_ferry_times_fixed(ops, monkeypatch):
     cursor = api.da.InsertCursor.return_value.__enter__.return_value
     assert [row.args[0][:5] for row in cursor.insertRow.call_args_list] == [
         [9, 12, 0, 1, 15], [9, 12, 1, 0, 15]]
+    api.da.Editor.return_value.stopEditing.assert_called_once_with(True)       # all rows or none
 
 
 def test_unknown_update_method_does_not_fall_back_to_rebuild(ops):
@@ -1594,11 +1595,95 @@ def test_another_error_of_the_test_for_unsaved_edits_is_not_hidden(ops):
         ops.look_for_edits()
 
 
-def test_unsaved_edits_stop_a_run_before_the_network_is_deleted(ops):
-    _user_edits(ops)
-    with pytest.raises(RuntimeError, match="Nothing was changed.*Save or discard"):
-        ops._check_rebuild_locks(["roads"], "city.gdb", False)
-    ops._check_rebuild_locks(["roads"], "city.gdb", False, preview=True)
+def _edits_start(ops, number):
+    """The user starts to edit before the check with this number. Returns the calls that change the data."""
+    checks = iter(range(1, 99))
+    ops._unsaved_edits = lambda: next(checks) >= number
+    tools = ops.arcpy.management
+    return lambda: [c.args[0] for c in tools.Delete.call_args_list if "x.gdb" in c.args[0]] + tools.TruncateTable.call_args_list
+
+
+@pytest.mark.parametrize("number", [1, 2])
+def test_an_import_stops_at_unsaved_edits_until_the_first_delete(ops, monkeypatch, number):
+    _dataset(ops, monkeypatch)
+    monkeypatch.setattr(ops, "_find_edits", MagicMock(return_value=MagicMock(drawn=[], unsaved=[])))
+    monkeypatch.setattr(ops, "_layers_to_save", lambda *_: [])
+    monkeypatch.setattr(ops, "_write_edits", MagicMock())
+    changed = _edits_start(ops, number)
+    with pytest.raises(RuntimeError, match="Save or discard"):
+        _import(ops, monkeypatch)
+    assert changed() == [] and ops._write_edits.called is (number == 2)
+
+
+def test_an_update_stops_at_unsaved_edits_until_the_network_is_deleted(ops):
+    changed = _edits_start(ops, 1)
+    with pytest.raises(RuntimeError, match="Save or discard"):
+        ops._replace_without_network("x.gdb/OSM/OSM_ND", "x.gdb", ["x.gdb/OSM/Roads"], [], "x.gdb/OSM/Roads", True)
+    assert changed() == []
+
+
+def test_unregistering_stops_at_unsaved_edits(ops, monkeypatch):
+    monkeypatch.setattr(ops, "_check_versions", MagicMock())
+    _edits_start(ops, 1)
+    with pytest.raises(RuntimeError, match="Save or discard"):
+        ops._unregister_versioned("x.sde/OSM")
+    ops.arcpy.management.UnregisterAsVersioned.assert_not_called()
+
+
+def test_an_update_in_place_stops_at_unsaved_edits_before_it_registers(ops, monkeypatch):
+    ops.arcpy.CheckExtension.return_value = "Available"
+    monkeypatch.setattr(ops, "_line_source", lambda _: "roads")
+    monkeypatch.setattr(ops, "_read_all", lambda *_: ([],) * 7)
+    for name in ("_has_routing_fields", "_check_turn_capacity", "_make_edges", "_owns_traffic"):
+        monkeypatch.setattr(ops, name, MagicMock())
+    for name in ("build_turns", "build_edges"):
+        monkeypatch.setattr(ops.E, name, MagicMock(return_value=[]))
+    monkeypatch.setattr(ops, "_find_edits", lambda *_: None)
+    monkeypatch.setattr(ops, "_is_enterprise", lambda _: True)
+    monkeypatch.setattr(ops, "_register_as_versioned", MagicMock())
+    ops.arcpy.ListFields.side_effect = lambda _: [SimpleNamespace(name=name) for name in ops.E.FIELD_NAMES]
+    _edits_start(ops, 1)
+    with pytest.raises(RuntimeError, match="Save or discard"):
+        ops.update_network(os.path.join("test.sde", "OSM", "Network"), "new.osm", method="In place")
+    ops._register_as_versioned.assert_not_called()
+
+
+def _create(ops, monkeypatch, traffic="p.csv"):
+    """Run create_network on a dataset of _dataset. Returns the steps that change the geodatabase."""
+    steps = MagicMock()
+    steps.delete.side_effect = ops.arcpy.management.Delete.side_effect
+    ops.arcpy.management.Delete = steps.delete
+    ops.arcpy.na.CreateNetworkDatasetFromTemplate = steps.create
+    ops.arcpy.na.BuildNetwork = steps.build
+    ops.arcpy.CheckExtension.return_value = "Available"
+    for name in ("_plain_template", "_check_traffic_tables", "_traffic_tables", "_relink_turns", "_drop_recovery",
+                 "_read_profiles"):
+        monkeypatch.setattr(ops, name, MagicMock())
+    for name in ("_has_routing_fields", "_has_rows"):
+        monkeypatch.setattr(ops, name, lambda *_: True)
+    monkeypatch.setattr(ops, "_has_signposts", lambda *_: False)
+    monkeypatch.setattr(ops, "_fill_traffic_join", steps.join)
+    monkeypatch.setattr(ops.T, "build_file", MagicMock())
+    try:
+        ops.create_network("x.gdb/OSM/Roads", time_zone=None, traffic=traffic)
+    finally:
+        steps.names = [c[0] for c in steps.method_calls]
+    return steps.names
+
+
+def test_a_build_stops_at_unsaved_edits_before_it_deletes_a_network(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    _edits_start(ops, 1)
+    with pytest.raises(RuntimeError, match="Save or discard"):
+        _create(ops, monkeypatch)
+    ops.arcpy.management.Delete.assert_not_called()
+    ops.arcpy.na.CreateNetworkDatasetFromTemplate.assert_not_called()
+
+
+def test_a_network_on_new_roads_is_finished_when_the_user_starts_to_edit(ops, monkeypatch):
+    _dataset(ops, monkeypatch, hide=["OSM_ND", "OSM_ND_Junctions"])     # Create has deleted the old one
+    _edits_start(ops, 1)
+    assert _create(ops, monkeypatch) == ["join", "create", "build"]     # a table of a network needs an edit session
 
 
 def test_an_edit_session_does_not_end_the_one_of_the_user(ops):

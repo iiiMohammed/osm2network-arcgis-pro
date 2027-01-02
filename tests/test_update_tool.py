@@ -134,6 +134,7 @@ def test_preview_needs_no_destination_and_sets_no_output(dialog, action, target)
     assert update.call_args.kwargs == dict(action=action, method="Rebuild", preview_upgrade=True,
                                            target_gdb=target, backup_folder=None)
     assert p[3].value is None
+    tool.execute.__globals__["arcgis_ops"].check_unsaved_edits.assert_not_called()      # nothing is replaced
 
 
 @pytest.mark.parametrize("action,output", [(COPY, "copy"), (UPGRADE, "existing")])

@@ -300,9 +300,10 @@ def _unsaved_edits():
 
 
 def check_unsaved_edits():
+    """Stop before something is deleted. Called again right before each delete: the user can edit while the tool runs."""
     if _unsaved_edits():
-        raise arcpy.ExecuteError("Nothing was changed. You have unsaved edits in ArcGIS Pro. Save or discard them, then run "
-                                 "the tool again.")
+        raise arcpy.ExecuteError("The tool stopped, because you have unsaved edits in ArcGIS Pro. Save or discard them, then "
+                                 "run the tool again.")
 
 
 def _check_rebuild_locks(sources, gdb, traffic, preview=False):
@@ -311,8 +312,6 @@ def _check_rebuild_locks(sources, gdb, traffic, preview=False):
     Testing the network alone can miss a reader on Roads. TestSchemaLock does
     not reserve a lock, so the actual schema operations can still fail.
     """
-    if not preview:         # again: the user can edit while the tool reads a large file
-        check_unsaved_edits()
     targets = list(sources)
     if traffic:
         targets.append(os.path.join(gdb, T.TRAFFIC_JOIN_TABLE))
@@ -355,6 +354,7 @@ def _unregister_versioned(fds):
     if not arcpy.Describe(fds).isVersioned:
         return
     _check_versions(fds)
+    check_unsaved_edits()
     _progress("Unregistering %s as versioned" % fds)
     arcpy.management.ClearWorkspaceCache()
     # KEEP_EDIT fails with ERROR 000316 after a build (the build writes edits), so compress Default instead
@@ -818,11 +818,6 @@ def _write_edits(roads, edits):
     fields = {**edits.definitions, **{field[0].lower(): json.dumps(field, default=str) for field in edits.own}}
     same_place, old = target.exportToString() == reference.exportToString(), set(edits.old_rows)
     with _editing(os.path.dirname(path)):
-        if old:
-            with arcpy.da.UpdateCursor(path, ["OID@"]) as cursor:
-                for (oid,) in cursor:
-                    if oid in old:
-                        cursor.deleteRow()
         with arcpy.da.InsertCursor(path, ["SHAPE@"] + [f[0] for f in EDIT_FIELDS]) as cursor:
             for edit in new:
                 c = edit.change
@@ -839,6 +834,11 @@ def _write_edits(roads, edits):
                     state = D.CHECK if edit.state == D.CHECK else D.PENDING
                 edit.oid = cursor.insertRow([shape, c.kind, *keys, c.field, c.original, c.mine, now, None, state, c.length,
                                               fields.get((c.field or "").lower())])
+        if old:     # last: without an edit session, a failure before this loses nothing
+            with arcpy.da.UpdateCursor(path, ["OID@"]) as cursor:
+                for (oid,) in cursor:
+                    if oid in old:
+                        cursor.deleteRow()
 
 
 def _warn_enterprise(roads):
@@ -886,6 +886,7 @@ def _save_edits(roads, edits):
         if _is_enterprise(roads):
             _warn_enterprise(roads)
         return
+    check_unsaved_edits()
     gdb, saved = os.path.dirname(os.path.dirname(roads)), []
     for layer, recorded in _layers_to_save(roads, edits):
         copy = _new_table_name(gdb, os.path.basename(layer) + ("_Edited" if recorded else "_Before"))
@@ -1352,6 +1353,8 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
     _ensure_gdb(gdb)
     if remove or edits:         # the roads can be gone after a run that was stopped, but not the layer of edits
         _save_edits(roads, edits)
+    if remove:
+        check_unsaved_edits()
     if networks:
         _msg("Deleted with the old roads, because they are built on them alone: " + ", ".join(sorted(networks)))
     for path in remove:
@@ -1688,6 +1691,7 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
             if template_out:
                 shutil.copyfile(out_xml, template_out)
             if old:
+                check_unsaved_edits()
                 arcpy.management.Delete(nd)
             if time_zone:
                 _time_zone_table(os.path.dirname(fds), time_zone)
@@ -1775,6 +1779,7 @@ def _replace_without_network(nd, gdb, sources, edge_list, roads, traffic, extend
     Returns the ObjectID of each new edge.
     """
     _progress("Replacing the roads in " + roads)
+    check_unsaved_edits()
     arcpy.management.Delete(nd)
     _empty_originals(roads)     # not earlier: when the delete fails, the old roads still need their record
     for fc in sources:
@@ -2235,6 +2240,7 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
         template, signed = None, False
         if in_place:
             _warn_enterprise(roads)
+            check_unsaved_edits()
             _register_as_versioned(fds)
             _replace_in_network(gdb, sources, edge_list, barriers, turns if has_extras else (), sr)
         else:
