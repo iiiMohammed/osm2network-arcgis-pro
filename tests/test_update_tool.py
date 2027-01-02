@@ -33,7 +33,7 @@ class Parameter(SimpleNamespace):
 @pytest.fixture
 def dialog(monkeypatch):
     ops = SimpleNamespace(UPDATE_REBUILD="Rebuild", UPDATE_IN_PLACE="In place", ACTION_REFRESH=REFRESH,
-                          ACTION_UPGRADE=UPGRADE, ACTION_COPY=COPY, update_network=Mock(),
+                          ACTION_UPGRADE=UPGRADE, ACTION_COPY=COPY, update_network=Mock(), check_unsaved_edits=Mock(),
                           missing_network=lambda nd: "restore it" if nd in ("gone", "from a model") else None)
     with monkeypatch.context() as patch:
         patch.setitem(sys.modules, "arcpy", SimpleNamespace(Parameter=Parameter))
@@ -55,6 +55,36 @@ def test_a_network_that_a_stopped_update_left_out_is_explained(dialog):
     params[0].value = "gone"
     tool.updateMessages(params)
     assert params[0].error == "restore it"
+
+
+@pytest.mark.parametrize("action,preview,target,output", [
+    (REFRESH, False, None, "c.sde/me.OSM/me.ND"), (UPGRADE, False, None, "c.sde/me.OSM/me.ND"),
+    (UPGRADE, True, None, None), (COPY, False, None, None), (COPY, False, "new.gdb", "new.gdb/OSM/ND")])
+def test_the_next_tool_of_a_model_knows_the_output_before_the_run(dialog, action, preview, target, output):
+    tool, p, update = dialog
+    p[0].value, p[7].value, p[8].value, p[9].value = "c.sde/me.OSM/me.ND", action, preview, target
+    tool.updateParameters(p)
+    assert (p[3].value or "").replace("\\", "/") == (output or "")
+    update.assert_not_called()
+
+
+@pytest.mark.parametrize("name,inputs,out,output", [
+    ("ImportOSMRoads", {1: "a.gdb"}, 6, "a.gdb/OSM/Roads"),
+    ("AddOSMAttributeIndexes", {0: "a.gdb/OSM/Roads"}, 1, "a.gdb/OSM/Roads"),
+    ("BuildOSMNetworkDataset", {0: "a.gdb/OSM/Roads"}, 4, "a.gdb/OSM/OSM_ND"),
+    ("CreateOSMNetworkDataset", {1: "a.gdb"}, 8, "a.gdb/OSM/OSM_ND")])
+def test_tools_name_their_network_or_roads_before_the_run(monkeypatch, name, inputs, out, output):
+    monkeypatch.setitem(sys.modules, "arcpy", Mock(Parameter=Parameter))
+    monkeypatch.setattr(importlib, "reload", lambda module: module)
+    path = Path(__file__).resolve().parents[1] / "OSM2Network.pyt"
+    tool = runpy.run_path(str(path))[name]()
+    params = tool.getParameterInfo()
+    tool.updateParameters(params)
+    assert params[out].value is None        # an input is missing
+    for i, value in inputs.items():
+        params[i].value = value
+    tool.updateParameters(params)
+    assert params[out].parameterType == "Derived" and params[out].value.replace("\\", "/") == output
 
 
 def test_refresh_keeps_the_existing_parameter_order_and_defaults(dialog):
@@ -104,6 +134,7 @@ def test_preview_needs_no_destination_and_sets_no_output(dialog, action, target)
     assert update.call_args.kwargs == dict(action=action, method="Rebuild", preview_upgrade=True,
                                            target_gdb=target, backup_folder=None)
     assert p[3].value is None
+    tool.execute.__globals__["arcgis_ops"].check_unsaved_edits.assert_not_called()      # nothing is replaced
 
 
 @pytest.mark.parametrize("action,output", [(COPY, "copy"), (UPGRADE, "existing")])

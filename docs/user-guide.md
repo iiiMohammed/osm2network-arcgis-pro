@@ -90,7 +90,7 @@ Esri licensing pages above and have not been run separately.
 2. Extract the ZIP to a local folder, for example `C:\GIS`. You get:
 
    ```
-   C:\GIS\osm2network-arcgis-pro-0.7.0
+   C:\GIS\osm2network-arcgis-pro-0.8.0
    ├── OSM2Network.pyt      the toolbox you add to ArcGIS Pro
    ├── osm2network\         the code the toolbox uses: keep it next to the .pyt
    ├── docs\                this guide and the reference pages
@@ -118,7 +118,7 @@ breaks the toolbox.
 
    ![ArcGIS Pro asks to trust the Python toolbox](images/install-trust-prompt.png)
 
-5. Expand **OSM2Network.pyt**. The three main tools are at the top level; the four stages of the
+5. Expand **OSM2Network.pyt**. The main tools are at the top level; the four stages of the
    process are under **Step by step**.
 
    ![OSM2Network toolbox expanded in the Catalog pane](images/install-toolbox-in-catalog.png)
@@ -172,6 +172,9 @@ geodatabase, or create one: in **Catalog**, right-click **Databases** (or a fold
 
 Use one geodatabase per network. Feature class names are unique across a whole file geodatabase,
 so two imports cannot share one.
+
+Keep the geodatabase on a local disk. In a shared network folder each step of ArcGIS Pro can take many times longer, so
+make the network locally and copy the finished geodatabase to the folder.
 
 You can also write to an enterprise geodatabase (PostgreSQL, SQL Server or Oracle) through a
 database connection file (`.sde`). See [Enterprise geodatabases](enterprise-geodatabases.md).
@@ -504,7 +507,7 @@ and profile to match the network.
 ```python
 import arcpy
 
-arcpy.ImportToolbox(r"C:\GIS\osm2network-arcgis-pro-0.7.0\OSM2Network.pyt")
+arcpy.ImportToolbox(r"C:\GIS\osm2network-arcgis-pro-0.8.0\OSM2Network.pyt")
 plan = arcpy.osm2network.UpdateOSMNetworkDataset(
     r"C:\GIS\AlKhobar\AlKhobar.gdb\OSM\OSM_ND",
     r"C:\GIS\AlKhobar\alkhobar-new.osm.pbf",
@@ -534,14 +537,18 @@ An update can close a street or cut a bridge without any error. Fixed trips show
 | Broken | The trip has no route any more |
 | End moved | The trip now starts or ends more than 50 m away: the street there is gone or closed. If the time changed mostly on another part of the trip, it is Slower or Faster instead |
 | Slower, Faster | The time changed by at least **Smallest Change (%)** and **Smallest Change (minutes)** |
-| Other way | About the same time over other roads |
+| Other way | The time did not reach both limits (10% and 1 minute unless you change them), but at least that percentage of the route is on other roads |
 
 **Output Places** has one point for all the trips that changed on the same stretch. Start with the point
 that has the most trips. A trip that lost two roads is shown at the first one, so compare again after a repair.
+Where two roads run less than 10 m apart, the point can be a block away from the cause: look at the streets around it too.
 **Output Changes** has the old and the new stretch of each trip. A change is not
 always a mistake, so look at the place before you repair anything. If the changes are right, run **Save
 Test Routes** again with the saved routes as **Your Trips** and a new output name. That is the new starting
 point. Each run needs [new output names](#output-names).
+
+A trip that fits no row of the table is not listed. To see every change, also a short detour around a closed
+street, set both limits close to zero.
 
 Only roads that a trip uses are watched. How the comparison works and how well it finds a cause is in
 [Data quality](quality-and-benchmark.md#test-routes-on-your-own-network).
@@ -558,12 +565,17 @@ succeeds.
 If that does not work, or there is no such file, make the network again:
 
 1. Copy the layers that you want to keep to a new geodatabase first, also **Roads** when you edited it, and
-   **Roads_Edits** and **Roads_Original**, which bring [your edits](#your-own-edits) back. Give the copy of **Roads** another
-   name, such as **Roads_saved**. If **Roads** cannot be copied, go on with the other layers. A failed **Overwrite** can make a
-   damaged feature dataset unreadable.
+   **Roads_Edits** and **Roads_Original**, which bring [your edits](#your-own-edits) back. Copy **Roads_Drawn** too when it is
+   there: it has the lines of the streets that you drew. Keep these names, outside any feature dataset.
+   Give the copy of **Roads** another name, such as **Roads_saved**. ArcGIS Pro can add the copies to your map: remove them
+   there, or the next step stops. If **Roads** cannot be copied, go on with the other layers. A failed **Overwrite** can make a damaged feature dataset
+   unreadable.
 2. Run **Create OSM Network Dataset** with **Overwrite Existing Feature Dataset**. If it names an empty layer that the
    stopped run left, such as **Roads_Barriers**, delete that layer and run it again.
-3. If the tool fails or refuses for any reason, create the network in the new geodatabase and leave the damaged one.
+3. If the tool fails or refuses for any reason, create the network in the new geodatabase and leave the damaged one. This is
+   also the way when it says that ArcGIS Pro did not delete the network or the old layers completely, that
+   `<network>_Junctions` already exists, or after ERROR 030168. Edits that you
+   made after the run failed are only in your copy of **Roads**: make them again.
 
 The damaged network can still be listed after a stopped run. Then the tools show other errors, such as 000229, 030060 or "No
 line source found", and the same steps help.
@@ -571,7 +583,10 @@ line source found", and the same steps help.
 **Upgrade current network** creates a unique subfolder under **Backup Folder** with the
 original network definition (`network.xml`) and a built, verified file geodatabase
 (`recovery.gdb`) before changing the source. XML alone contains no source rows.
-Keep the entire folder. For enterprise data, the database administrator also needs a
+Choose a folder without `.gdb` in its name, because ArcGIS Pro can refuse to copy into it.
+Keep the entire folder. It does not contain **Roads_Drawn**, saved test routes or your other layers: they stay in your
+geodatabase, so keep it until you have copied them. To go back, copy `recovery.gdb` to the place where you want to work
+and use the network in it. For enterprise data, the database administrator also needs a
 tested native database backup.
 
 There is no automatic rollback. If an upgrade fails after changes begin, keep affected
@@ -609,6 +624,8 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
 
 - The table `Roads_Original` at the root of the geodatabase is a compressed record of what the toolbox wrote. Do not edit or
   delete it: the tool compares the roads with it to find your edits.
+- Do not rename `Roads`: the record goes with the name. After a rename the tool warns that it has no record, saves the old layers
+  whole and does not put your edits back.
 - Changed values, deleted streets and the values in fields that you added go into the new roads, before the tool looks for
   the largest connected network and builds the turns. The other values of a street still follow OpenStreetMap.
 - The tool finds a street by its OSM way and the OSM nodes at its ends. So it also finds one that OpenStreetMap has cut,
@@ -622,7 +639,8 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
   sign that OpenStreetMap gives for that direction only: type it in `ft_delay` or `tf_delay`.
 - Streets that you draw in `Roads` are not put back. The tool collects them with their values in the layer `Roads_Drawn` at the root of
   the geodatabase. Run [Merge Streets With OSM](merge-your-streets.md) on this layer and the original OSM file, and update the network
-  with the new file: that tool connects them to the streets that they meet. Do the same with each newer OSM file. Fields such as
+  with the new file: that tool connects them to the streets that they meet. Do the same with each newer OSM file: an update with a
+  file that they were not merged into leaves them out. Fields such as
   `car_ok` and `foot_ok` do not come along: set them in `Roads` after the update. When a drawn street replaces one that you
   deleted, delete its `added` row in `Roads_Edits` after the merge. Until then, or until you delete it once
   more, the deleted street stays. When a run fails and
@@ -652,7 +670,15 @@ Existing Feature Dataset** or run **Update OSM Network Dataset**. In a file geod
 - A street that ArcGIS Pro only cut in two, where you [snapped a new street to
   it](https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/network-dataset-street-editing.html), is not an edit.
 
-Save your edits and close the map before you run a tool: an edit that you save while it runs can be missed.
+Edits reach your routes only after you run
+[Build Network](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/build-network.htm) or the next update.
+Before the next update, a street that you draw needs its access (`car_ok`, `foot_ok`, `bike_ok` = 1) and also the minutes of each
+open mode (`car_min`, `walk_min`, `bike_min`): without a time, it costs 0 minutes and draws routes to it. In the same way, a new
+`car_kph` changes `car_min` only in the next update, so type `car_min` too when you need it earlier.
+
+Save or discard your edits and close the map before you run a tool. The tools that replace roads stop at the start when there
+are unsaved edits, in any layer of the project. Do not edit in ArcGIS Pro while a tool runs: ArcGIS Pro can drop the edit without
+a message, also in another layer, and the tool can miss one that you save.
 
 All edits are in the layer `Roads_Edits` at the root of the geodatabase. `field`, `original` and `mine` name the edited field
 and hold both values. New and deleted streets have all their values in one text. The field `state` says what became of the edit:
@@ -696,9 +722,12 @@ it is built on these roads alone. Build stops first when your own data uses the 
 makes the network again (**Rebuild** and **Upgrade current network**). It also stops when a layer of the network has attachments,
 attribute rules or a composite relationship class, or belongs to a topology. **Create upgraded copy** works then, but
 these additions stay in the source and are not in the copy.
-In an enterprise geodatabase, Build also stops when the feature dataset is registered as versioned: use Update instead. Remove the layers of the old network from your maps before you use **Overwrite**: while
-one is open, the tool stops with a message about a schema lock and changes nothing. No tool replaces the time zone, traffic or signpost tables while another network uses
-them.
+In an enterprise geodatabase, Build also stops when the feature dataset is registered as versioned: use Update instead.
+
+Save your edits and remove the old network, the layers that use it (such as a Route layer) and its roads from all maps of
+the project before you use **Overwrite**, build a network again, or run **Refresh existing network** or **Upgrade current
+network**. While one is on a map, the tool stops and names it, or it names a schema lock. It then changes nothing. No tool replaces the time zone, traffic or signpost tables while
+another network uses them.
 
 ## Troubleshooting
 
@@ -708,6 +737,7 @@ them.
 | The tool is greyed out or says it is not licensed | The Network Analyst extension is not available. Check **Project** > **Licensing**, or ask your ArcGIS administrator |
 | `already exists` when creating | The geodatabase already has a network from an earlier run. Tick **Overwrite Existing Feature Dataset** or use a new geodatabase |
 | `exists. This tool never replaces data` | Choose a new [output name](#output-names), or delete the old result first |
+| The network is gone or damaged after a run that was stopped | Follow [Recover a previous network](#recover-a-previous-network) |
 | ERROR 000732: the geodatabase does not exist | Create the file geodatabase first (step 4) |
 | `was not created by OSM2Network (missing fields: ...)` | **Update** only works on networks made by this toolbox. Use **Create** for other networks |
 | Update fails because data is locked | Check the named source. Close maps, tables and edit sessions and stop only services that use it. Keep the data store registered. Retry once the lock is released |

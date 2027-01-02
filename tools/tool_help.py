@@ -98,6 +98,8 @@ TOOLS = {
             "nonversioned data, as Create Network Dataset requires, and the feature dataset is then "
             "registered as traditional versioned, the only editing model network datasets support "
             "there, so turns can be linked and Update OSM Network Dataset can reload the roads.",
+            "The tool stops when ArcGIS Pro has unsaved edits in any layer. Save or discard them first.",
+            "Do not edit in ArcGIS Pro while the tool runs: ArcGIS Pro can drop the edit without a message.",
             "Requires the Network Analyst extension.",
             "The network is derived from OpenStreetMap data: keep the attribution "
             "\"(c) OpenStreetMap contributors\" on maps, layouts and services that use it.",
@@ -150,6 +152,8 @@ TOOLS = {
             "and other connections to its sources. If a schema lock remains, check the dataset "
             "named in the message. Keep the data store registered with ArcGIS Server. The tool "
             "does not stop, start or republish services.",
+            "Except for a preview, the tool stops when ArcGIS Pro has unsaved edits in any layer. Save or discard them first.",
+            "Do not edit in ArcGIS Pro while the tool runs: ArcGIS Pro can drop the edit without a message.",
             "For a refresh in an enterprise geodatabase, Rebuild needs an exclusive lock and "
             "stops if there are versions other than Default. It unregisters versioning, recreates "
             "the network from its own template and registers the feature dataset as versioned again.",
@@ -842,6 +846,8 @@ TOOLS = {
             "restrictions and barriers are written next to it.",
             "Reads .osm.pbf and .osm files with built-in readers; nothing has to be installed in "
             "ArcGIS Pro.",
+            "The tool stops when ArcGIS Pro has unsaved edits in any layer. Save or discard them first.",
+            "Do not edit in ArcGIS Pro while the tool runs: ArcGIS Pro can drop the edit without a message.",
             "Next, run Add OSM Attribute Indexes and Build OSM Network Dataset, or use Create OSM "
             "Network Dataset to do all steps at once.",
         ],
@@ -871,6 +877,8 @@ TOOLS = {
         "usage": [
             "Indexes the highway, one-way and access fields of a road feature class written by "
             "Import OSM Roads.",
+            "The tool stops when ArcGIS Pro has unsaved edits in any layer. Save or discard them first.",
+            "Do not edit in ArcGIS Pro while the tool runs: ArcGIS Pro can drop the edit without a message.",
             "Run it before Build OSM Network Dataset.",
         ],
         "tags": ["index", "roads", "performance"],
@@ -896,6 +904,8 @@ TOOLS = {
             "your Pro version. You can save that template as XML to reuse or inspect it.",
             "A network dataset with the same name in the same feature dataset is replaced when it is built on these roads "
             "alone. The tool stops before that when your own data uses its junctions.",
+            "The tool stops when ArcGIS Pro has unsaved edits in any layer. Save or discard them first.",
+            "Do not edit in ArcGIS Pro while the tool runs: ArcGIS Pro can drop the edit without a message.",
             "Requires the Network Analyst extension.",
         ],
         "tags": ["build", "network dataset", "travel modes"],

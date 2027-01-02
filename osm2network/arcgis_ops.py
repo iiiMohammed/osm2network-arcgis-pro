@@ -279,7 +279,60 @@ ACTION_UPGRADE = "Upgrade current network"
 ACTION_COPY = "Create upgraded copy"
 
 
-def _check_rebuild_locks(sources, gdb, traffic, preview=False):
+def _unsaved_edits():
+    """True when this ArcGIS Pro has unsaved edits, also in other data than that of the tool.
+
+    Truncate Table then refuses to work, and an edit session of a tool would end with the user's: saved or dropped together.
+    The test is a table in memory. A list of the layers would miss one that was removed from the map after the edit.
+    """
+    table = os.path.join("memory", "osm2network_" + uuid.uuid4().hex)
+    with arcpy.EnvManager(addOutputsToMap=False):
+        arcpy.management.CreateTable(*os.path.split(table))
+        try:
+            arcpy.management.TruncateTable(table)
+        except arcpy.ExecuteError as exc:
+            if "160592" not in str(exc):        # Truncation not allowed while editing
+                raise
+            return True
+        finally:
+            arcpy.management.Delete(table)
+    return False
+
+
+def check_unsaved_edits():
+    """Stop a tool before it starts.
+
+    Not for use during the run: an edit that the user makes then is not seen, and ArcGIS Pro drops it at the next Delete or
+    Truncate Table of any tool.
+    """
+    if _unsaved_edits():
+        raise arcpy.ExecuteError("The tool stopped, because you have unsaved edits in ArcGIS Pro. Save or discard them, then "
+                                 "run the tool again.")
+
+
+def _check_maps(paths, preview=False):
+    """Stop when a layer on an open map has one of these paths as its source. A route layer has the path of its network.
+
+    The test of the locks misses them: ArcGIS Pro closes the layers of the output of a tool for the run. Pro 3.8 can then
+    delete the network only in part, without an error. Returns True when a preview found one.
+    """
+    try:
+        project = arcpy.mp.ArcGISProject("CURRENT")
+    except OSError:     # not in an ArcGIS Pro window
+        return False
+    paths = {os.path.normcase(os.path.normpath(path)) for path in paths}
+    found = sorted({layer.name for view in project.listMaps() for layer in view.listLayers()
+                    if layer.supports("DATASOURCE") and os.path.normcase(os.path.normpath(layer.dataSource)) in paths})
+    if not found:
+        return False
+    reason = "Remove these layers from all maps of the project, then run the tool again: %s." % ", ".join(found)
+    if not preview:
+        raise arcpy.ExecuteError("Nothing was changed. " + reason)
+    arcpy.AddWarning("Blocked: " + reason)
+    return True
+
+
+def _check_rebuild_locks(sources, gdb, traffic, preview=False, networks=()):
     """Detect busy sources before unregistering or deleting the network.
 
     Testing the network alone can miss a reader on Roads. TestSchemaLock does
@@ -289,10 +342,10 @@ def _check_rebuild_locks(sources, gdb, traffic, preview=False):
     if traffic:
         targets.append(os.path.join(gdb, T.TRAFFIC_JOIN_TABLE))
     arcpy.management.ClearWorkspaceCache()
-    blocked = []
+    blocked = _check_maps([*targets, *networks], preview)
     for target in targets:
         if not arcpy.TestSchemaLock(target):
-            blocked.append(target)
+            blocked = True
             reason = ("An exclusive schema lock is required on %s. Stop services using this network, "
                       "remove its layers from open maps, also in this ArcGIS Pro, and close other connections "
                       "using it, then retry after the lock is released. Keep the data store registered." % target)
@@ -790,11 +843,6 @@ def _write_edits(roads, edits):
     fields = {**edits.definitions, **{field[0].lower(): json.dumps(field, default=str) for field in edits.own}}
     same_place, old = target.exportToString() == reference.exportToString(), set(edits.old_rows)
     with _editing(os.path.dirname(path)):
-        if old:
-            with arcpy.da.UpdateCursor(path, ["OID@"]) as cursor:
-                for (oid,) in cursor:
-                    if oid in old:
-                        cursor.deleteRow()
         with arcpy.da.InsertCursor(path, ["SHAPE@"] + [f[0] for f in EDIT_FIELDS]) as cursor:
             for edit in new:
                 c = edit.change
@@ -811,6 +859,11 @@ def _write_edits(roads, edits):
                     state = D.CHECK if edit.state == D.CHECK else D.PENDING
                 edit.oid = cursor.insertRow([shape, c.kind, *keys, c.field, c.original, c.mine, now, None, state, c.length,
                                               fields.get((c.field or "").lower())])
+        if old:     # last: without an edit session, a failure before this loses nothing
+            with arcpy.da.UpdateCursor(path, ["OID@"]) as cursor:
+                for (oid,) in cursor:
+                    if oid in old:
+                        cursor.deleteRow()
 
 
 def _warn_enterprise(roads):
@@ -1239,7 +1292,10 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
                                          % (fds, ", ".join(sorted(others))))
             remove = [os.path.join(fds, name) for name in networks + layers[::-1]] + remove
         else:
-            remove = [fds] + remove
+            # With a layer of the network on a map, Pro 3.8 can delete the feature dataset without an error and leave the
+            # roads at the root of the geodatabase. It does not when the network is deleted first.
+            first = [] if _is_enterprise(gdb) else networks
+            remove = [os.path.join(fds, name) for name in first] + [fds] + remove
         replaced |= set(_dataset_items(fds)) - {_plain(name).lower() for name in others}
         if _is_enterprise(gdb):
             _check_versions(fds)
@@ -1250,7 +1306,7 @@ def _check_import(roads, overwrite, spatial_ref=None, network_name=None):
     ours = [os.path.join(fds, name) for name in layers] + [path for path in remove if path == table]
     _check_shared(gdb, ours, [os.path.join(fds, name) for name in networks])
     # one busy layer would stop the import when the network is gone already
-    _check_rebuild_locks(ours + _originals(roads), gdb, False)
+    _check_rebuild_locks(ours + _originals(roads), gdb, False, networks=[os.path.join(fds, name) for name in networks])
     # names are unique across a whole geodatabase
     layers = roads, *extra_names(roads)
     names = [os.path.basename(p) for p in (*layers, *signpost_names(roads))]
@@ -1315,7 +1371,17 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
     if networks:
         _msg("Deleted with the old roads, because they are built on them alone: " + ", ".join(sorted(networks)))
     for path in remove:
-        arcpy.management.Delete(path)
+        if os.path.basename(path) in networks:
+            _delete_network(path)
+        else:
+            arcpy.management.Delete(path)
+    names = [os.path.basename(path) for path in (roads, *extra_names(roads), *signpost_names(roads))]
+    # in an enterprise geodatabase the plain name can also find the layer of another owner
+    left = [] if not remove or _is_enterprise(gdb) else [name for name in names if arcpy.Exists(os.path.join(gdb, name))]
+    if left:
+        raise arcpy.ExecuteError("ArcGIS Pro did not delete the old layers completely. Left in %s: %s. "
+                                 "Do not delete anything. Make the network in a new geodatabase, as in Recover a previous "
+                                 "network in docs/user-guide.md." % (gdb, ", ".join(left)))
     _empty_originals(roads)     # not earlier: when a delete fails, the old roads still need their record
     if not others:
         arcpy.management.CreateFeatureDataset(gdb, fds_name, spatial_ref)
@@ -1529,6 +1595,21 @@ def _check_junctions(fds, nd):
                                  "Delete it first, or choose another geodatabase." % (nd, ", ".join(sorted(used_by))))
 
 
+def _delete_network(nd):
+    """Delete a network dataset, and stop before anything else is deleted when a part of it is left.
+
+    With a layer of the network on a map, Pro 3.8 can leave the junctions and the ND_ tables at the root of the geodatabase
+    without an error. No new network can have the name then.
+    """
+    arcpy.management.Delete(nd)
+    gdb, left = os.path.dirname(os.path.dirname(nd)), os.path.basename(nd) + JUNCTIONS
+    # in an enterprise geodatabase the plain name can also find the layer of another owner
+    if not _is_enterprise(gdb) and arcpy.Exists(os.path.join(gdb, left)):
+        raise arcpy.ExecuteError("ArcGIS Pro did not delete the network %s completely: %s is left in %s. The roads are still "
+                                 "there. Remove the layers of the network from your maps, then follow Recover a previous "
+                                 "network in docs/user-guide.md." % (os.path.basename(nd), left, gdb))
+
+
 def _check_can_empty(fds, sources):
     """Stop when an update could not empty its sources.
 
@@ -1599,6 +1680,7 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
                 raise arcpy.ExecuteError("%s exists and uses other layers than the roads of this toolbox. Choose another "
                                          "network name." % nd)
             _check_junctions(fds, nd)
+            _check_maps(old)
             if _is_enterprise(fds) and arcpy.Describe(fds).isVersioned:     # Pro makes a network on other data only
                 raise arcpy.ExecuteError("Nothing was changed. %s is registered as versioned, and ArcGIS Pro cannot make a "
                                          "network dataset there. Use Update OSM Network Dataset, or unregister it first." % fds)
@@ -1641,16 +1723,16 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
             if template_out:
                 shutil.copyfile(out_xml, template_out)
             if old:
-                arcpy.management.Delete(nd)
+                _delete_network(nd)
             if time_zone:
                 _time_zone_table(os.path.dirname(fds), time_zone)
                 _msg("Time zone: " + time_zone)
             if profiles:
                 _traffic_tables(os.path.dirname(fds), profiles)
             _progress("Creating the network dataset from the template")
-            arcpy.na.CreateNetworkDatasetFromTemplate(out_xml, fds)
-            if traffic:
+            if traffic:         # first: the table of a network can only be edited in an edit session
                 _fill_traffic_join(nd, roads)
+            arcpy.na.CreateNetworkDatasetFromTemplate(out_xml, fds)
             _progress("Building the network dataset")
             t = time.time()
             arcpy.na.BuildNetwork(nd)
@@ -1728,7 +1810,7 @@ def _replace_without_network(nd, gdb, sources, edge_list, roads, traffic, extend
     Returns the ObjectID of each new edge.
     """
     _progress("Replacing the roads in " + roads)
-    arcpy.management.Delete(nd)
+    _delete_network(nd)
     _empty_originals(roads)     # not earlier: when the delete fails, the old roads still need their record
     for fc in sources:
         arcpy.management.TruncateTable(fc)
@@ -1968,7 +2050,7 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
     if not copy:
         owns_traffic = _owns_traffic(nd, roads)
         _check_edit_names(roads)
-        _check_rebuild_locks(sources + _originals(roads) + _existing_signposts(roads), gdb, owns_traffic, preview)
+        _check_rebuild_locks(sources + _originals(roads) + _existing_signposts(roads), gdb, owns_traffic, preview, [nd])
         _check_junctions(fds, nd)
         _check_can_empty(fds, sources)
         if enterprise:
@@ -2035,7 +2117,7 @@ def _upgrade(nd, sources, sr, edges, barriers, turns, action, preview, target, f
         if not copy:
             recovery = _backup_network(folder, nd, sources, template, modes, zone, profiles, owned)
             _drop_recovery(nd)      # from an earlier refresh; the backup replaces it
-            _check_rebuild_locks(sources + _originals(roads) + _existing_signposts(roads), gdb, owns_traffic)
+            _check_rebuild_locks(sources + _originals(roads) + _existing_signposts(roads), gdb, owns_traffic, networks=[nd])
         try:
             if copy:
                 _check_copy_target(gdb, target)
@@ -2192,7 +2274,7 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
             _replace_in_network(gdb, sources, edge_list, barriers, turns if has_extras else (), sr)
         else:
             _check_edit_names(roads)
-            _check_rebuild_locks(sources + _originals(roads) + _existing_signposts(roads), gdb, traffic)
+            _check_rebuild_locks(sources + _originals(roads) + _existing_signposts(roads), gdb, traffic, networks=[nd])
             _check_junctions(fds, nd)
             _check_can_empty(fds, sources)
             work = tempfile.mkdtemp(prefix="osm2network_")
@@ -2241,6 +2323,8 @@ def update_network(nd, osm_file, keep_connected=True, speed_profile=rules.DEFAUL
                 arcpy.AddError("The network dataset was removed to reload its roads, which may be incomplete. "
                                "Restore it with Create Network Dataset From Template and the template %s, "
                                "then run the update again. The update stopped with: %s" % (template, error))
+            elif template and enterprise and not arcpy.Describe(fds).isVersioned:
+                arcpy.AddError("%s is not registered as versioned now. Run the update again: it registers it at the end." % fds)
             raise
         if template:
             shutil.rmtree(work, ignore_errors=True)
@@ -4233,11 +4317,8 @@ def _fill_traffic_join(nd, roads):
     week = list(TR.week_ids())
     fields = ["EdgeFCID", "EdgeFID", "EdgeFrmPos", "EdgeToPos", T.TRAFFIC_BASE_FIELD] + list(T.TRAFFIC_PROFILE_FIELDS)
     _progress("Assigning the traffic profiles to drivable roads")
-    editor = arcpy.da.Editor(gdb)
-    editor.startEditing(False, False)
-    editor.startOperation()
     n = 0
-    try:
+    with _editing(gdb):
         with arcpy.da.UpdateCursor(join, ["OID@"]) as cur:
             for _ in cur:
                 cur.deleteRow()
@@ -4261,12 +4342,6 @@ def _fill_traffic_join(nd, roads):
                         kph = meters * 0.06 / (minutes + (delay or 0) / 60.0)
                         cur.insertRow([fcid, oid, start, end, kph] + week)
                         n += 1
-        editor.stopOperation()
-        editor.stopEditing(True)
-    except Exception:
-        editor.abortOperation()
-        editor.stopEditing(False)
-        raise
     _msg("Traffic: %d edge directions use the daily profiles (EdgeFCID %d)" % (n, fcid))
     return n
 

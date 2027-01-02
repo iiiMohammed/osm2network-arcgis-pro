@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-01
+
 ### Added
 - **Create**, **Import** and **Update** keep the edits that you made by hand in the roads. Changed values, deleted streets
   and fields that you added go into the new roads, also when OpenStreetMap has cut, joined or turned the street. The layer
@@ -70,15 +72,23 @@ All notable changes are listed here. The format follows
 - **Solve OD Cost Matrix in Parallel** and **Import OSM Transit Lines** say before they start when a folder cannot hold the
   result. A table in a folder needs the ending `.csv` or `.txt`.
 - **Build OSM Network Dataset** and **Update OSM Network Dataset** check more before they replace a network.
+- **Create**, **Import**, **Add OSM Attribute Indexes**, **Build** and **Update** stop before they start when ArcGIS Pro has
+  unsaved edits in any layer.
+- **Create** and **Import** with Overwrite, **Build** and **Update** stop before they change anything when the old network, its
+  roads or a route layer on it is on an open map. Before, ArcGIS Pro could delete the old network only in part.
 - **Upgrade current network** works in an area without a motorway or trunk road.
 - When an update of a file geodatabase is stopped halfway, the definition of the network stays in a file beside the
   geodatabase, and the next run says how to restore the network.
+- In ModelBuilder a tool after **Create**, **Update**, **Import**, **Add OSM Attribute Indexes** or **Build** is ready to run
+  before the network exists. Before, the model skipped it and still ended as succeeded.
 - Points and lines can be written to a shapefile when they have empty values.
 - Crossings, kerbs and gates on footpaths are closed to cars, and points on roads a mode cannot
   use are closed to that mode. Before, a driving stop could be placed on such a point,
   away from any driving road.
 
 ## [0.7.0] - 2026-12-24
+
+Not published on its own. Version 0.8.0 is the first release with these changes.
 
 ### Added
 - Directed segment exports and a read-only comparison of two road snapshots.
@@ -419,8 +429,9 @@ First release.
   template exported by ArcGIS Pro 3.7, ZIP build), an ArcGIS Pro smoke test covering create,
   check and update, and GitHub Actions CI.
 
-[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.7.0...HEAD
-[0.7.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.1...v0.7.0
+[Unreleased]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.1...v0.8.0
+[0.7.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.1...fe7d2d7
 [0.6.1]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/iiiMohammed/osm2network-arcgis-pro/compare/v0.4.0...v0.5.0

@@ -21,6 +21,8 @@ def ops(monkeypatch):
     spec = importlib.util.find_spec("osm2network.arcgis_ops")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    api.mp.ArcGISProject.side_effect = OSError("CURRENT")       # not in an ArcGIS Pro window
+    module.look_for_edits, module._unsaved_edits = module._unsaved_edits, lambda: False
     return module
 
 
@@ -63,6 +65,7 @@ def test_traffic_join_keeps_ferry_times_fixed(ops, monkeypatch):
     cursor = api.da.InsertCursor.return_value.__enter__.return_value
     assert [row.args[0][:5] for row in cursor.insertRow.call_args_list] == [
         [9, 12, 0, 1, 15], [9, 12, 1, 0, 15]]
+    api.da.Editor.return_value.stopEditing.assert_called_once_with(True)       # all rows or none
 
 
 def test_unknown_update_method_does_not_fall_back_to_rebuild(ops):
@@ -71,7 +74,7 @@ def test_unknown_update_method_does_not_fall_back_to_rebuild(ops):
     assert not ops.arcpy.mock_calls
 
 
-@pytest.mark.parametrize("busy", ["roads", "barriers", "turns", "traffic"])
+@pytest.mark.parametrize("busy", ["roads", "barriers", "turns", "traffic", "map"])
 @pytest.mark.parametrize("enterprise", [True, False])
 def test_rebuild_checks_sources_before_schema_changes(ops, monkeypatch, busy, enterprise):
     api = ops.arcpy
@@ -93,9 +96,11 @@ def test_rebuild_checks_sources_before_schema_changes(ops, monkeypatch, busy, en
     monkeypatch.setattr(ops, "_find_edits", lambda _: None)
     monkeypatch.setattr(ops.E, "build_turns", lambda *args, **kwargs: [])
     monkeypatch.setattr(ops, "_check_turn_capacity", lambda *_: None)
-    with pytest.raises(RuntimeError, match="exclusive schema lock") as exc:
+    if busy == "map":
+        _on_a_map(ops, Route=nd)
+    with pytest.raises(RuntimeError, match="all maps .*: Route" if busy == "map" else "exclusive schema lock") as exc:
         ops.update_network(nd, "new.osm")
-    assert target in str(exc.value)
+    assert busy == "map" or target in str(exc.value)
     api.management.UnregisterAsVersioned.assert_not_called()
     api.management.Delete.assert_not_called()
     api.management.TruncateTable.assert_not_called()
@@ -173,6 +178,63 @@ def test_backup_validation_stops_before_source_changes(ops, tmp_path):
     api.management.Delete.assert_not_called()
     api.management.UnregisterAsVersioned.assert_not_called()
     api.management.TruncateTable.assert_not_called()
+
+
+def _on_a_map(ops, **sources):
+    """An open project with two maps. sources: {name of a layer: its source}, None for one without a source."""
+    def layer(name, source):
+        item = MagicMock(dataSource=source)
+        item.name = name
+        item.supports.return_value = source is not None
+        return item
+    views = [MagicMock(), MagicMock()]
+    views[0].listLayers.return_value = [layer("Basemap", None)]
+    views[1].listLayers.return_value = [layer(*item) for item in sources.items()]
+    ops.arcpy.mp.ArcGISProject.side_effect = lambda _: MagicMock(listMaps=lambda: views)
+
+
+@pytest.mark.parametrize("name,source", [("Route", "x.gdb/OSM/OSM_ND"), ("Streets", "x.gdb/OSM/Roads")])
+def test_an_overwrite_stops_when_a_layer_is_on_a_map(ops, monkeypatch, name, source):
+    _dataset(ops, monkeypatch)
+    _on_a_map(ops, **{name: source, "Other": "y.gdb/OSM/Roads"})
+    with pytest.raises(RuntimeError, match="Nothing was changed. Remove these layers from all maps .*: %s.$" % name):
+        _import(ops, monkeypatch)
+    ops.arcpy.management.Delete.assert_not_called()
+
+
+def test_a_build_stops_when_its_old_network_is_on_a_map(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    _on_a_map(ops, OSM_ND="x.gdb/OSM/OSM_ND")
+    with pytest.raises(RuntimeError, match="Nothing was changed. .*: OSM_ND.$"):
+        _create(ops, monkeypatch)
+    ops.arcpy.management.Delete.assert_not_called()
+
+
+@pytest.mark.parametrize("action,stops", [("Upgrade current network", True), ("Create upgraded copy", False)])
+def test_an_upgrade_stops_when_its_network_is_on_a_map(ops, monkeypatch, action, stops):
+    monkeypatch.setattr(ops, "_turn_fids", lambda _: ["f"] * 5)
+    monkeypatch.setattr(ops, "_owns_traffic", lambda *_: False)
+    for name in ("_check_upgrade_fields", "_check_copy_target"):
+        monkeypatch.setattr(ops, name, MagicMock(side_effect=RuntimeError("went on")))
+    _dataset(ops, monkeypatch)
+    _on_a_map(ops, Route="x.gdb/OSM/OSM_ND")
+    sources = ["x.gdb/OSM/" + name for name in ("Roads", "Roads_Barriers", "Roads_Turns")]
+    with pytest.raises(RuntimeError, match="all maps .*: Route" if stops else "went on"):
+        ops._upgrade("x.gdb/OSM/OSM_ND", sources, None, [], [], [], action, False, "copy.gdb", "backup")
+
+
+def test_layers_of_other_data_on_a_map_do_not_stop_the_tool(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    _on_a_map(ops, Roads="y.gdb/OSM/Roads", OSM_ND="y.gdb/OSM/OSM_ND")
+    assert _import(ops, monkeypatch)[0]
+
+
+def test_a_preview_warns_of_layers_on_a_map(ops, monkeypatch):
+    message = monkeypatch.setattr(ops, "_msg", MagicMock()) or ops._msg
+    _on_a_map(ops, OSM_ND="x.gdb/OSM/OSM_ND")
+    ops._check_rebuild_locks(["x.gdb/OSM/Roads"], "x.gdb", False, True, ["x.gdb/OSM/OSM_ND"])
+    assert "OSM_ND" in ops.arcpy.AddWarning.call_args.args[0]
+    message.assert_not_called()         # not "no blockers"
 
 
 def test_preview_reports_all_locks_including_join(ops):
@@ -290,7 +352,10 @@ def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(),
     for name in root:
         about["x.gdb/" + name] = SimpleNamespace(dataType="FeatureClass", fields=("mine",))
     short = {"x.gdb/" + name[len(owner):] for name in found if name != owner + "OSM_ND"}
-    ops.arcpy.Exists.side_effect = lambda path: path in about or path in short
+    gone = []
+    ops.arcpy.management.Delete.side_effect = gone.append
+    ops.arcpy.Exists.side_effect = lambda path: path not in gone and path in about or path in short and not any(
+        g == "x.gdb/OSM" or os.path.basename(path) in (os.path.basename(g), os.path.basename(g) + "_Junctions") for g in gone)
     ops.arcpy.TestSchemaLock.side_effect = lambda path: path != busy
     ops.arcpy.ValidateTableName.side_effect = lambda name, _: name.replace(" ", "_")
     ops.arcpy.ListDatasets.return_value = [owner + "OSM"]
@@ -325,8 +390,49 @@ def _import(ops, monkeypatch, **options):
 
 def test_an_overwrite_without_other_data_replaces_the_dataset(ops, monkeypatch):
     _dataset(ops, monkeypatch)
-    assert _import(ops, monkeypatch)[0] == ["x.gdb/OSM", "x.gdb/Roads_Signposts_Streets"]
+    assert _import(ops, monkeypatch)[0] == ["x.gdb/OSM/OSM_ND", "x.gdb/OSM", "x.gdb/Roads_Signposts_Streets"]
     assert ops.arcpy.management.CreateFeatureDataset.called
+
+
+def _junctions_stay(ops):
+    """ArcGIS Pro deletes the network without an error and leaves its junctions at the root."""
+    exists = ops.arcpy.Exists.side_effect
+    ops.arcpy.Exists.side_effect = lambda path: path == "x.gdb/OSM_ND_Junctions" or exists(path)
+
+
+@pytest.mark.parametrize("items", [(), {"Hydrants": ("mine",)}])
+def test_an_overwrite_stops_before_the_roads_go_when_a_part_of_the_network_is_left(ops, monkeypatch, items):
+    _dataset(ops, monkeypatch, items)
+    _junctions_stay(ops)
+    with pytest.raises(RuntimeError, match="OSM_ND_Junctions is left in x.gdb. The roads are still there"):
+        _import(ops, monkeypatch)
+    ops.arcpy.management.Delete.assert_called_once_with("x.gdb/OSM/OSM_ND")
+
+
+def test_the_junctions_of_another_owner_do_not_stop_a_delete(ops, monkeypatch):
+    _dataset(ops, monkeypatch, owner="db.gis.", enterprise=True)
+    ops.arcpy.Exists.side_effect = lambda path: True
+    ops._delete_network("x.gdb/OSM/OSM_ND")
+
+
+def test_a_build_and_an_update_stop_when_a_part_of_the_network_is_left(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    _junctions_stay(ops)
+    with pytest.raises(RuntimeError, match="did not delete the network OSM_ND completely"):
+        _create(ops, monkeypatch)
+    ops.arcpy.na.CreateNetworkDatasetFromTemplate.assert_not_called()
+    with pytest.raises(RuntimeError, match="did not delete the network OSM_ND completely"):
+        ops._replace_without_network("x.gdb/OSM/OSM_ND", "x.gdb", ["x.gdb/OSM/Roads"], [], "x.gdb/OSM/Roads", True)
+    ops.arcpy.management.TruncateTable.assert_not_called()
+
+
+def test_an_overwrite_stops_when_pro_leaves_the_old_roads_behind(ops, monkeypatch):
+    _dataset(ops, monkeypatch, hide=["OSM_ND", "OSM_ND_Junctions"])
+    monkeypatch.setattr(ops, "_empty_originals", MagicMock())
+    ops.arcpy.management.Delete.side_effect = None      # no error, and the roads are still there
+    with pytest.raises(RuntimeError, match="Left in x.gdb: Roads, Roads_Barriers, .*_Streets. Do not .*new geodatabase"):
+        _import(ops, monkeypatch)
+    assert not ops._empty_originals.called and not ops.arcpy.management.CreateFeatureDataset.called
 
 
 def test_an_overwrite_knows_its_layers_by_their_enterprise_names(ops, monkeypatch):
@@ -557,6 +663,7 @@ def test_traffic_tables_belong_to_one_network(ops, monkeypatch, rows, supports, 
 @pytest.mark.parametrize("traffic", [True, False])
 def test_rebuild_empties_only_its_own_traffic_table(ops, monkeypatch, traffic):
     monkeypatch.setattr(ops, "_insert_edges", lambda *_: None)
+    ops.arcpy.Exists.return_value = False
     ops._replace_without_network("nd", "city.gdb", ["roads"], [], "roads", traffic)
     emptied = [c.args[0] for c in ops.arcpy.management.TruncateTable.call_args_list]
     assert emptied == ["roads"] + ([os.path.join("city.gdb", ops.T.TRAFFIC_JOIN_TABLE)] if traffic else [])
@@ -1471,10 +1578,11 @@ def test_the_editor_link_opens_the_way_or_the_place(ops):
 def test_edits_are_saved_before_anything_is_deleted(ops, monkeypatch):
     _dataset(ops, monkeypatch)
     steps = MagicMock()
+    steps.delete.side_effect = ops.arcpy.management.Delete.side_effect
     ops.arcpy.management.Delete = steps.delete
     monkeypatch.setattr(ops, "_save_edits", steps.save)
     _import(ops, monkeypatch)
-    assert [c[0] for c in steps.method_calls] == ["save", "delete", "delete"]
+    assert [c[0] for c in steps.method_calls] == ["save", "delete", "delete", "delete"]
     steps.save.side_effect = RuntimeError("disk full")
     steps.delete.reset_mock()
     with pytest.raises(RuntimeError, match="disk full"):
@@ -1488,6 +1596,7 @@ def test_the_record_stays_when_the_old_roads_cannot_be_deleted(ops, monkeypatch)
     with pytest.raises(RuntimeError, match="locked"):
         ops._replace_without_network("nd", "x.gdb", ["roads"], [], "roads", False)
     _dataset(ops, monkeypatch)
+    ops.arcpy.management.Delete.side_effect = RuntimeError("locked")
     monkeypatch.setattr(ops, "_save_edits", MagicMock())
     monkeypatch.setattr(ops, "_find_edits", MagicMock())
     with pytest.raises(RuntimeError, match="locked"):
@@ -1553,3 +1662,94 @@ def test_a_feature_dataset_cannot_have_a_name_that_the_edits_need(ops, monkeypat
     monkeypatch.setattr(ops, "_is_enterprise", lambda _: False)
     with pytest.raises(RuntimeError, match="another name for the feature dataset"):
         ops._check_import("x.gdb/%s/Roads" % name, False)
+
+
+def _user_edits(ops, pending=True):
+    """ArcGIS Pro refuses Truncate Table while the user has unsaved edits."""
+    ops._unsaved_edits = ops.look_for_edits
+    ops.arcpy.management.TruncateTable.side_effect = RuntimeError(
+        "ERROR 160592: Truncation not allowed while editing.") if pending else None
+
+
+@pytest.mark.parametrize("pending", [True, False])
+def test_unsaved_edits_of_the_user_are_noticed(ops, pending):
+    _user_edits(ops, pending)
+    assert ops._unsaved_edits() is pending
+    tools = ops.arcpy.management
+    table = tools.TruncateTable.call_args.args[0]
+    assert table.startswith("memory")
+    tools.Delete.assert_called_once_with(table)
+    ops.arcpy.EnvManager.assert_called_once_with(addOutputsToMap=False)
+
+
+def test_another_error_of_the_test_for_unsaved_edits_is_not_hidden(ops):
+    ops.arcpy.management.TruncateTable.side_effect = RuntimeError("ERROR 999999")
+    with pytest.raises(RuntimeError, match="999999"):
+        ops.look_for_edits()
+
+
+@pytest.mark.parametrize("fails", ["UnregisterAsVersioned", "Delete"])
+def test_an_update_that_stops_after_unregistering_says_so(ops, monkeypatch, fails):
+    about = ops.arcpy.Describe.return_value
+    about.isVersioned = True
+    ops.arcpy.management.UnregisterAsVersioned.side_effect = lambda *_: setattr(about, "isVersioned", False)
+    getattr(ops.arcpy.management, fails).side_effect = RuntimeError("locked")
+    ops.arcpy.CheckExtension.return_value = "Available"
+    monkeypatch.setattr(ops, "_line_source", lambda _: "roads")
+    monkeypatch.setattr(ops, "_read_all", lambda *_: ([],) * 7)
+    for name in ("_has_routing_fields", "_check_turn_capacity", "_make_edges", "_register_as_versioned", "_check_rebuild_locks",
+                 "_check_edit_names", "_check_junctions", "_check_can_empty", "_check_versions"):
+        monkeypatch.setattr(ops, name, MagicMock())
+    for name in ("_find_edits", "_owns_traffic", "_owns_signposts"):
+        monkeypatch.setattr(ops, name, lambda *_: None)
+    for name in ("build_turns", "build_edges"):
+        monkeypatch.setattr(ops.E, name, MagicMock(return_value=[]))
+    monkeypatch.setattr(ops, "_export_template", lambda _, path: open(path, "w").close())
+    monkeypatch.setattr(ops, "_is_enterprise", lambda _: True)
+    ops.arcpy.ListFields.side_effect = lambda _: [SimpleNamespace(name=name) for name in ops.E.FIELD_NAMES]
+    with pytest.raises(RuntimeError, match="locked"):
+        ops.update_network(os.path.join("test.sde", "OSM", "Network"), "new.osm", method="Rebuild")
+    ops._register_as_versioned.assert_not_called()
+    said = [c.args[0] for c in ops.arcpy.AddError.call_args_list]
+    assert [text for text in said if "is not registered as versioned now" in text] == said
+    assert len(said) == (fails == "Delete")
+
+
+def _create(ops, monkeypatch, traffic="p.csv"):
+    """Run create_network on a dataset of _dataset. Returns the steps that change the geodatabase."""
+    steps = MagicMock()
+    steps.delete.side_effect = ops.arcpy.management.Delete.side_effect
+    ops.arcpy.management.Delete = steps.delete
+    ops.arcpy.na.CreateNetworkDatasetFromTemplate = steps.create
+    ops.arcpy.na.BuildNetwork = steps.build
+    ops.arcpy.CheckExtension.return_value = "Available"
+    for name in ("_plain_template", "_check_traffic_tables", "_traffic_tables", "_relink_turns", "_drop_recovery",
+                 "_read_profiles"):
+        monkeypatch.setattr(ops, name, MagicMock())
+    for name in ("_has_routing_fields", "_has_rows"):
+        monkeypatch.setattr(ops, name, lambda *_: True)
+    monkeypatch.setattr(ops, "_has_signposts", lambda *_: False)
+    monkeypatch.setattr(ops, "_fill_traffic_join", steps.join)
+    monkeypatch.setattr(ops.T, "build_file", MagicMock())
+    try:
+        ops.create_network("x.gdb/OSM/Roads", time_zone=None, traffic=traffic)
+    finally:
+        steps.names = [c[0] for c in steps.method_calls]
+    return steps.names
+
+
+def test_the_traffic_table_is_filled_before_the_network_exists(ops, monkeypatch):
+    _dataset(ops, monkeypatch)
+    assert _create(ops, monkeypatch) == ["delete", "join", "create", "build"]   # a table of a network needs an edit session
+
+
+def test_an_edit_session_saves_everything_or_nothing(ops):
+    with ops._editing("city.gdb"):
+        pass
+    session = ops.arcpy.da.Editor.return_value
+    session.stopEditing.assert_called_once_with(True)
+    with pytest.raises(RuntimeError, match="disk full"):
+        with ops._editing("city.gdb"):
+            raise RuntimeError("disk full")
+    session.abortOperation.assert_called_once_with()
+    session.stopEditing.assert_called_with(False)
