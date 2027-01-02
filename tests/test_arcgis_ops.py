@@ -292,7 +292,7 @@ def _dataset(ops, monkeypatch, items=(), hide=(), sr="UTM", table=True, root=(),
     short = {"x.gdb/" + name[len(owner):] for name in found if name != owner + "OSM_ND"}
     gone = []
     ops.arcpy.management.Delete.side_effect = gone.append
-    ops.arcpy.Exists.side_effect = lambda path: path in about or path in short and not any(
+    ops.arcpy.Exists.side_effect = lambda path: path not in gone and path in about or path in short and not any(
         g == "x.gdb/OSM" or os.path.basename(g) == os.path.basename(path) for g in gone)
     ops.arcpy.TestSchemaLock.side_effect = lambda path: path != busy
     ops.arcpy.ValidateTableName.side_effect = lambda name, _: name.replace(" ", "_")
@@ -336,7 +336,7 @@ def test_an_overwrite_stops_when_pro_leaves_the_old_roads_behind(ops, monkeypatc
     _dataset(ops, monkeypatch)
     monkeypatch.setattr(ops, "_empty_originals", MagicMock())
     ops.arcpy.management.Delete.side_effect = None      # no error, and the roads are still there
-    with pytest.raises(RuntimeError, match="Roads, Roads_Barriers, Roads_Turns. Your edits are in Roads_Edits"):
+    with pytest.raises(RuntimeError, match="Left in x.gdb: Roads, Roads_Barriers, .*_Streets. Do not .*new geodatabase"):
         _import(ops, monkeypatch)
     assert not ops._empty_originals.called and not ops.arcpy.management.CreateFeatureDataset.called
 

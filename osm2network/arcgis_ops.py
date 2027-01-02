@@ -1318,11 +1318,12 @@ def import_osm(osm_file, gdb, fds_name=DEFAULT_FDS, roads_name=DEFAULT_ROADS,
         _msg("Deleted with the old roads, because they are built on them alone: " + ", ".join(sorted(networks)))
     for path in remove:
         arcpy.management.Delete(path)
-    left = [name for name in (roads_name, *extra_names(roads_name)) if arcpy.Exists(os.path.join(gdb, name))] if remove else []
+    names = [os.path.basename(path) for path in (roads, *extra_names(roads), *signpost_names(roads))] if remove else []
+    left = [name for name in names if arcpy.Exists(os.path.join(gdb, name))]
     if left:
-        raise arcpy.ExecuteError("ArcGIS Pro did not delete the old layers completely. Left in %s: %s. Your edits are in %s. "
+        raise arcpy.ExecuteError("ArcGIS Pro did not delete the old layers completely. Left in %s: %s. "
                                  "Do not delete anything. Make the network in a new geodatabase, as in Recover a previous "
-                                 "network in docs/user-guide.md." % (gdb, ", ".join(left), os.path.basename(_edits_layer(roads))))
+                                 "network in docs/user-guide.md." % (gdb, ", ".join(left)))
     _empty_originals(roads)     # not earlier: when a delete fails, the old roads still need their record
     if not others:
         arcpy.management.CreateFeatureDataset(gdb, fds_name, spatial_ref)
