@@ -75,6 +75,8 @@ All notable changes are listed here. The format follows
 - **Upgrade current network** works in an area without a motorway or trunk road.
 - When an update of a file geodatabase is stopped halfway, the definition of the network stays in a file beside the
   geodatabase, and the next run says how to restore the network.
+- In ModelBuilder a tool after **Create**, **Update**, **Import**, **Add OSM Attribute Indexes** or **Build** is ready to run
+  before the network exists. Before, the model skipped it and still ended as succeeded.
 - Points and lines can be written to a shapefile when they have empty values.
 - Crossings, kerbs and gates on footpaths are closed to cars, and points on roads a mode cannot
   use are closed to that mode. Before, a driving stop could be placed on such a point,

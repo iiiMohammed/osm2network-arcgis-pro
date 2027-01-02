@@ -57,6 +57,36 @@ def test_a_network_that_a_stopped_update_left_out_is_explained(dialog):
     assert params[0].error == "restore it"
 
 
+@pytest.mark.parametrize("action,preview,target,output", [
+    (REFRESH, False, None, "c.sde/me.OSM/me.ND"), (UPGRADE, False, None, "c.sde/me.OSM/me.ND"),
+    (UPGRADE, True, None, None), (COPY, False, None, None), (COPY, False, "new.gdb", "new.gdb/OSM/ND")])
+def test_the_next_tool_of_a_model_knows_the_output_before_the_run(dialog, action, preview, target, output):
+    tool, p, update = dialog
+    p[0].value, p[7].value, p[8].value, p[9].value = "c.sde/me.OSM/me.ND", action, preview, target
+    tool.updateParameters(p)
+    assert p[3].value == output
+    update.assert_not_called()
+
+
+@pytest.mark.parametrize("name,inputs,out,output", [
+    ("ImportOSMRoads", {1: "a.gdb"}, 6, "a.gdb/OSM/Roads"),
+    ("AddOSMAttributeIndexes", {0: "a.gdb/OSM/Roads"}, 1, "a.gdb/OSM/Roads"),
+    ("BuildOSMNetworkDataset", {0: "a.gdb/OSM/Roads"}, 4, "a.gdb/OSM/OSM_ND"),
+    ("CreateOSMNetworkDataset", {1: "a.gdb"}, 8, "a.gdb/OSM/OSM_ND")])
+def test_tools_name_their_network_or_roads_before_the_run(monkeypatch, name, inputs, out, output):
+    monkeypatch.setitem(sys.modules, "arcpy", Mock(Parameter=Parameter))
+    monkeypatch.setattr(importlib, "reload", lambda module: module)
+    path = Path(__file__).resolve().parents[1] / "OSM2Network.pyt"
+    tool = runpy.run_path(str(path))[name]()
+    params = tool.getParameterInfo()
+    tool.updateParameters(params)
+    assert params[out].value is None        # an input is missing
+    for i, value in inputs.items():
+        params[i].value = value
+    tool.updateParameters(params)
+    assert params[out].parameterType == "Derived" and params[out].value == output
+
+
 def test_refresh_keeps_the_existing_parameter_order_and_defaults(dialog):
     tool, p, update = dialog
     assert [x.name for x in p] == [

@@ -34,6 +34,11 @@ def _param(name, label, datatype, direction="Input", required=True, category=Non
                            parameterType=ptype, direction=direction, category=category)
 
 
+def _announce(output, *path):
+    """Name a derived output before the run. In ModelBuilder the next tool is not ready, and is skipped, without it."""
+    output.value = os.path.join(*path) if all(path) else None
+
+
 def _refuse_existing(*outputs, files=(), **rules):
     """An error in the validation, because ArcGIS Pro deletes an existing output before a tool runs."""
     problems = arcgis_ops.output_problems([p.valueAsText for p in outputs], [p.valueAsText for p in files],
@@ -374,6 +379,9 @@ class ImportOSMRoads(object):
         ud = _urban_density_param()
         return [osm, gdb, fds, sr, ow, kc, out, sp, ud]
 
+    def updateParameters(self, parameters):
+        _announce(parameters[6], parameters[1].valueAsText, parameters[2].valueAsText, arcgis_ops.DEFAULT_ROADS)
+
     def execute(self, parameters, messages):
         p = parameters
         p[6].value = arcgis_ops.import_osm(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText,
@@ -395,6 +403,9 @@ class AddOSMAttributeIndexes(object):
         roads.filter.list = ["Polyline"]
         out = _param("out_roads", "Updated Roads", "DEFeatureClass", direction="Output", derived=True)
         return [roads, out]
+
+    def updateParameters(self, parameters):
+        _announce(parameters[1], parameters[0].valueAsText)
 
     def execute(self, parameters, messages):
         parameters[1].value = arcgis_ops.add_indexes(parameters[0].valueAsText)
@@ -424,6 +435,9 @@ class BuildOSMNetworkDataset(object):
         ds = _driving_side_param()
         levels = _levels_param()
         return [roads, name, tmpl, tz, out, tr, ds, levels]
+
+    def updateParameters(self, parameters):
+        _announce(parameters[4], os.path.dirname(parameters[0].valueAsText or ""), parameters[1].valueAsText)
 
     def isLicensed(self):
         return arcpy.CheckExtension("Network") == "Available"
@@ -467,6 +481,9 @@ class CreateOSMNetworkDataset(object):
         levels = _levels_param()
         ud = _urban_density_param()
         return [osm, gdb, fds, name, sr, ow, kc, tz, out, sp, tr, ds, ud, levels]
+
+    def updateParameters(self, parameters):
+        _announce(parameters[8], *(p.valueAsText for p in parameters[1:4]))
 
     def isLicensed(self):
         return arcpy.CheckExtension("Network") == "Available"
@@ -522,6 +539,11 @@ class UpdateOSMNetworkDataset(object):
         preview.enabled = choice != arcgis_ops.ACTION_REFRESH or bool(preview.value)
         target.enabled = choice == arcgis_ops.ACTION_COPY
         backup.enabled = choice == arcgis_ops.ACTION_UPGRADE and not preview.value
+        path = [parameters[0].valueAsText or ""]
+        if choice == arcgis_ops.ACTION_COPY:        # the same names in the target, without an enterprise owner
+            dataset, network = os.path.split(path[0])
+            path = [target.valueAsText, *(os.path.basename(name).split(".")[-1] for name in (dataset, network))]
+        _announce(parameters[3], *([None] if preview.value else path))
 
     def updateMessages(self, parameters):
         action, preview, target, backup = parameters[7:]
