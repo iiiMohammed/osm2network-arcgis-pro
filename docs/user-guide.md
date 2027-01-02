@@ -541,6 +541,7 @@ An update can close a street or cut a bridge without any error. Fixed trips show
 
 **Output Places** has one point for all the trips that changed on the same stretch. Start with the point
 that has the most trips. A trip that lost two roads is shown at the first one, so compare again after a repair.
+Where two roads run less than 10 m apart, the point can be a block away from the cause: look at the streets around it too.
 **Output Changes** has the old and the new stretch of each trip. A change is not
 always a mistake, so look at the place before you repair anything. If the changes are right, run **Save
 Test Routes** again with the saved routes as **Your Trips** and a new output name. That is the new starting
