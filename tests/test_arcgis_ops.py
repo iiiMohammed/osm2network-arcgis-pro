@@ -21,6 +21,7 @@ def ops(monkeypatch):
     spec = importlib.util.find_spec("osm2network.arcgis_ops")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    module.look_for_edits, module._unsaved_edits = module._unsaved_edits, lambda: False
     return module
 
 
@@ -1567,3 +1568,51 @@ def test_a_feature_dataset_cannot_have_a_name_that_the_edits_need(ops, monkeypat
     monkeypatch.setattr(ops, "_is_enterprise", lambda _: False)
     with pytest.raises(RuntimeError, match="another name for the feature dataset"):
         ops._check_import("x.gdb/%s/Roads" % name, False)
+
+
+def _user_edits(ops, pending=True):
+    """ArcGIS Pro refuses Truncate Table while the user has unsaved edits."""
+    ops._unsaved_edits = ops.look_for_edits
+    ops.arcpy.management.TruncateTable.side_effect = RuntimeError(
+        "ERROR 160592: Truncation not allowed while editing.") if pending else None
+
+
+@pytest.mark.parametrize("pending", [True, False])
+def test_unsaved_edits_of_the_user_are_noticed(ops, pending):
+    _user_edits(ops, pending)
+    assert ops._unsaved_edits() is pending
+    tools = ops.arcpy.management
+    table = tools.TruncateTable.call_args.args[0]
+    assert table.startswith("memory")
+    tools.Delete.assert_called_once_with(table)
+    ops.arcpy.EnvManager.assert_called_once_with(addOutputsToMap=False)
+
+
+def test_another_error_of_the_test_for_unsaved_edits_is_not_hidden(ops):
+    ops.arcpy.management.TruncateTable.side_effect = RuntimeError("ERROR 999999")
+    with pytest.raises(RuntimeError, match="999999"):
+        ops.look_for_edits()
+
+
+def test_unsaved_edits_stop_a_run_before_the_network_is_deleted(ops):
+    _user_edits(ops)
+    with pytest.raises(RuntimeError, match="Nothing was changed.*Save or discard"):
+        ops._check_rebuild_locks(["roads"], "city.gdb", False)
+    ops._check_rebuild_locks(["roads"], "city.gdb", False, preview=True)
+
+
+def test_an_edit_session_does_not_end_the_one_of_the_user(ops):
+    _user_edits(ops)
+    with ops._editing("city.gdb"):
+        pass
+    with pytest.raises(RuntimeError, match="written without a session"):
+        with ops._editing("city.gdb"):
+            raise RuntimeError("written without a session")
+    with pytest.raises(RuntimeError, match="Save or discard"):
+        with ops._editing("city.sde", versioned=True):
+            raise AssertionError("versioned data needs a session")
+    ops.arcpy.da.Editor.assert_not_called()
+    _user_edits(ops, False)
+    with ops._editing("city.gdb"):
+        pass
+    ops.arcpy.da.Editor.return_value.stopEditing.assert_called_once_with(True)

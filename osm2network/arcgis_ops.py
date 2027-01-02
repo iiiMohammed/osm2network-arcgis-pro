@@ -279,12 +279,40 @@ ACTION_UPGRADE = "Upgrade current network"
 ACTION_COPY = "Create upgraded copy"
 
 
+def _unsaved_edits():
+    """True when this ArcGIS Pro has unsaved edits, also in other data than that of the tool.
+
+    Truncate Table then refuses to work, and an edit session of a tool would end with the user's: saved or dropped together.
+    The test is a table in memory. A list of the layers would miss one that was removed from the map after the edit.
+    """
+    table = os.path.join("memory", "osm2network_" + uuid.uuid4().hex)
+    with arcpy.EnvManager(addOutputsToMap=False):
+        arcpy.management.CreateTable(*os.path.split(table))
+        try:
+            arcpy.management.TruncateTable(table)
+        except arcpy.ExecuteError as exc:
+            if "160592" not in str(exc):        # Truncation not allowed while editing
+                raise
+            return True
+        finally:
+            arcpy.management.Delete(table)
+    return False
+
+
+def check_unsaved_edits():
+    if _unsaved_edits():
+        raise arcpy.ExecuteError("Nothing was changed. You have unsaved edits in ArcGIS Pro. Save or discard them, then run "
+                                 "the tool again.")
+
+
 def _check_rebuild_locks(sources, gdb, traffic, preview=False):
     """Detect busy sources before unregistering or deleting the network.
 
     Testing the network alone can miss a reader on Roads. TestSchemaLock does
     not reserve a lock, so the actual schema operations can still fail.
     """
+    if not preview:         # again: the user can edit while the tool reads a large file
+        check_unsaved_edits()
     targets = list(sources)
     if traffic:
         targets.append(os.path.join(gdb, T.TRAFFIC_JOIN_TABLE))
@@ -1006,7 +1034,16 @@ def _write_signposts(roads, signposts, oids):
 
 @contextmanager
 def _editing(gdb, versioned=False):
-    """One edit session and operation: everything is saved together or not at all."""
+    """One edit session and operation: everything is saved together or not at all.
+
+    Without a session when the user has started to edit during the run, because ending it would save or drop their edits.
+    Only versioned data needs one.
+    """
+    if versioned:
+        check_unsaved_edits()
+    elif _unsaved_edits():
+        yield
+        return
     editor = arcpy.da.Editor(gdb)
     editor.startEditing(False, versioned)
     editor.startOperation()
@@ -1658,9 +1695,9 @@ def create_network(roads, network_name=DEFAULT_NETWORK, template_out=None, time_
             if profiles:
                 _traffic_tables(os.path.dirname(fds), profiles)
             _progress("Creating the network dataset from the template")
-            arcpy.na.CreateNetworkDatasetFromTemplate(out_xml, fds)
-            if traffic:
+            if traffic:         # first: the table of a network can only be edited in an edit session
                 _fill_traffic_join(nd, roads)
+            arcpy.na.CreateNetworkDatasetFromTemplate(out_xml, fds)
             _progress("Building the network dataset")
             t = time.time()
             arcpy.na.BuildNetwork(nd)
@@ -4243,11 +4280,8 @@ def _fill_traffic_join(nd, roads):
     week = list(TR.week_ids())
     fields = ["EdgeFCID", "EdgeFID", "EdgeFrmPos", "EdgeToPos", T.TRAFFIC_BASE_FIELD] + list(T.TRAFFIC_PROFILE_FIELDS)
     _progress("Assigning the traffic profiles to drivable roads")
-    editor = arcpy.da.Editor(gdb)
-    editor.startEditing(False, False)
-    editor.startOperation()
     n = 0
-    try:
+    with _editing(gdb):
         with arcpy.da.UpdateCursor(join, ["OID@"]) as cur:
             for _ in cur:
                 cur.deleteRow()
@@ -4271,12 +4305,6 @@ def _fill_traffic_join(nd, roads):
                         kph = meters * 0.06 / (minutes + (delay or 0) / 60.0)
                         cur.insertRow([fcid, oid, start, end, kph] + week)
                         n += 1
-        editor.stopOperation()
-        editor.stopEditing(True)
-    except Exception:
-        editor.abortOperation()
-        editor.stopEditing(False)
-        raise
     _msg("Traffic: %d edge directions use the daily profiles (EdgeFCID %d)" % (n, fcid))
     return n
 

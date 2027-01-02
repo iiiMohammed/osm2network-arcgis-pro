@@ -86,3 +86,16 @@ def test_a_file_that_is_set_stays_within_reach(toolbox):
         p["out_osm_file"].value, p["repair_streets"].value = value, repair
         tool.updateParameters(list(p.values()))
         assert p["out_osm_file"].enabled is enabled and p["street_class"].enabled is repair
+
+
+def test_every_tool_that_replaces_roads_stops_at_unsaved_edits(toolbox, monkeypatch):
+    names = ["CreateOSMNetworkDataset", "ImportOSMRoads", "AddOSMAttributeIndexes", "BuildOSMNetworkDataset",
+             "UpdateOSMNetworkDataset"]
+    tools = {cls.__name__: cls for cls in toolbox}
+    ops = MagicMock(ACTION_REFRESH="Refresh")
+    ops.check_unsaved_edits.side_effect = RuntimeError("unsaved")
+    for name in names:
+        monkeypatch.setitem(tools[name].execute.__globals__, "arcgis_ops", ops)
+        with pytest.raises(RuntimeError, match="unsaved"):
+            tools[name]().execute([Parameter() for _ in range(15)], None)
+    assert [call[0] for call in ops.method_calls] == ["check_unsaved_edits"] * len(names)

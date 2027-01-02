@@ -384,6 +384,7 @@ class ImportOSMRoads(object):
 
     def execute(self, parameters, messages):
         p = parameters
+        arcgis_ops.check_unsaved_edits()
         p[6].value = arcgis_ops.import_osm(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText,
                                            arcgis_ops.DEFAULT_ROADS, p[3].value, bool(p[4].value),
                                            bool(p[5].value), p[7].valueAsText or rules.DEFAULT_PROFILE,
@@ -408,6 +409,7 @@ class AddOSMAttributeIndexes(object):
         _announce(parameters[1], parameters[0].valueAsText)
 
     def execute(self, parameters, messages):
+        arcgis_ops.check_unsaved_edits()
         parameters[1].value = arcgis_ops.add_indexes(parameters[0].valueAsText)
 
 
@@ -447,6 +449,7 @@ class BuildOSMNetworkDataset(object):
 
     def execute(self, parameters, messages):
         p = parameters
+        arcgis_ops.check_unsaved_edits()
         p[4].value = arcgis_ops.create_network(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText,
                                                p[3].valueAsText or None, _traffic_value(p[5]),
                                                p[6].valueAsText or "Right", p[7].value is not False)
@@ -490,6 +493,7 @@ class CreateOSMNetworkDataset(object):
 
     def execute(self, parameters, messages):
         p = parameters
+        arcgis_ops.check_unsaved_edits()
         p[8].value = arcgis_ops.complete(p[0].valueAsText, p[1].valueAsText, p[2].valueAsText,
                                          p[3].valueAsText, p[4].value, bool(p[5].value), bool(p[6].value),
                                          p[7].valueAsText or None, p[9].valueAsText or rules.DEFAULT_PROFILE,
@@ -568,6 +572,8 @@ class UpdateOSMNetworkDataset(object):
         method = p[6].valueAsText if action == arcgis_ops.ACTION_REFRESH else None
         target = p[9].valueAsText if action == arcgis_ops.ACTION_COPY else None
         backup = p[10].valueAsText if action == arcgis_ops.ACTION_UPGRADE and not preview else None
+        if not preview:
+            arcgis_ops.check_unsaved_edits()
         result = arcgis_ops.update_network(
             p[0].valueAsText, p[1].valueAsText, bool(p[2].value),
             p[4].valueAsText or rules.DEFAULT_PROFILE, bool(p[5].value),

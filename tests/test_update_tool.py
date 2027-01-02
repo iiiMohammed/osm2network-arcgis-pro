@@ -33,7 +33,7 @@ class Parameter(SimpleNamespace):
 @pytest.fixture
 def dialog(monkeypatch):
     ops = SimpleNamespace(UPDATE_REBUILD="Rebuild", UPDATE_IN_PLACE="In place", ACTION_REFRESH=REFRESH,
-                          ACTION_UPGRADE=UPGRADE, ACTION_COPY=COPY, update_network=Mock(),
+                          ACTION_UPGRADE=UPGRADE, ACTION_COPY=COPY, update_network=Mock(), check_unsaved_edits=Mock(),
                           missing_network=lambda nd: "restore it" if nd in ("gone", "from a model") else None)
     with monkeypatch.context() as patch:
         patch.setitem(sys.modules, "arcpy", SimpleNamespace(Parameter=Parameter))

@@ -559,7 +559,9 @@ Only roads that a trip uses are watched. How the comparison works and how well i
 Pro is closed or the computer restarts), the network is missing and the roads can be incomplete. In a file geodatabase
 the network definition is then in `<geodatabase>.gdb_<network>_recovery.xml` beside the geodatabase. Run
 [Create Network Dataset From Template](https://pro.arcgis.com/en/pro-app/latest/tool-reference/network-analyst/create-network-dataset-from-template.htm)
-with that file and the feature dataset, then run the update again. The file is deleted when an update or a new network
+with that file and the feature dataset, then run the update again. If it says that the table already exists, first delete what
+is left of the missing network in the geodatabase: `<network>_Junctions` and the tables `ND_<number>_DirtyAreas` and
+`ND_<number>_DirtyObjects`. Another network in the same geodatabase has its own number: leave its tables alone. The file is deleted when an update or a new network
 succeeds.
 
 If that does not work, or there is no such file, make the network again:
@@ -674,7 +676,8 @@ Before the next update, a street that you draw needs its access (`car_ok`, `foot
 open mode (`car_min`, `walk_min`, `bike_min`): without a time, it costs 0 minutes and draws routes to it. In the same way, a new
 `car_kph` changes `car_min` only in the next update, so type `car_min` too when you need it earlier.
 
-Save your edits and close the map before you run a tool: an edit that you save while it runs can be missed.
+Save or discard your edits and close the map before you run a tool: an edit that you save while it runs can be missed. The
+tools that replace roads stop when there are unsaved edits, in any layer of the project.
 
 All edits are in the layer `Roads_Edits` at the root of the geodatabase. `field`, `original` and `mine` name the edited field
 and hold both values. New and deleted streets have all their values in one text. The field `state` says what became of the edit:

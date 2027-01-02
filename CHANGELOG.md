@@ -72,6 +72,8 @@ All notable changes are listed here. The format follows
 - **Solve OD Cost Matrix in Parallel** and **Import OSM Transit Lines** say before they start when a folder cannot hold the
   result. A table in a folder needs the ending `.csv` or `.txt`.
 - **Build OSM Network Dataset** and **Update OSM Network Dataset** check more before they replace a network.
+- **Create**, **Import**, **Add OSM Attribute Indexes**, **Build** and **Update** stop before they start when ArcGIS Pro has
+  unsaved edits in any layer.
 - **Upgrade current network** works in an area without a motorway or trunk road.
 - When an update of a file geodatabase is stopped halfway, the definition of the network stays in a file beside the
   geodatabase, and the next run says how to restore the network.
